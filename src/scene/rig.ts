@@ -168,7 +168,7 @@ export class Rig {
     }
     if (rays && rayPoints.length) this.group.add(lines(rayPoints, '#ffffff', 0.13));
     if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
-    this.group.add(goals(project));
+    this.group.add(goals(project), hoops(project), courtNet(project));
     if (detail.fence) {
       const barrier = fence(project);
       if (barrier) this.group.add(barrier);
@@ -241,8 +241,7 @@ function goals(project: Project): THREE.Group {
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const sport = sportOf(project);
-  const football = sport.id === 'football' || sport.id === 'futsal';
-  const { goal } = pitchMarks(length, along ? pitch.w : pitch.l, football);
+  const { goal } = pitchMarks(length, along ? pitch.w : pitch.l, sport.id);
   const group = new THREE.Group();
   if (goal.width === 0) return group;
   const material = new THREE.MeshBasicMaterial({ color: '#e9ede8' });
@@ -271,6 +270,84 @@ function goals(project: Project): THREE.Group {
   return group;
 }
 
+
+/**
+ * Баскетбольные кольца: стойка за лицевой, щит 1,8 × 1,05 м, кольцо на 3,05 м.
+ * Рисуется простыми телами: важен силуэт и высота, а не точная геометрия крепления.
+ */
+function hoops(project: Project): THREE.Group {
+  const { pitch } = project;
+  const along = pitch.l >= pitch.w;
+  const length = along ? pitch.l : pitch.w;
+  const sport = sportOf(project);
+  const marks = pitchMarks(length, along ? pitch.w : pitch.l, sport.id);
+  const group = new THREE.Group();
+  if (!marks.hoops?.length) return group;
+  const steel = new THREE.MeshBasicMaterial({ color: '#b9c6cf' });
+  const board = new THREE.MeshBasicMaterial({ color: '#eef3ee', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+  const rim = new THREE.MeshBasicMaterial({ color: '#ff6a2b' });
+  for (const hoop of marks.hoops) {
+    const sign = Math.sign(hoop.x);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, hoop.rim + 0.9, 8), steel);
+    const poleX = sign * (length / 2 + 0.8);
+    pole.position.set(poleX, (hoop.rim + 0.9) / 2, 0);
+    group.add(pole);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(poleX - hoop.board) + 0.3, 0.1, 0.1), steel);
+    arm.position.set((poleX + hoop.board) / 2, hoop.rim + 0.05, 0);
+    group.add(arm);
+    const shield = new THREE.Mesh(new THREE.PlaneGeometry(hoop.boardWidth, hoop.boardHeight), board);
+    // По FIBA низ щита — 2,90 м, значит центр на 2,90 + 1,05 / 2.
+    shield.position.set(hoop.board, 2.9 + hoop.boardHeight / 2, 0);
+    shield.rotation.y = Math.PI / 2;
+    group.add(shield);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.225, 0.02, 6, 20), rim);
+    ring.position.set(hoop.x, hoop.rim, 0);
+    ring.rotation.x = Math.PI / 2;
+    group.add(ring);
+  }
+  group.position.set(pitch.cx, 0, -pitch.cy);
+  if (!along) group.rotation.y = Math.PI / 2;
+  return group;
+}
+
+/**
+ * Сетка поперёк площадки: стойки по боковым линиям, полотно с верхним тросом.
+ * У волейбола 2,43 м, у тенниса 1,07 м у стоек и 0,914 м по центру.
+ */
+function courtNet(project: Project): THREE.Group {
+  const { pitch } = project;
+  const along = pitch.l >= pitch.w;
+  const length = along ? pitch.l : pitch.w;
+  const sport = sportOf(project);
+  const { net: netMark } = pitchMarks(length, along ? pitch.w : pitch.l, sport.id);
+  const group = new THREE.Group();
+  if (!netMark) return group;
+  const half = netMark.length / 2;
+  const steel = new THREE.MeshBasicMaterial({ color: '#9fb0bd' });
+  // Полотно — та же ячеистая текстура, что у ограды: так сетка читается и в темноте.
+  const cloth = netTexture().clone();
+  cloth.needsUpdate = true;
+  cloth.repeat.set(Math.max(1, Math.round(netMark.length / 0.35)), Math.max(1, Math.round(netMark.centre / 0.35)));
+  cloth.wrapS = cloth.wrapT = THREE.RepeatWrapping;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(netMark.length, netMark.centre),
+    new THREE.MeshBasicMaterial({ map: cloth, color: '#e8f0ee', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  mesh.position.set(0, netMark.centre / 2, 0);
+  mesh.rotation.y = Math.PI / 2;
+  group.add(mesh);
+  const tape = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, netMark.length), new THREE.MeshBasicMaterial({ color: '#f4f8f4' }));
+  tape.position.set(0, netMark.centre, 0);
+  group.add(tape);
+  for (const s of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, netMark.height, 8), steel);
+    post.position.set(0, netMark.height / 2, s * (half + 0.4));
+    group.add(post);
+  }
+  group.position.set(pitch.cx, 0, -pitch.cy);
+  if (!along) group.rotation.y = Math.PI / 2;
+  return group;
+}
 
 /**
  * Решётчатая мачта: четыре пояса, кольца жёсткости и раскосы. Рисуется линиями — на ночном фоне

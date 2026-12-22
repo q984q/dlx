@@ -45,6 +45,8 @@ export class Ground {
   /** Земля вокруг поля: уходит в темноту, чтобы газон не висел в пустоте. */
   private readonly apron: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private surfaceKey = '';
+  /** Вид объекта: от него зависит разметка на полу. */
+  private sport = 'football';
   private luxTexture: THREE.DataTexture | null = null;
   /** Последние аргументы отрисовки: по ним поверхность перерисовывается, когда подложка догрузилась. */
   private last: { ground: Rect; pitch: Rect; underlay?: Underlay } | null = null;
@@ -77,8 +79,9 @@ export class Ground {
     average: number,
     maintenance: number,
     falseColor: boolean,
-    court = false,
+    sport = 'football',
   ): void {
+    this.sport = sport;
     const { ground, pitch } = project;
     const underlay = project.underlay;
     const u = this.mesh.material.uniforms;
@@ -86,8 +89,8 @@ export class Ground {
     this.apron.scale.set(ground.l * 5, ground.w * 5, 1);
     this.apron.position.set(ground.cx, -0.05, -ground.cy);
     const shown = underlay?.visible ? underlay : undefined;
-    const key = JSON.stringify([ground, pitch, court, shown && underlayKey(shown)]);
-    if (key !== this.surfaceKey) this.paintSurface(ground, pitch, court, shown);
+    const key = JSON.stringify([ground, pitch, sport, shown && underlayKey(shown)]);
+    if (key !== this.surfaceKey) this.paintSurface(ground, pitch, sport, shown);
     this.updateLux(map, maintenance);
     u.lux!.value = this.luxTexture;
     // Экспозиция подобрана по среднему уровню поля: и 80, и 2500 лк видно одинаково хорошо.
@@ -120,17 +123,17 @@ export class Ground {
   refresh(): void {
     const last = this.last;
     if (!last) return;
-    this.paintSurface(last.ground, last.pitch, false, last.underlay?.visible ? last.underlay : undefined);
+    this.paintSurface(last.ground, last.pitch, this.sport, last.underlay?.visible ? last.underlay : undefined);
   }
 
-  private paintSurface(ground: Rect, pitch: Rect, court: boolean, underlay?: Underlay): void {
+  private paintSurface(ground: Rect, pitch: Rect, sport: string, underlay?: Underlay): void {
     const u = this.mesh.material.uniforms;
-    this.surfaceKey = JSON.stringify([ground, pitch, court, underlay && underlayKey(underlay)]);
+    this.surfaceKey = JSON.stringify([ground, pitch, sport, underlay && underlayKey(underlay)]);
     this.mesh.geometry.dispose();
     this.mesh.geometry = new THREE.PlaneGeometry(ground.l, ground.w);
     this.mesh.position.set(ground.cx, 0, -ground.cy);
     (u.albedo!.value as THREE.Texture | null)?.dispose();
-    u.albedo!.value = paintSurface(ground, pitch, court, underlay);
+    u.albedo!.value = paintSurface(ground, pitch, sport, underlay);
   }
 
   dispose(): void {
@@ -149,7 +152,8 @@ function underlayKey(u: Underlay): string {
 }
 
 /** Газон с полосами стрижки и белой разметкой. */
-function paintSurface(ground: Rect, pitch: Rect, court = false, underlay?: Underlay): THREE.CanvasTexture {
+function paintSurface(ground: Rect, pitch: Rect, sport = 'football', underlay?: Underlay): THREE.CanvasTexture {
+  const court = sport !== 'football' && sport !== 'futsal';
   const k = Math.min(16, 2048 / Math.max(ground.l, ground.w));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(ground.l * k);
@@ -158,7 +162,7 @@ function paintSurface(ground: Rect, pitch: Rect, court = false, underlay?: Under
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
-  const marks = pitchMarks(length, width, !court);
+  const marks = pitchMarks(length, width, sport);
   // Газон — зелёный с полосами стрижки; пол в зале — тёплое дерево без полос.
   const grass = (light: number) =>
     court
@@ -184,6 +188,32 @@ function paintSurface(ground: Rect, pitch: Rect, court = false, underlay?: Under
     ctx.arc(a.x, -a.y, a.r, -a.from * DEG, -a.to * DEG, true);
   }
   ctx.stroke();
+  // Штриховые линии: 9 м в гандболе и полукруг штрафной в баскетболе.
+  ctx.beginPath();
+  for (const line of marks.dashed) line.forEach(([x, y], i) => (i ? ctx.lineTo(x, -y) : ctx.moveTo(x, -y)));
+  ctx.setLineDash([0.35, 0.3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (marks.net) {
+    const half = marks.net.length / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -half);
+    ctx.lineTo(0, half);
+    ctx.lineWidth = Math.max(0.14, 4 / k);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(0.14, 1.6 / k);
+  }
+  for (const hoop of marks.hoops ?? []) {
+    ctx.beginPath();
+    ctx.moveTo(hoop.board, -hoop.boardWidth / 2);
+    ctx.lineTo(hoop.board, hoop.boardWidth / 2);
+    ctx.lineWidth = Math.max(0.14, 4 / k);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(0.14, 1.6 / k);
+    ctx.beginPath();
+    ctx.arc(hoop.x, 0, 0.225, 0, 7);
+    ctx.stroke();
+  }
   for (const [x, y] of marks.spots) {
     ctx.beginPath();
     ctx.arc(x, -y, 0.2, 0, 7);

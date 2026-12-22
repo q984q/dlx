@@ -177,7 +177,7 @@ export default function SceneView() {
       results.fifa.eh.avg,
       project.maintenance,
       chart,
-      sportOf(project).place === 'hall',
+      sportOf(project).id,
     );
     s.draw();
   }, [project, map, results, chart]);

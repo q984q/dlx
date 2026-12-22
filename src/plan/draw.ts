@@ -306,25 +306,33 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
-  const sport = sportOf(p);
-  const football = sport.id === 'football' || sport.id === 'futsal';
-  const marks = pitchMarks(length, width, football);
+  const marks = pitchMarks(length, width, sportOf(p).id);
   const [cx, cy] = S(pitch.cx, pitch.cy);
   const k = camera.scale;
   ctx.save();
   ctx.translate(cx, cy);
   if (!along) ctx.rotate(-Math.PI / 2);
   if (turf) {
-    const step = marks.stripes > 0 ? length / marks.stripes : length;
     ctx.globalAlpha = veiled ? 0.45 : 1;
-    for (let i = 0; i < Math.max(1, marks.stripes); i++) {
-      ctx.fillStyle = i % 2 ? theme.turfStripe : theme.turf;
-      ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
+    if (marks.stripes > 0) {
+      // Газон в полосах.
+      const step = length / marks.stripes;
+      for (let i = 0; i < marks.stripes; i++) {
+        ctx.fillStyle = i % 2 ? theme.turfStripe : theme.turf;
+        ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
+      }
+    } else {
+      // Зал или открытая площадка: дощатый пол / покрытие, полос нет.
+      ctx.fillStyle = theme.court;
+      ctx.fillRect((-length / 2) * k, (-width / 2) * k, length * k, width * k);
     }
     ctx.globalAlpha = 1;
   }
   const path = new Path2D();
   for (const line of marks.lines) {
+    line.forEach(([x, y], i) => (i ? path.lineTo(x * k, -y * k) : path.moveTo(x * k, -y * k)));
+  }
+  for (const line of marks.dashed) {
     line.forEach(([x, y], i) => (i ? path.lineTo(x * k, -y * k) : path.moveTo(x * k, -y * k)));
   }
   for (const a of marks.arcs) {
@@ -338,6 +346,36 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
   ctx.strokeStyle = theme.chalk;
   ctx.lineWidth = w;
   ctx.stroke(path);
+  // Штриховые линии (9 м в гандболе, полукруг штрафной в баскетболе) — отдельно.
+  const dashed = new Path2D();
+  for (const line of marks.dashed) {
+    line.forEach(([x, y], i) => (i ? dashed.lineTo(x * k, -y * k) : dashed.moveTo(x * k, -y * k)));
+  }
+  ctx.setLineDash([Math.max(3, 0.35 * k), Math.max(3, 0.3 * k)]);
+  ctx.stroke(dashed);
+  ctx.setLineDash([]);
+  // Сетка поперёк площадки: волейбол и теннис.
+  if (marks.net) {
+    const half = marks.net.length / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -half * k);
+    ctx.lineTo(0, half * k);
+    ctx.lineWidth = w * 2.2;
+    ctx.stroke();
+    ctx.lineWidth = w;
+  }
+  // Кольца баскетбола: щит линией, кольцо кружком.
+  for (const hoop of marks.hoops ?? []) {
+    ctx.beginPath();
+    ctx.moveTo(hoop.board * k, (-hoop.boardWidth / 2) * k);
+    ctx.lineTo(hoop.board * k, (hoop.boardWidth / 2) * k);
+    ctx.lineWidth = w * 2.6;
+    ctx.stroke();
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.arc(hoop.x * k, 0, Math.max(2, 0.225 * k), 0, 7);
+    ctx.stroke();
+  }
   ctx.fillStyle = theme.chalk;
   for (const [x, y] of marks.spots) {
     ctx.beginPath();

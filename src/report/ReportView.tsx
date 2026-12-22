@@ -17,6 +17,7 @@ import { bandColors, css } from '../plan/palette';
 import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle, setInfo, setNorm } from '../state/actions';
 import { sportOf } from '../core/sports';
+import { pitchKit, pitchMarks } from '../plan/pitch-marks';
 import { useOutcome, useStore, type Outcome } from '../state/store';
 import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
@@ -34,6 +35,8 @@ export default function ReportView() {
   const { ok, text } = verdict(criteria);
   const title = projectTitle(project, origin);
   const sport = sportOf(project);
+  const along = project.pitch.l >= project.pitch.w;
+  const kit = pitchKit(pitchMarks(along ? project.pitch.l : project.pitch.w, along ? project.pitch.w : project.pitch.l, sport.id), sport.id);
   const shadedPoints = results.shade ? Array.from(results.shade).filter((v) => v > 0.5).length : 0;
   const fence = fenceOf(project);
   const shadedBy = project.stands && fence.enabled && fence.opaque ? 'В тени конструкций' : project.stands ? 'В тени трибуны' : 'В тени забора';
@@ -85,7 +88,7 @@ export default function ReportView() {
           </p>
           {(project.evZ ?? 1) !== 1 && (
             <p className="sheet-note">
-              Вертикальные плоскости посчитаны на {short(project.evZ ?? 1)} м над газоном — так задано в свойствах проекта; горизонталь
+              Вертикальные плоскости посчитаны на {short(project.evZ ?? 1)} м над {sport.place === 'hall' ? 'полом' : 'покрытием'} — так задано в свойствах проекта; горизонталь
               по-прежнему на 1 м.
             </p>
           )}
@@ -108,13 +111,14 @@ export default function ReportView() {
         <Block title="Установка">
           <dl className="sheet-facts">
             <Fact label="Площадка" value={`${sport.name}: ${short(project.pitch.l)} × ${short(project.pitch.w)} м`} />
+            <Fact label="Разметка" value={kit} />
             <Fact label="Мачты" value={`${masts(project.masts.length)}, высота ${heights(project)} м`} />
             <Fact label="Прожекторы" value={num(project.luminaires.length)} />
             <Fact label="Мощность" value={`${num(results.power / 1000, 1)} кВт`} />
             <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
-            <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над газоном`} />
+            <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над ${sport.place === 'hall' ? 'полом' : 'покрытием'}`} />
             {project.stands ? (
               <Fact
                 label="Трибуны"
