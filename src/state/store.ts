@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { Solver, FIFA_GRID_ID, fifaGrid, type Results } from '../core/lighting';
 import { check, normOf, type Criterion, type Norm } from '../core/norms';
 import { activeGrid, type CalcGrid, type Project, luminaireFlux, typeOf } from '../core/project';
+import { emptySpill } from '../core/spill';
 
 export type View = 'plan' | 'scene' | 'report';
 export type Selection = { kind: 'none' } | { kind: 'mast'; id: string } | { kind: 'lamps'; ids: string[] };
@@ -34,6 +35,10 @@ export interface State {
   snapshot: number | null;
   /** Проект открыт из файла для клиента: выхода в правку нет. */
   client: boolean;
+  /** Что инструмент делает с подложкой плана: ничего, двигает её или калибрует по двум точкам. */
+  underlayTool: 'off' | 'move' | 'calibrate';
+  /** Точки калибровки подложки на плане, м: их ставят щелчками. */
+  calib: [number, number][];
   notice: { text: string; tone: 'info' | 'error' } | null;
 }
 
@@ -51,6 +56,8 @@ let state: State = {
   present: false,
   snapshot: null,
   client: false,
+  underlayTool: 'off',
+  calib: [],
   notice: null,
 };
 
@@ -165,6 +172,7 @@ function emptyResults(project: Project): Results {
     observers: [],
     gr: 0,
     shade: null,
+    spill: emptySpill(project),
     power: project.luminaires.reduce((sum, l) => sum + (typeOf(project, l)?.power ?? 0), 0),
     flux: project.luminaires.reduce((sum, l) => sum + luminaireFlux(l, typeOf(project, l)), 0),
   };

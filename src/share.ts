@@ -31,10 +31,17 @@ function looksLikeProject(v: unknown): v is Project {
   return !!p && p.version === 1 && Array.isArray(p.types) && Array.isArray(p.masts) && Array.isArray(p.luminaires) && Array.isArray(p.grids);
 }
 
+/** Ссылка не должна лопаться от длины: подложка плана весит больше всего остального. */
+const SHARE_LIMIT = 700_000;
+
+/** Подложка не влезет в ссылку: предупредить в окне «Показать клиенту». */
+export const shareTrims = (project: Project): boolean => !!project.underlay && JSON.stringify(project).length > SHARE_LIMIT;
+
 /** Ссылка на этот же сайт с проектом внутри: открывается сразу в объёмном виде. */
 export function shareUrl(project: Project, origin: string): string {
   const url = new URL(location.href);
-  url.hash = `p=${toBase64(zlibSync(new TextEncoder().encode(JSON.stringify({ project, origin })), { level: 9 }))}`;
+  const payload = shareTrims(project) ? { project: { ...project, underlay: undefined }, origin } : { project, origin };
+  url.hash = `p=${toBase64(zlibSync(new TextEncoder().encode(JSON.stringify(payload)), { level: 9 }))}`;
   return url.toString();
 }
 

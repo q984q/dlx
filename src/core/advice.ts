@@ -246,6 +246,22 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
     }
   }
 
+  // Засветка за границей участка: CIE 150, зону выбирает проектировщик в свойствах проекта.
+  const spill = results.spill;
+  if (spill && spill.over) {
+    const digits = spill.limit < 10 ? 1 : 0;
+    out.push({
+      id: 'spill',
+      tone: 'warn',
+      title: `Засветка за участком: ${rus(spill.max, digits)} лк при пределе ${rus(spill.limit)}`,
+      body:
+        `В полосе ${rus(spill.distance ?? 5)} м от границы участка освещённость доходит до ${rus(spill.max, digits)} лк — это больше предела ` +
+        `зоны ${spill.zone} по CIE 150 (${rus(spill.limit)} лк). Свет с мачт уходит на соседние участки и в окна домов. ` +
+        'Лечится без перестройки: крайние прожекторы наклоняют внутрь поля, на мачты у границы ставят отсекающие козырьки, ' +
+        'а если рядом жильё — экран по кромке. Регламент КФФ засветку не нормирует, поэтому предел выбран по зоне окружения.',
+    });
+  }
+
   // Правила расстановки опор: 5 м от поля, 25° от центра, не ниже 15 м.
   const issues = mastIssues(project);
   if (issues.length > 0) {

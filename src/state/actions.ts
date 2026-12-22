@@ -6,6 +6,7 @@ import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import type { Photometry } from '../core/photometry';
+import type { SpillZone } from '../core/spill';
 import {
   typeOf,
   activeGrid,
@@ -190,6 +191,19 @@ export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, s
 
 /** Трибуны вдоль бровок: только показ и проверка расстановки опор, в расчёт не входят. */
 export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...p, stands }));
+
+/** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */
+export const setSpillZone = (spillZone: SpillZone): void => edit((p) => ({ ...p, spillZone }));
+
+/** Подложка плана: растровый чертёж участка под моделью. */
+export const setUnderlay = (underlay: Project['underlay']): void => edit((p) => ({ ...p, underlay }), 'underlay');
+
+/** Сдвиг подложки при перетаскивании: от положения в начале жеста, чтобы округление не копилось. */
+export function moveUnderlay(from: Project, dx: number, dy: number, tag: string): void {
+  const start = from.underlay;
+  if (!start) return;
+  edit((p) => (p.underlay ? { ...p, underlay: { ...p.underlay, cx: round(start.cx + dx), cy: round(start.cy + dy) } } : p), tag);
+}
 
 /** Установка уже построена: высоту и места мачт не трогаем, доводим только светом. */
 export const setHeightLocked = (heightLocked: boolean): void => edit((p) => ({ ...p, heightLocked }));

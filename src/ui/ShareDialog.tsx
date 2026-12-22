@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { download, projectTitle } from '../state/actions';
 import { setState, useStore } from '../state/store';
-import { canMakeFile, clientFile, shareUrl } from '../share';
+import { canMakeFile, clientFile, shareTrims, shareUrl } from '../share';
 import { Icon } from './Icon';
 
 /** Окно «показать клиенту»: во весь экран, ссылка, файл и снимок. */
@@ -77,6 +77,9 @@ export function ShareDialog() {
             <strong>Ссылка</strong>
             <p>Открывается сразу в объёмном виде с этим проектом. Работает, пока сайт доступен по адресу ниже.</p>
             <input className="share-link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Ссылка для клиента" />
+            {shareTrims(project) && (
+              <p className="note is-warning">Подложка плана слишком тяжёлая для ссылки: в ссылке её не будет. Она останется в проекте и в файле для клиента.</p>
+            )}
           </div>
           <button className="button" onClick={copy}>
             {copied ? 'Скопировано' : 'Копировать'}

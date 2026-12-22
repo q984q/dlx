@@ -80,7 +80,8 @@ a {
   color: var(--muted);
   font-size: 13px;
 }
-.note.is-warning {
+.note.is-warning,
+.note.is-error {
   color: var(--bad);
 }
 .loading {
@@ -427,6 +428,34 @@ a {
   border: 1px solid var(--pick);
   background: rgb(255 79 160 / 0.12);
   pointer-events: none;
+}
+.underlay-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100% - 24px));
+  padding: 8px 12px;
+  transform: translateX(-50%);
+  border: 1px solid var(--pick);
+  border-radius: 8px;
+  background: #000000cc;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.underlay-hint button {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+}
+.underlay-hint button:hover {
+  border-color: var(--pick);
+  color: var(--pick);
 }
 .readout {
   position: absolute;

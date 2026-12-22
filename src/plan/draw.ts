@@ -2,10 +2,12 @@ import type { Loop } from '../core/contour';
 import { intensityAt, tableOf } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '../core/project';
 import { MAST_BAND } from '../core/rules';
+import { underlayBounds, underlayCorners, type Underlay } from '../core/underlay';
 import { DEG, frameFromAim } from '../core/vec';
 import type { Layers, Outcome } from '../state/store';
 import type { MapField } from './map-field';
 import { bandColors, css, isLight, THEMES, type Theme, type ThemeName } from './palette';
+import { imageFor } from './underlay-image';
 import { pitchMarks } from './pitch-marks';
 
 export interface Camera {
@@ -31,6 +33,8 @@ export interface PlanStyle {
   labels: boolean;
   /** Показать полосу 5 м вокруг поля, где опоры ставить нельзя. */
   zone?: boolean;
+  /** Точки калибровки подложки, м: две отметки и линия между ними. */
+  calib?: [number, number][];
 }
 
 export const NUMBERS = "'Sofia Sans Extra Condensed Variable', 'Arial Narrow', sans-serif";
@@ -48,6 +52,14 @@ export function fitCamera(p: Project, width: number, height: number, padding: nu
     x1 = Math.max(x1, m.x);
     y0 = Math.min(y0, m.y);
     y1 = Math.max(y1, m.y);
+  }
+  // Подложка может быть шире площадки: план показывает и её, чтобы чертёж было видно целиком.
+  if (p.underlay?.visible && p.underlay.mPerPx > 0 && p.underlay.width > 0 && p.underlay.height > 0) {
+    const b = underlayBounds(p.underlay);
+    x0 = Math.min(x0, b.x0);
+    x1 = Math.max(x1, b.x1);
+    y0 = Math.min(y0, b.y0);
+    y1 = Math.max(y1, b.y1);
   }
   const scale = Math.min((width - padding * 2) / (x1 - x0), (height - padding * 2) / (y1 - y0));
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.max(0.2, scale) };
@@ -80,12 +92,17 @@ export function drawPlan(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  drawGround(ctx, project, map, style, theme, S);
-  drawPitch(ctx, project, camera, theme, S, !style.layers.map);
+  // Подложка лежит под всем остальным: по ней выставляют поле и мачты по факту.
+  const underlay = project.underlay;
+  const veiled = !!(underlay?.visible && imageFor(underlay.image) !== null);
+  if (underlay?.visible) drawUnderlay(ctx, underlay, camera, width, height, theme);
+  drawGround(ctx, project, map, style, theme, S, veiled);
+  drawPitch(ctx, project, camera, theme, S, !style.layers.map, veiled);
   if (style.zone) drawMastBand(ctx, project, style, theme, S);
   if (style.layers.lines) drawContours(ctx, map, style, theme, S);
   if (style.layers.rays) drawRays(ctx, project, theme, S, style.text);
   if (style.layers.values && outcome) drawValues(ctx, outcome, map, camera, style, S);
+  if (style.calib?.length) drawCalib(ctx, style.calib, theme, S);
   drawPicked(ctx, project, style, theme, S);
   drawMasts(ctx, project, style, theme, S);
   ctx.restore();
@@ -127,13 +144,46 @@ function drawMastBand(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyl
   ctx.restore();
 }
 
-function drawGround(ctx: CanvasRenderingContext2D, p: Project, map: MapField, style: PlanStyle, theme: Theme, S: Project2) {
+function drawUnderlay(ctx: CanvasRenderingContext2D, u: Underlay, camera: Camera, width: number, height: number, theme: Theme) {
+  const image = imageFor(u.image);
+  if (!image) return;
+  const [cx, cy] = toScreen(camera, width, height, u.cx, u.cy);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, u.opacity));
+  ctx.translate(cx, cy);
+  // Мир растёт вверх, экран — вниз: поворот меняет знак.
+  ctx.rotate((-u.rotation * DEG));
+  const k = camera.scale * u.mPerPx;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, (-u.width / 2) * k, (-u.height / 2) * k, u.width * k, u.height * k);
+  ctx.globalAlpha = 1;
+  // Рамка: видно, где кончается чертёж, даже если он светлый.
+  const c = underlayCorners(u);
+  ctx.beginPath();
+  c.forEach(([x, y], i) => {
+    const [sx, sy] = toScreen(camera, width, height, x, y);
+    if (i) ctx.lineTo(sx, sy);
+    else ctx.moveTo(sx, sy);
+  });
+  ctx.closePath();
+  ctx.strokeStyle = theme.ink;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawGround(ctx: CanvasRenderingContext2D, p: Project, map: MapField, style: PlanStyle, theme: Theme, S: Project2, veiled = false) {
   const g = p.ground;
   const [x0, y0] = S(g.cx - g.l / 2, g.cy + g.w / 2);
   const [x1, y1] = S(g.cx + g.l / 2, g.cy - g.w / 2);
+  // Подложка просвечивает через заливку: иначе чертёж прячется под картой.
+  ctx.globalAlpha = veiled ? 0.55 : 1;
   if (!style.layers.map) {
     ctx.fillStyle = theme.ground;
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.globalAlpha = 1;
     return;
   }
   const colors = bandColors(map.levels.length, style.theme);
@@ -145,6 +195,7 @@ function drawGround(ctx: CanvasRenderingContext2D, p: Project, map: MapField, st
     for (const loop of loops) tracePath(ctx, loop, map, S, false);
     ctx.fill('evenodd');
   });
+  ctx.globalAlpha = 1;
 }
 
 function mapPoint(map: MapField, i: number, j: number): [number, number] {
@@ -166,7 +217,7 @@ function tracePath(ctx: CanvasRenderingContext2D, loop: Loop, map: MapField, S: 
   if (!skipBorder) ctx.closePath();
 }
 
-function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, theme: Theme, S: Project2, turf: boolean) {
+function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, theme: Theme, S: Project2, turf: boolean, veiled = false) {
   const { pitch } = p;
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
@@ -179,10 +230,12 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
   if (!along) ctx.rotate(-Math.PI / 2);
   if (turf) {
     const step = length / marks.stripes;
+    ctx.globalAlpha = veiled ? 0.45 : 1;
     for (let i = 0; i < marks.stripes; i++) {
       ctx.fillStyle = i % 2 ? theme.turfStripe : theme.turf;
       ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
     }
+    ctx.globalAlpha = 1;
   }
   const path = new Path2D();
   for (const line of marks.lines) {
@@ -388,6 +441,33 @@ function drawValues(
       }
     }
   }
+}
+
+/** Отметки калибровки подложки: по ним задают масштаб чертежа. */
+function drawCalib(ctx: CanvasRenderingContext2D, points: [number, number][], theme: Theme, S: Project2) {
+  ctx.save();
+  if (points.length === 2) {
+    const [a, b] = points as [[number, number], [number, number]];
+    ctx.beginPath();
+    ctx.moveTo(...S(a[0], a[1]));
+    ctx.lineTo(...S(b[0], b[1]));
+    ctx.strokeStyle = theme.pick;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([7, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const [x, y] of points) {
+    const [sx, sy] = S(x, y);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 6, 0, 7);
+    ctx.fillStyle = theme.pick;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = theme.inkHalo;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawPicked(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {

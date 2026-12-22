@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { aimAngles, MAX_TILT } from '../core/angles';
 import { advice, mastLayout, wishHeight } from '../core/advice';
 import { zoneOf } from '../core/zones';
@@ -6,6 +6,9 @@ import { FIFA_GRID_ID } from '../core/lighting';
 import { CUSTOM_ID, normNeeds } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
+import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
+import { calibratedScale, fitUnderlay, scaleAbout, underlayDistance, underlayWidth } from '../core/underlay';
+import { readPlanImage } from '../plan/underlay-file';
 import { mastTwins } from '../core/symmetry';
 import {
   addMast,
@@ -28,8 +31,11 @@ import {
   setMaintenance,
   setPitch,
   setHeightLocked,
+  setSpillZone,
   setStands,
   setSymmetric,
+  setUnderlay,
+  notify,
 } from '../state/actions';
 import { setState, useOutcome, useStore } from '../state/store';
 import { BeamChart } from './BeamChart';
@@ -181,6 +187,25 @@ function ProjectPanel({ project }: { project: Project }) {
           />
         </div>
         <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
+        <label className="row">
+          <span>Засветка за участком</span>
+          <select
+            className="select"
+            aria-label="Зона окружения по CIE 150"
+            value={spillZoneOf(project)}
+            onChange={(e) => setSpillZone(e.currentTarget.value as SpillZone)}
+          >
+            {SPILL_ZONE_IDS.map((id) => (
+              <option key={id} value={id}>
+                {id}: до {SPILL_ZONES[id].limit} лк — {SPILL_ZONES[id].where}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="note">
+          Свет, уходящий за границу участка, проверяется по CIE 150: E1 — 2 лк, E2 — 5, E3 — 10, E4 — 25 лк. Считается горизонтальная
+          освещённость на земле в полосах 5, 10, 20 и 30 м от границы.
+        </p>
         <label className="check">
           <input
             type="checkbox"
@@ -230,10 +255,162 @@ function ProjectPanel({ project }: { project: Project }) {
           </span>
         </label>
       </Section>
+      <UnderlaySection project={project} />
       <GridSection project={project} />
       <MastList project={project} />
       <TypeList project={project} />
     </>
+  );
+}
+
+/**
+ * Подложка плана: чертёж участка под моделью. Масштаб задаётся калибровкой по двум точкам,
+ * положение — протяжкой на плане, поворот и размер — числами в этом разделе.
+ */
+function UnderlaySection({ project }: { project: Project }) {
+  const u = project.underlay;
+  const tool = useStore((s) => s.underlayTool);
+  const calib = useStore((s) => s.calib);
+  const [real, setReal] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setBusy(true);
+    try {
+      const image = await readPlanImage(file);
+      setUnderlay(fitUnderlay(project, image));
+      setState({ underlayTool: 'move', calib: [] });
+      notify('Подложка загружена. Выставьте масштаб: «Калибровка» — две точки и известное расстояние.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось открыть файл');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pair = calib.length === 2 ? (calib as [[number, number], [number, number]]) : null;
+  const measured = pair ? underlayDistance(pair[0], pair[1]) : 0;
+  const toggleTool = (next: 'move' | 'calibrate') =>
+    setState({ underlayTool: tool === next ? 'off' : next, calib: [] });
+
+  return (
+    <Section title="Подложка плана">
+      <p className="note">
+        Растровый план участка под моделью: по нему ставят поле и мачты по факту. PDF и DXF сохраните картинкой PNG или JPG.
+      </p>
+      <label className={`button is-small${busy ? ' is-busy' : ''}`}>
+        <Icon name="upload" />
+        {u ? 'Заменить план' : 'Загрузить план'}
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/*"
+          hidden
+          disabled={busy}
+          onChange={(e) => {
+            void load(e.currentTarget.files?.[0]);
+            e.currentTarget.value = '';
+          }}
+        />
+      </label>
+      {error && <p className="note is-error">{error}</p>}
+      {u ? (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={u.visible} onChange={(e) => setUnderlay({ ...u, visible: e.currentTarget.checked })} />
+            <span>
+              Показывать подложку
+              <small>
+                {Math.round(u.width)} × {Math.round(u.height)} пикселей, {(u.mPerPx * 1000).toFixed(1)} мм на пиксель
+              </small>
+            </span>
+          </label>
+          <div className="fields">
+            <NumberField
+              label="Ширина"
+              unit="м"
+              min={1}
+              max={3000}
+              value={underlayWidth(u)}
+              onChange={(v) => setUnderlay({ ...u, mPerPx: v / u.width })}
+            />
+            <NumberField label="X" unit="м" min={-2000} max={2000} value={u.cx} onChange={(cx) => setUnderlay({ ...u, cx })} />
+            <NumberField label="Y" unit="м" min={-2000} max={2000} value={u.cy} onChange={(cy) => setUnderlay({ ...u, cy })} />
+            <NumberField
+              label="Поворот"
+              unit="°"
+              min={-180}
+              max={180}
+              value={u.rotation}
+              onChange={(rotation) => setUnderlay({ ...u, rotation })}
+            />
+            <NumberField
+              label="Видимость"
+              min={0.05}
+              max={1}
+              step={0.05}
+              value={u.opacity}
+              onChange={(opacity) => setUnderlay({ ...u, opacity })}
+            />
+          </div>
+          <div className="pair">
+            <button className="button is-small" aria-pressed={tool === 'move'} onClick={() => toggleTool('move')}>
+              <Icon name="move" />
+              Двигать по плану
+            </button>
+            <button className="button is-small" aria-pressed={tool === 'calibrate'} onClick={() => toggleTool('calibrate')}>
+              <Icon name="target" />
+              Калибровка
+            </button>
+          </div>
+          {tool === 'calibrate' && (
+            <p className="note">
+              {calib.length === 0
+                ? 'Щёлкните на плане две точки, расстояние между которыми известно, — например, углы разметки.'
+                : calib.length === 1
+                  ? 'Первая точка отмечена. Щёлкните вторую.'
+                  : `Сейчас между точками ${short(measured, 1)} м. Впишите настоящее расстояние и нажмите «Применить».`}
+            </p>
+          )}
+          {pair && (
+            <>
+              <div className="fields">
+                <NumberField
+                  label="Расстояние"
+                  unit="м"
+                  min={0.5}
+                  max={500}
+                  step={0.5}
+                  value={real ?? Math.round(measured * 10) / 10}
+                  onChange={setReal}
+                />
+              </div>
+              <button
+                className="button is-small is-primary"
+                onClick={() => {
+                  const scale = calibratedScale(u, pair[0], pair[1], real ?? measured);
+                  setUnderlay(scaleAbout(u, pair[0], scale));
+                  setState({ underlayTool: 'off', calib: [] });
+                  setReal(null);
+                  notify('Масштаб подложки выставлен по двум точкам.');
+                }}
+              >
+                Применить
+              </button>
+            </>
+          )}
+          <button className="button is-small" onClick={() => {
+            setUnderlay(undefined);
+            setState({ underlayTool: 'off', calib: [] });
+          }}>
+            <Icon name="cross" />
+            Убрать подложку
+          </button>
+        </>
+      ) : null}
+    </Section>
   );
 }
 

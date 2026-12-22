@@ -4,6 +4,7 @@ import { zoneOf } from '../core/zones';
 import { aimAngles, MAX_TILT } from '../core/angles';
 import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
 import { activeGrid } from '../core/project';
+import { SPILL_ZONES } from '../core/spill';
 import { Solver, type Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
@@ -93,12 +94,20 @@ export default function ReportView() {
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
             {project.stands ? <Fact label="Трибуны" value={`${project.stands.rows} рядов, отступ ${short(project.stands.gap, 0)} м`} /> : null}
             {shadedPoints > 0 ? <Fact label="В тени трибуны" value={`${num(shadedPoints)} точек`} /> : null}
+            <Fact
+              label="За участком"
+              value={`${num(results.spill.max, results.spill.limit < 10 ? 1 : 0)} лк, предел ${results.spill.zone} — ${num(results.spill.limit)} лк`}
+            />
           </dl>
           <TypesTable project={project} />
         </Block>
 
         <Block title="Слепящее действие для игроков">
           <Glare results={results} norm={norm} />
+        </Block>
+
+        <Block title="Засветка за пределами участка">
+          <SpillTable results={results} />
         </Block>
 
         <Block title="Режимы и резервное освещение">
@@ -131,13 +140,16 @@ export default function ReportView() {
         <Block title="Как посчитано">
           <p>
             Освещённость в точке — сумма прямого света всех прожекторов по их кривым силы света, умноженная на коэффициент эксплуатации. Отражённый
-            свет, туман, тени от конструкций и деревьев не учитываются. Трибуны и ограда в объёмном виде — показ: их затенение в расчёт не входит, но их высота и
-            положение проверяются при расстановке опор. Показатель GR посчитан по CIE 112 в 96 точках поля на высоте 1,75 м, взгляд
+            свет и туман не учитываются. Трибуны затеняют поле: каждая точка проверяется на прямую видимость из каждого прожектора, и свет,
+            перекрытый трибуной, в сумму не идёт — доля потерь видна в разделе «Установка». Ограда прозрачная и свет не держит; козырьки и
+            опоры в модели не заданы. Засветка за участком считается на земле в полосах 5, 10, 20 и 30 м от границы освещаемой территории.
+            Показатель GR посчитан по CIE 112 в 96 точках поля на высоте 1,75 м, взгляд
             через каждые 15° с наклоном 2° вниз, коэффициент отражения газона 0,2.
           </p>
           <p>
-            Расчёт не проверяет цветопередачу, цветовую температуру, пульсацию и резервное питание. Перед согласованием результаты стоит подтвердить в
-            сертифицированной программе или замером.
+            Расчёт не проверяет цветопередачу, цветовую температуру и пульсацию. Резервное освещение считается по отказу каждого второго
+            прожектора, а не по схеме питания: как именно запитаны группы, проверяет электрик. Перед согласованием результаты стоит подтвердить
+            в сертифицированной программе или замером.
           </p>
         </Block>
       </article>
@@ -417,6 +429,48 @@ function AimingTables({ project }: { project: Project }) {
           </table>
         ))}
       </div>
+    </>
+  );
+}
+
+/** Засветка за границей участка: сколько света уходит на соседние территории. */
+function SpillTable({ results }: { results: Results }) {
+  const spill = results.spill;
+  const digits = spill.limit < 10 ? 1 : 0;
+  return (
+    <>
+      <table className="sheet-table is-tight">
+        <thead>
+          <tr>
+            <th scope="col">Полоса от границы</th>
+            <th scope="col">Наибольшая, лк</th>
+            <th scope="col">Средняя, лк</th>
+            <th scope="col">Предел зоны {spill.zone}, лк</th>
+          </tr>
+        </thead>
+        <tbody>
+          {spill.rows.map((r) => (
+            <tr key={r.distance} className={r.max > spill.limit ? 'is-fail' : 'is-pass'}>
+              <th scope="row">{r.distance} м</th>
+              <td>{num(r.max, digits)}</td>
+              <td>{num(r.avg, digits)}</td>
+              <td>{num(spill.limit)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className={`sheet-verdict ${spill.over ? 'is-fail' : 'is-pass'}`}>
+        <Icon name={spill.over ? 'cross' : 'check'} />
+        {spill.over
+          ? `Засветка ${num(spill.max, digits)} лк в полосе ${num(spill.distance ?? 0)} м — выше предела зоны ${spill.zone}`
+          : `Засветка за участком в пределах зоны ${spill.zone}: ${num(spill.max, digits)} лк из ${num(spill.limit)}`}
+      </p>
+      <p className="sheet-note">
+        Граница участка — освещаемая территория вместе с опорами. Зона окружения выбирается в свойствах проекта: сейчас {spill.zone} — {SPILL_ZONES[spill.zone].where}. CIE 150 задаёт пределы 2 лк (E1),
+        5 лк (E2), 10 лк (E3) и 25 лк (E4). Норма относится к вертикальной освещённости на окнах, здесь же
+        посчитана горизонтальная на земле, поэтому значения — ориентир: превышение предела означает, что границу участка стоит защитить
+        козырьками или наклоном крайних прожекторов внутрь поля.
+      </p>
     </>
   );
 }

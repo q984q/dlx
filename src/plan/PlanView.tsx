@@ -3,11 +3,12 @@ import { aimAngles } from '../core/angles';
 import type { Luminaire, Mast, Project } from '../core/project';
 import { mastTwins, type LampMove } from '../core/symmetry';
 import { clamp } from '../core/vec';
-import { moveAims, moveMast, movesFor } from '../state/actions';
+import { moveAims, moveMast, moveUnderlay, movesFor, setUnderlay } from '../state/actions';
 import { endGesture, getState, setState, useOutcome, useStore, type Layers, type Selection } from '../state/store';
 import { Icon } from '../ui/Icon';
 import { num } from '../ui/format';
 import { drawPlan, fitCamera, lux, toScreen, toWorld, type Camera, type PlanStyle } from './draw';
+import { onUnderlayImage } from './underlay-image';
 import { Legend } from './Legend';
 import { useMap } from './use-map';
 
@@ -21,7 +22,7 @@ const LAYERS: { id: keyof Layers; name: string }[] = [
 type Hit = { kind: 'lamp'; lamp: Luminaire } | { kind: 'mast'; mast: Mast };
 
 interface Drag {
-  kind: 'pan' | 'lamps' | 'mast' | 'box';
+  kind: 'pan' | 'lamps' | 'mast' | 'box' | 'underlay';
   pointer: number;
   /** Экранные координаты нажатия. */
   sx: number;
@@ -46,6 +47,8 @@ export function PlanView() {
   const key = useStore((s) => s.key);
   const layers = useStore((s) => s.layers);
   const selection = useStore((s) => s.selection);
+  const tool = useStore((s) => s.underlayTool);
+  const calib = useStore((s) => s.calib);
   const outcome = useOutcome()!;
   const map = useMap(project, outcome.shown.z);
   const host = useRef<HTMLDivElement>(null);
@@ -60,10 +63,14 @@ export function PlanView() {
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; camera: Camera; x: number; y: number } | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
+  // Картинка подложки приходит асинхронно: когда она загрузилась, холст надо перерисовать.
+  const [imageTick, setImageTick] = useState(0);
 
   const fitted = useMemo(() => fitCamera(project, size.w, size.h, size.w < 600 ? 34 : 56), [key, size.w, size.h]);
   const camera = view && view.key === key ? view.camera : fitted;
   const setCamera = (c: Camera) => setView({ key, camera: c });
+
+  useEffect(() => onUnderlayImage(() => setImageTick((t) => t + 1)), []);
 
   useEffect(() => {
     void document.fonts.load("600 12px 'Sofia Sans Extra Condensed Variable'", '0лк').then(() => setFontsReady(true));
@@ -101,9 +108,10 @@ export function PlanView() {
       text: clamp(camera.scale * 1.7, 11, 16),
       labels: true,
       zone: true,
+      calib,
     };
     drawPlan(ctx, size.w, size.h, camera, project, outcome, map, style);
-  }, [size, camera, project, outcome, map, layers, picked, linked, selection, hover, fontsReady]);
+  }, [size, camera, project, outcome, map, layers, picked, linked, selection, hover, fontsReady, calib, imageTick]);
 
   // Колесо слушаем напрямую: React вешает пассивный обработчик, а странице прокручиваться нельзя.
   useEffect(() => {
@@ -154,6 +162,41 @@ export function PlanView() {
       return;
     }
     const busy = getState().aiming !== null;
+    // Инструмент подложки перехватывает мышь: с ним план не выбирает мачты и не панорамируется.
+    if (!readOnly && !busy && tool === 'calibrate' && project.underlay) {
+      drag.current = {
+        pointer: e.pointerId,
+        sx: p.x,
+        sy: p.y,
+        camera,
+        project,
+        tag: `calib-${++dragCount}`,
+        moved: false,
+        next: null,
+        kind: 'pan',
+        mast: null,
+        lead: null,
+        moves: [],
+      };
+      return;
+    }
+    if (!readOnly && !busy && tool === 'move' && project.underlay) {
+      drag.current = {
+        pointer: e.pointerId,
+        sx: p.x,
+        sy: p.y,
+        camera,
+        project,
+        tag: `underlay-${++dragCount}`,
+        moved: false,
+        next: null,
+        kind: 'underlay',
+        mast: null,
+        lead: null,
+        moves: [],
+      };
+      return;
+    }
     const { lamps, mast } = e.button === 1 || busy || readOnly ? { lamps: [], mast: null } : hitAll(p.x, p.y, e.pointerType === 'touch');
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     const base = { pointer: e.pointerId, sx: p.x, sy: p.y, camera, project, tag: `drag-${++dragCount}`, moved: false, next: null };
@@ -221,11 +264,13 @@ export function PlanView() {
       moveAims(d.project, d.moves, nx, ny, d.tag);
     }
     if (d.kind === 'mast' && d.mast) moveMast(d.mast.id, snap(d.mast.x + dx), snap(d.mast.y + dy), d.mast.h, d.tag);
+    if (d.kind === 'underlay') moveUnderlay(d.project, dx, dy, d.tag);
   };
   const moveRef = useRef(onMove);
   moveRef.current = onMove;
 
   const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const readOnly = getState().present;
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) pinch.current = null;
     const d = drag.current;
@@ -236,6 +281,13 @@ export function PlanView() {
     if (d.kind === 'box') {
       if (box) selectBox(box);
       setBox(null);
+      return;
+    }
+    if (!d.moved && !readOnly && tool === 'calibrate' && e.type !== 'pointercancel' && d.kind === 'pan') {
+      const [wx, wy] = toWorld(camera, size.w, size.h, d.sx, d.sy);
+      const point: [number, number] = [Math.round(wx * 10) / 10, Math.round(wy * 10) / 10];
+      const kept = calib.length >= 2 ? [] : calib;
+      setState({ calib: [...kept, point] });
       return;
     }
     if (d.moved || e.type === 'pointercancel') return;
@@ -273,6 +325,18 @@ export function PlanView() {
           }}
         />
         {box && <div className="marquee" style={{ left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 }} />}
+        {tool !== 'off' && (
+          <div className="underlay-hint" role="status">
+            {tool === 'move'
+              ? 'Тяните план мышью: подложка едет вместе с курсором, поле и мачты остаются на месте.'
+              : calib.length === 0
+                ? 'Щёлкните первую точку на плане — например, угол разметки. Потом вторую.'
+                : calib.length === 1
+                  ? 'Первая точка есть. Щёлкните вторую — и укажите расстояние между ними в свойствах проекта.'
+                  : 'Две точки отмечены: укажите расстояние в свойствах проекта и нажмите «Применить».'}
+            <button onClick={() => setState({ underlayTool: 'off', calib: [] })}>Готово</button>
+          </div>
+        )}
         {cursor && <Readout project={project} hover={hover} cursor={cursor} lux={map.sample(...toWorld(camera, size.w, size.h, cursor.x, cursor.y))} size={size} />}
       </div>
       <div className="stage-bar">
@@ -284,6 +348,16 @@ export function PlanView() {
             </button>
           ))}
         </div>
+        {project.underlay && (
+          <div className="chips" role="group" aria-label="Подложка плана">
+            <button
+              aria-pressed={project.underlay.visible}
+              onClick={() => setUnderlay({ ...project.underlay!, visible: !project.underlay!.visible })}
+            >
+              Подложка
+            </button>
+          </div>
+        )}
         <div className="chips" role="group" aria-label="Масштаб">
           <button onClick={() => zoom(1 / 1.35)} aria-label="Отдалить" title="Отдалить">
             <Icon name="minus" />

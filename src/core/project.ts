@@ -1,4 +1,6 @@
 import type { Photometry } from './photometry.ts';
+import type { SpillZone } from './spill.ts';
+import type { Underlay } from './underlay.ts';
 import type { Vec3 } from './vec.ts';
 
 /** Прямоугольник на плане, стороны вдоль осей x и y, метры. */
@@ -91,8 +93,12 @@ export interface Project {
    * Доводка работает только прицелами, числом и типом прожекторов.
    */
   heightLocked?: boolean;
-  /** Трибуны вдоль бровок: сколько рядов и какие. В расчёт не входят, влияют на расстановку опор. */
+  /** Трибуны вдоль бровок: сколько рядов и какие. Затеняют поле и влияют на расстановку опор. */
   stands?: Stands;
+  /** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */
+  spillZone?: SpillZone;
+  /** Подложка плана: растровый чертёж участка под моделью. */
+  underlay?: Underlay;
 }
 
 export interface Stands {

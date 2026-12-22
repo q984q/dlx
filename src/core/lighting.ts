@@ -8,6 +8,7 @@ import {
   type Rect,
 } from './project';
 import { obstaclesOf, visibleMask, type Obstacle } from './shadows';
+import { SPILL_REACH, siteRect, spillRing, spillRow, spillZoneOf, sumSpill, type Spill } from './spill';
 import { DEG, add, frameFromAim, scale, type Vec3 } from './vec';
 
 /** Прожектор, готовый к расчёту. */
@@ -319,6 +320,8 @@ export interface Results {
   gr: number;
   /** Доля света, закрытого трибунами, по точкам сетки проекта; null — препятствий нет. */
   shade: Float64Array | null;
+  /** Засветка за границей освещаемой территории по полосам 5/10/20/30 м. */
+  spill: Spill;
   /** Вт. */
   power: number;
   /** лм. */
@@ -329,6 +332,26 @@ export interface Results {
 export class Solver {
   private grid: { key: string; field: Field } | null = null;
   private fifa: { key: string; field: Field } | null = null;
+  /** Поля засветки: по одному на полосу, чтобы правка прожектора стоила столько же, сколько на поле. */
+  private spill = new Map<string, Field>();
+
+  /** Засветка за участком: горизонт на земле по контуру за границей освещаемой территории. */
+  private spillOf(project: Project): Spill {
+    const k = project.maintenance;
+    const site = siteRect(project);
+    const rows = SPILL_REACH.map((distance) => {
+      const key = JSON.stringify([site, distance]);
+      let field = this.spill.get(key);
+      if (!field) {
+        if (this.spill.size > 24) this.spill.clear();
+        field = new Field(spillRing(site, distance), [HORIZONTAL]);
+        this.spill.set(key, field);
+      }
+      field.update(project);
+      return spillRow(distance, field.sum, field.points, k);
+    });
+    return sumSpill(rows, spillZoneOf(project));
+  }
 
   solve(project: Project, grid: CalcGrid): Results {
     const k = project.maintenance;
@@ -365,6 +388,7 @@ export class Solver {
       observers,
       gr: observers.reduce((m, o) => Math.max(m, o.gr), 0),
       shade: this.grid.field.shade(),
+      spill: this.spillOf(project),
       power,
       flux,
     };
