@@ -42,6 +42,7 @@ const plural = (n: number, forms: [string, string, string]) => {
 const lamps = (n: number) => plural(n, ['прожектор', 'прожектора', 'прожекторов']);
 const lampsGen = (n: number) => plural(n, ['прожектора', 'прожекторов', 'прожекторов']);
 const mastsWord = (n: number) => plural(n, ['мачта', 'мачты', 'мачт']);
+const spotsWord = (n: number) => plural(n, ['точка установки', 'точки установки', 'точек установки']);
 const pointsWord = (n: number) => plural(n, ['точка', 'точки', 'точек']);
 
 /** Раскладка мачт — чтобы понять, как поднимать установку. */
@@ -90,7 +91,8 @@ export function wishHeight(project: Project, norm?: Norm): number {
 
 export function advice(project: Project, norm: Norm, results: Results, criteria: Criterion[]): Advice[] {
   const out: Advice[] = [];
-  const hall = hallOf(project) !== null;
+  const room = hallOf(project);
+  const hall = room !== null;
   const fifa = norm.grid === 'fifa';
   const eh = fifa ? results.fifa.eh : results.main;
   const failed = (id: string) => criteria.find((c) => c.id === id)?.status === 'fail';
@@ -126,9 +128,9 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
     out.push({
       id: 'locked',
       tone: passed === reach.length ? 'ok' : 'warn',
-      title: 'Высота мачт зафиксирована — подъёма в советах не будет',
+      title: hall ? 'Высота подвеса зафиксирована — поднимать в советах не будем' : 'Высота мачт зафиксирована — подъёма в советах не будет',
       body:
-        `Мачты остаются ${rus(tallest)} м, как на объекте. Ровность и слепящее действие доводим прицелами, нехватку света — ` +
+        `${hall ? 'Подвесы остаются' : 'Мачты остаются'} ${rus(tallest, hall ? 1 : 0)} м, как на объекте. Ровность и слепящее действие доводим прицелами, нехватку света — ` +
         `более мощными лампами или добавкой прожекторов на эти же мачты.` +
         (best
           ? best.id === norm.id
@@ -165,6 +167,24 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
     });
   }
 
+  // Норма может быть задана только через наименьшую (нормы РК): тогда про среднюю совета нет,
+  // а тёмные места остаются без подсказки. Это отдельный совет.
+  const minCriterion = criteria.find((c) => c.id === 'min');
+  if (minCriterion && minCriterion.status === 'fail' && !(required > 0 && eh.avg < required)) {
+    out.push({
+      id: 'dark',
+      tone: 'fail',
+      title: `Тёмные места: наименьшая ${rus(minCriterion.value)} лк при норме ${rus(minCriterion.limit ?? 0)} лк`,
+      body:
+        `Тёмные точки — обычно углы и полосы вдоль бровок: туда свет с ${hall ? 'подвесов' : 'мачт'} падает косо. ` +
+        (hall
+          ? 'В зале ровнее всего помогает добавка точек установки вдоль стен и торцов и более широкие КСС: ' +
+            'свет от перекрытия не достаёт в углы при четырёх точках.'
+          : 'Помогают прицелы: крайние приборы направляют в углы, а не в центр. «Навести автоматически» перебирает узлы сетки именно по наименьшей.') +
+        (failed('u2') ? '' : ''),
+    });
+  }
+
   if (required > 0 && eh.avg < required) {
     const factor = required / Math.max(eh.avg, 0.01);
     const need = Math.max(count + 1, Math.ceil(count * factor));
@@ -176,9 +196,12 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       body:
         `Нужно примерно в ${rus(factor, 2)} раза больше света: добавить ${extra} ${lamps(extra)} к нынешним ${count} ` +
         `или поставить лампы мощнее. ` +
-        (locked
-          ? `Мачты остаются ${rus(tallest)} м: при этой высоте каждый лишний прожектор добавляет и слепящего действия, поэтому после добавки проверьте GR.`
-          : `Если мачты ниже ${rus(wantHeight)} м, часть света уходит мимо поля — подняв их, вы получите ту же среднюю меньшим числом прожекторов.`),
+        (hall
+          ? `Прожекторы висят на ${rus(tallest, 1)} м — выше перекрытия их не поднять. Свет добирается числом и потоком: ` +
+            `добавьте прожекторы на ${spotsWord(project.masts.length)} или возьмите приборы мощнее.`
+          : locked
+            ? `Мачты остаются ${rus(tallest)} м: при этой высоте каждый лишний прожектор добавляет и слепящего действия, поэтому после добавки проверьте GR.`
+            : `Если мачты ниже ${rus(wantHeight)} м, часть света уходит мимо поля — подняв их, вы получите ту же среднюю меньшим числом прожекторов.`),
     });
   } else if (required > 0 && eh.avg > required * 1.6) {
     const spare = Math.floor(count * (1 - (required * 1.05) / eh.avg));
@@ -203,13 +226,18 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       tone: 'fail',
       title: 'Поле не ровное',
       body:
-        `${parts.join(', ')}. Проверьте прицелы: прожекторы мачты должны делить поле на зоны, а не собираться в пятно. ` +
-        'Кнопка «Навести автоматически» подбирает схему наведения из библиотеки и уточняет точки. ' +
-        (locked || tallest >= wantHeight
-          ? `Мачты ${rus(tallest)} м — дело в прицелах: разведите лучи по зонам, тогда пятна сойдутся.`
-          : corners
-            ? `При ${project.masts.length} мачтах по углам ровнее всего получается с высоты от ${rus(wantHeight)} м.`
-            : `С нынешних ${rus(tallest)} м свет ложится пятнами — на ${rus(wantHeight)} м поле выходит ровнее.`),
+        `${parts.join(', ')}. ` +
+        (hall
+          ? `Дело не в прицелах, а в высоте: с ${rus(tallest, 1)} м под перекрытием каждый прибор светит пятном. ` +
+            `Ровнее всего в зале помогают ${spotsWord(project.masts.length + 2)} вместо ${rus(project.masts.length, 0)} ` +
+            'и более широкие кривые силы света у приборов; «Навести автоматически» разведёт лучи по зонам, но пятна от низкого подвеса этим не убрать.'
+          : `Проверьте прицелы: прожекторы мачты должны делить поле на зоны, а не собираться в пятно. ` +
+            'Кнопка «Навести автоматически» подбирает схему наведения из библиотеки и уточняет точки. ' +
+            (locked || tallest >= wantHeight
+              ? `Мачты ${rus(tallest)} м — дело в прицелах: разведите лучи по зонам, тогда пятна сойдутся.`
+              : corners
+                ? `При ${project.masts.length} мачтах по углам ровнее всего получается с высоты от ${rus(wantHeight)} м.`
+                : `С нынешних ${rus(tallest)} м свет ложится пятнами — на ${rus(wantHeight)} м поле выходит ровнее.`)),
     });
   }
 
@@ -326,7 +354,9 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
     }
   }
 
-  const steepCount = project.luminaires.filter((l) => aimAngles(l).tilt > aimPolicy(norm).tilt).length;
+  // Правило «не круче 70° от вертикали» — из руководств FIFA и УЕФА для мачт на открытом поле.
+  // В зале прибор висит под перекрытием, и наклон к дальнему краю там неизбежен и не нормируется.
+  const steepCount = hall ? 0 : project.luminaires.filter((l) => aimAngles(l).tilt > aimPolicy(norm).tilt).length;
   if (steepCount > 0 && !(norm.gr !== undefined && results.gr > norm.gr)) {
     out.push({
       id: 'tilt',
@@ -336,14 +366,59 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
     });
   }
 
+  // Вертикаль зала по ВСН 1-73: 30 лк на 1…5 м проверяются по четырём плоскостям площадки.
+  if (hall && norm.evHall && results.hallEv) {
+    const low = [
+      { where: 'на 1 м', value: results.hallEv.z1.avg },
+      { where: 'на 5 м', value: results.hallEv.z5.avg },
+    ].filter((x) => x.value < norm.evHall!);
+    if (low.length > 0) {
+      out.push({
+        id: 'hall-vertical',
+        tone: 'fail',
+        title: `Вертикаль у стен ниже ВСН: ${low.map((x) => `${rus(x.value)} лк ${x.where}`).join(', ')} при норме ${rus(norm.evHall)} лк`,
+        body:
+          'ВСН 1-73 требует 30 лк на высоте 1–5 м: иначе мяч теряется на фоне стены. Вертикаль набирается не потоком вниз, ' +
+          'а приборами, направленными на стену. Помогает добавка точек установки вдоль стен и более широкие КСС: ' +
+          'при четырёх точках на 40 × 20 м вертикаль у торцов набирается с трудом.',
+      });
+    }
+  }
+
+  // Прожектор вплотную к остеклению: свет уходит в стекло, а на плане это выглядит нормой.
+  const glass = room?.windows;
+  if (hall && glass) {
+    const g = project.ground;
+    const near = project.luminaires.filter((l) => {
+      if (l.pos[2] < glass.sill || l.pos[2] > glass.top) return false;
+      const dx = Math.min(Math.abs(l.pos[0] - (g.cx - g.l / 2)), Math.abs(l.pos[0] - (g.cx + g.l / 2)));
+      const dy = Math.min(Math.abs(l.pos[1] - (g.cy - g.w / 2)), Math.abs(l.pos[1] - (g.cy + g.w / 2)));
+      return Math.min(dx, dy) < 0.5;
+    }).length;
+    if (near > 0) {
+      out.push({
+        id: 'hall-glass',
+        tone: 'warn',
+        title: `${near} ${lamps(near)} ${near === 1 ? 'стоит' : 'стоят'} вплотную к остеклению`,
+        body:
+          `Окна в зале занимают ${rus(glass.sill, 1)}–${rus(glass.top, 1)} м: прибор на этом уровне светит в стекло и в отражение, ` +
+          'а часть потока уходит на улицу. Поднимите точку выше верха проёма или сдвиньте внутрь зала.',
+      });
+    }
+  }
+
   const suggested = NORMS.find((n) => n.id === suggestNorm(project, results));
   if (suggested && suggested.id !== norm.id) {
     const other = normTitle(suggested);
     out.push({
       id: 'class',
       tone: 'warn',
-      title: `Выбран ${normTitle(norm)}, а по свету поле проходит другой класс`,
-      body: `По средней освещённости установка ближе к классу «${other}». Если класс в техзадании выше — не хватает света; если ниже — можно сэкономить на прожекторах.`,
+      title: `Выбран ${normTitle(norm)}, а по свету установка проходит «${other}»`,
+      body:
+        norm.eh.avg === undefined
+          ? `Норма задана через наименьшую освещённость, а по средней установка выходит на класс «${other}» того же вида. ` +
+            'Это не ошибка: сравните, что требует техзадание, — средняя и наименьшая проверяются по-разному, и согласовывать лучше по протоколу.'
+          : `По средней освещённости установка ближе к классу «${other}». Если класс в техзадании выше — не хватает света; если ниже — можно сэкономить на прожекторах.`,
     });
   }
 

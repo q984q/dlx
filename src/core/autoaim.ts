@@ -9,6 +9,7 @@ import {
   type Normal,
 } from './lighting';
 import { fifaViews, Goal, veilRow, type Views } from './goal';
+import { hallOf } from './hall';
 import { aimPolicy, type Norm } from './norms';
 import { gridPoints, type CalcGrid, type Luminaire, type Mast, type Project, type Rect } from './project';
 import { SCHEMES, mastSpot, type Aim, type MastSpot } from './schemes';
@@ -88,9 +89,17 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
   const variables = buildVariables(project, types, pitch);
   if (variables.length === 0) return;
 
-  const policy = aimPolicy(norm);
+  // Зал проверяется по ВСН 1-73 ещё и по вертикали на 1…5 м, поэтому наводка должна её видеть:
+  // иначе «Навести автоматически» разводит лучи только по полу, а у стен остаётся темно.
+  const hallVertical = !!(norm.evHall && hallOf(project));
+  const basePolicy = aimPolicy(norm);
+  const policy = hallVertical ? { ...basePolicy, ev: Math.max(basePolicy.ev, 0.15) } : basePolicy;
+  // Требование к вертикали в зале — по средней худшей плоскости, а не по минимуму в точке:
+  // плоскость, обращённая от приборов, всегда даёт ноль.
+  const normGoal: Norm = hallVertical && !norm.ev ? { ...norm, ev: { avg: norm.evHall! } } : norm;
   const plane = norm.grid === 'fifa' ? fifaGrid(pitch) : grid;
-  const normals = norm.grid === 'fifa' && norm.ev ? [HORIZONTAL, ...verticalNormals(pitch)] : [HORIZONTAL];
+  const normals =
+    (norm.grid === 'fifa' && norm.ev) || hallVertical ? [HORIZONTAL, ...verticalNormals(pitch)] : [HORIZONTAL];
 
   // Поиск идёт по прореженной сетке: на больших полях полная сетка дала бы таблицы вкладов
   // в гигабайты. Итог всё равно считается по сетке нормы — прореживается только прицел.
@@ -113,7 +122,7 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
   // не задан, но игровое поле всё равно не должно слепить — берём предел УЕФА 50.
   const glareLimit = norm.gr ?? (policy.gr > 0 ? 50 : undefined);
   const goal = new Goal({
-    norm: norm.gr ? norm : { ...norm, gr: glareLimit },
+    norm: normGoal.gr ? normGoal : { ...normGoal, gr: glareLimit },
     policy,
     n,
     // Перепады считаются только по полной сетке: на прореженной соседние точки далеко друг от друга.

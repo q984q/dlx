@@ -361,12 +361,24 @@ export function normNeeds(n: Norm): string {
 }
 
 /** Самый строгий класс, до которого проект дотягивается по средней освещённости. */
+/**
+ * Какой класс установка проходит по средней. Раньше здесь были жёстко прописаны футбольные
+ * классы, и в зале программа советовала «футбол, класс I», хотя человек считает футзал или
+ * баскетбол. Теперь сравниваются только классы того же вида, а классы по нормам РК (они
+ * заданы через наименьшую, а не среднюю) в сравнение не идут.
+ */
 export function suggestNorm(project: Project, r: Results): string {
-  const big = Math.max(project.pitch.l, project.pitch.w) >= 90;
-  if (big && r.fifa.eh.avg >= 760) {
-    return r.fifa.eh.avg >= 1400 ? 'kff-4' : r.fifa.eh.avg >= 1150 ? 'kff-3' : 'kff-2';
-  }
-  return r.main.avg >= 480 ? 'en-1' : r.main.avg >= 190 ? 'en-2' : 'en-3';
+  const sport = project.sport ?? 'football';
+  const measure = (n: Norm) => (n.grid === 'fifa' ? r.fifa.eh.avg : r.main.avg);
+  const pool = NORMS.filter((n) => n.eh.avg !== undefined && !n.id.endsWith('-kz'));
+  const same = pool.filter((n) => (n.sport ?? 'football') === sport);
+  const list = same.length ? same : pool;
+  const fits = list
+    .filter((n) => measure(n) >= (n.eh.avg ?? 0))
+    .sort((a, b) => (b.eh.avg ?? 0) - (a.eh.avg ?? 0));
+  if (fits.length) return fits[0]!.id;
+  const weakest = [...list].sort((a, b) => (a.eh.avg ?? 0) - (b.eh.avg ?? 0))[0];
+  return weakest?.id ?? project.normId;
 }
 
 export type Status = 'pass' | 'near' | 'fail' | 'info';
