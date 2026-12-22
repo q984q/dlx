@@ -6,6 +6,7 @@ import { FIFA_GRID_ID } from '../core/lighting';
 import { NORMS, normOf, suggestNorm } from '../core/norms';
 import type { Photometry } from '../core/photometry';
 import {
+  typeOf,
   activeGrid,
   newId,
   standardGridCounts,
@@ -17,7 +18,9 @@ import {
   type ProjectInfo,
   type Rect,
 } from '../core/project';
+import { summarize } from '../core/photometry';
 import { mastTwins, withTwins, type LampMove } from '../core/symmetry';
+import { lamps } from '../ui/format';
 import type { Vec3 } from '../core/vec';
 import { saveProject } from './storage';
 import { edit, endGesture, getState, outcomeOf, setState, subscribe } from './store';
@@ -39,6 +42,31 @@ export function showProject(project: Project, origin: string, key = newId('p')):
     view: getState().view === 'report' ? 'plan' : getState().view,
     notice: null,
   });
+  explainZero(ready);
+}
+
+/**
+ * Если расчёт даёт ноль, говорим почему: чаще всего в файле нет кривой силы света у прожекторов,
+ * и тогда все точки чёрные — со стороны это выглядит как «расчёт не работает».
+ */
+function explainZero(project: Project): void {
+  const { results } = outcomeOf(project);
+  if (results.main.avg > 0) return;
+  if (!project.luminaires.length) {
+    notify('В проекте нет прожекторов: добавьте их на мачте в свойствах.', 'error');
+    return;
+  }
+  const blind = project.luminaires.filter((l) => {
+    const type = typeOf(project, l);
+    return !type || summarize(type).peak <= 0;
+  }).length;
+  if (blind === project.luminaires.length) {
+    notify(`Освещённость нулевая: у ${blind === 1 ? 'прожектора' : 'всех прожекторов'} нет кривой силы света. Добавьте файл .ies или .ldt в свойствах.`, 'error');
+  } else if (blind > 0) {
+    notify(`У ${lamps(blind)} из ${project.luminaires.length} нет кривой силы света — они не светят. Добавьте .ies или .ldt.`, 'error');
+  } else {
+    notify('Освещённость нулевая: прожекторы не попадают на поле. Проверьте прицеливание.', 'error');
+  }
 }
 
 const extension = (name: string) => name.toLowerCase().split('.').pop() ?? '';

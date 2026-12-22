@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Solver, FIFA_GRID_ID, fifaGrid, type Results } from '../core/lighting';
 import { check, normOf, type Criterion, type Norm } from '../core/norms';
-import { activeGrid, type CalcGrid, type Project } from '../core/project';
+import { activeGrid, type CalcGrid, type Project, luminaireFlux, typeOf } from '../core/project';
 
 export type View = 'plan' | 'scene' | 'report';
 export type Selection = { kind: 'none' } | { kind: 'mast'; id: string } | { kind: 'lamps'; ids: string[] };
@@ -153,10 +153,40 @@ const solver = new Solver();
 let outcomeFor: Project | null = null;
 let outcome: Outcome | null = null;
 
+/** Пустые результаты: ими подменяем расчёт, если он сорвался, чтобы интерфейс не пропадал. */
+function emptyResults(project: Project): Results {
+  const fifa = fifaGrid(project.pitch);
+  const n = fifa.nx * fifa.ny;
+  const zero = { avg: 0, min: 0, max: 0, u1: 0, u2: 0 };
+  return {
+    values: new Float64Array(0),
+    main: zero,
+    fifa: { nx: fifa.nx, ny: fifa.ny, planes: Array.from({ length: 5 }, () => new Float64Array(n)), eh: zero, ev: [zero, zero, zero, zero] },
+    observers: [],
+    gr: 0,
+    power: project.luminaires.reduce((sum, l) => sum + (typeOf(project, l)?.power ?? 0), 0),
+    flux: project.luminaires.reduce((sum, l) => sum + luminaireFlux(l, typeOf(project, l)), 0),
+  };
+}
+
+let failedFor: Project | null = null;
+
 export function outcomeOf(project: Project): Outcome {
   if (outcome && outcomeFor === project) return outcome;
-  const grid = activeGrid(project);
-  const results = solver.solve(project, grid);
+  let grid: CalcGrid;
+  let results: Results;
+  try {
+    grid = activeGrid(project);
+    results = solver.solve(project, grid);
+  } catch (error) {
+    // Сорванный расчёт не должен оставлять пустой экран: показываем причину и нулевые значения.
+    if (failedFor !== project) {
+      failedFor = project;
+      setState({ notice: { text: `Расчёт не удался: ${error instanceof Error ? error.message : String(error)}. Проверьте сетку и прожекторы.`, tone: 'error' } });
+    }
+    grid = fifaGrid(project.pitch);
+    results = emptyResults(project);
+  }
   const norm = normOf(project);
   const byFifa = norm.grid === 'fifa' || project.gridId === FIFA_GRID_ID;
   outcomeFor = project;
