@@ -91,6 +91,19 @@ export interface Project {
    * Доводка работает только прицелами, числом и типом прожекторов.
    */
   heightLocked?: boolean;
+  /** Трибуны вдоль бровок: сколько рядов и какие. В расчёт не входят, влияют на расстановку опор. */
+  stands?: Stands;
+}
+
+export interface Stands {
+  /** Число рядов. */
+  rows: number;
+  /** Глубина ряда, м. */
+  tread: number;
+  /** Подъём ряда, м. */
+  rise: number;
+  /** Отступ от бровки до первого ряда, м. */
+  gap: number;
 }
 
 let counter = 0;

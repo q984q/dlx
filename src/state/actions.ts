@@ -4,7 +4,7 @@ import { LAYOUTS, mastLuminaires, mastSpots, suggestHeight, type Layout } from '
 import { nameMasts, readDlx } from '../core/dlx';
 import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
-import { aimPolicy, NORMS, normOf, suggestNorm } from '../core/norms';
+import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import type { Photometry } from '../core/photometry';
 import {
   typeOf,
@@ -187,6 +187,9 @@ export const setCustom = (patch: Limits & { gr?: number }): void =>
 export const setMaintenance = (maintenance: number): void => edit((p) => ({ ...p, maintenance }), 'maintenance');
 export const setGrid = (gridId: string): void => edit((p) => ({ ...p, gridId }));
 export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, symmetric }));
+
+/** Трибуны вдоль бровок: только показ и проверка расстановки опор, в расчёт не входят. */
+export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...p, stands }));
 
 /** Установка уже построена: высоту и места мачт не трогаем, доводим только светом. */
 export const setHeightLocked = (heightLocked: boolean): void => edit((p) => ({ ...p, heightLocked }));
@@ -546,6 +549,131 @@ export async function bringToNorm(): Promise<void> {
       );
     }
   }
+}
+
+/** Короткая сводка проекта: сколько требований выполнено и что получилось. */
+function tally(project: Project): { passed: number; total: number; failed: Criterion[]; avg: number; gr: number; u2: number } {
+  const { criteria, results } = outcomeOf(project);
+  const norm = normOf(project);
+  const checked = criteria.filter((c) => c.status !== 'info');
+  const fifa = norm.grid === 'fifa';
+  return {
+    passed: checked.filter((c) => c.status !== 'fail').length,
+    total: checked.length,
+    failed: checked.filter((c) => c.status === 'fail'),
+    avg: fifa ? results.fifa.eh.avg : results.main.avg,
+    gr: results.gr,
+    u2: (fifa ? results.fifa.eh : results.main).u2,
+  };
+}
+
+/** Поднимает все мачты до нужной высоты, сохраняя расстановку. */
+function liftTo(h: number): void {
+  edit((p) => {
+    let next = p;
+    for (const m of p.masts) next = placeMast(next, m.id, m.x, m.y, h);
+    return next;
+  }, 'lift');
+}
+
+/** Меняет число прожекторов на каждой мачте в заданное число раз. */
+function scaleLamps(factor: number): void {
+  const project = getState().project;
+  if (!project) return;
+  for (const m of project.masts) {
+    const own = project.luminaires.filter((l) => l.mastId === m.id).length;
+    if (own > 0) setLampCount(m.id, Math.max(1, Math.min(300, Math.round(own * factor))));
+  }
+}
+
+/**
+ * Исправить всё автоматически: программа сама перебирает доступные рычаги, пока требования
+ * класса не сойдутся или пока улучшать нечего.
+ *
+ * Порядок как у проектировщика: высота (если объект не построен) → наводка → число прожекторов.
+ * Слепящее действие лечится высотой и прицелами, а если объект уже стоит — уменьшением числа
+ * прожекторов; недобор света — добавкой; пересвет — снятием. Каждый проход виден на плане,
+ * в конце — честный отчёт: что было и что стало.
+ */
+export async function autoFix(): Promise<void> {
+  const start = getState().project;
+  if (!start || getState().aiming !== null) return;
+  const norm = normOf(start);
+  const locked = !!start.heightLocked;
+  const required = norm.eh.avg ?? 0;
+  const before = tally(start);
+  let lastKey = '';
+  let rounds = 0;
+  let lifted = false;
+
+  for (; rounds < 4; rounds++) {
+    const project = getState().project;
+    if (!project) return;
+    const now = tally(project);
+    if (now.failed.length === 0) break;
+    const key = now.failed.map((c) => c.id).join();
+    if (key === lastKey) break;
+    lastKey = key;
+
+    const vertical = now.failed.some((c) => c.group === 'Вертикальная освещённость');
+    const glare = now.failed.some((c) => c.group === 'Слепящее действие');
+    const wish = wishHeight(project, norm);
+    const tallest = Math.max(...project.masts.map((m) => m.h));
+
+    // 1. Высота: главный рычаг и для света, и для слепящего действия. Только если можно.
+    if (!locked && !lifted && tallest + 0.5 < wish && (vertical || glare || (required > 0 && now.avg < required))) {
+      liftTo(wish);
+      lifted = true;
+      notify(`Мачты подняты с ${num(tallest, 0)} до ${num(wish, 0)} м.`);
+      await runAim();
+      continue;
+    }
+
+    // 2. Число прожекторов: недобор, пересвет или слишком много источников на низких мачтах.
+    let factor = 0;
+    if (required > 0 && now.avg < required * 0.98) factor = Math.min(1.6, required / Math.max(now.avg, 0.01));
+    else if (required > 0 && now.avg > required * 1.25) factor = (required * 1.1) / now.avg;
+    else if (glare && locked) factor = 0.88;
+    if (factor > 0.02 && factor !== 1) {
+      scaleLamps(factor);
+      notify(
+        factor > 1
+          ? `Света не хватало: прожекторов стало больше в ${num(factor, 2)} раза.`
+          : `Прожекторов стало меньше в ${num(1 / factor, 2)} раза: меньше источников — меньше слепящего действия.`,
+      );
+      await runAim();
+      continue;
+    }
+
+    // 3. Остаётся наводка: ровность, перепады, вертикаль.
+    await runAim();
+  }
+
+  endGesture();
+  const finish = getState().project;
+  if (!finish) return;
+  const after = tally(finish);
+  const done = `${after.passed} из ${after.total}`;
+  const was = `${before.passed} из ${before.total}`;
+  if (after.failed.length === 0) {
+    notify(
+      `Готово: выполнены все требования класса (${done}). Было ${was}. ` +
+        `Средняя ${num(after.avg)} лк, Eмин/Eср ${num(after.u2, 2)}, GR ${num(after.gr)}, мачты ${num(Math.max(...finish.masts.map((m) => m.h)), 0)} м.`,
+      'info',
+      16000,
+    );
+    return;
+  }
+  const missing = after.failed.slice(0, 4).map((c) => c.label).join(', ');
+  const verticalFail = after.failed.some((c) => c.group === 'Вертикальная освещённость');
+  const glareFail = after.failed.some((c) => c.group === 'Слепящее действие');
+  const hints: string[] = [];
+  if (verticalFail) hints.push('вертикаль добирают прожекторами, наклонёнными поперёк поля');
+  if (glareFail) hints.push('слепящее действие — высотой мачт и наклоном лучей ближе к полю');
+  const why = locked
+    ? `Мачты зафиксированы: ${hints.length ? `${hints.join('; ')}, а наводкой это не лечится` : 'дальше нужна реконструкция'} — или честно согласовать класс по факту.`
+    : 'Дальше упирается в геометрию: этим числом мачт и ламп больше не выжать — нужна другая раскладка, мачты выше или прожекторы мощнее.';
+  notify(`Стало ${done} (было ${was}), не сходится: ${missing}. ${why}`, 'info', 18000);
 }
 
 /**

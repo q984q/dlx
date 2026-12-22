@@ -298,37 +298,44 @@ function latticeMast(mast: { x: number; y: number; h: number }): THREE.LineSegme
 }
 
 /**
- * Трибуны вдоль бровок: восемь рядов по 0,9 м глубины и 0,4 м подъёма, отступ 8 м от поля.
- * Это не расчётная часть, а объём для показа заказчику: тени и переотражения от трибун
- * в светотехнический расчёт не входят.
+ * Трибуны вдоль бровок: ступени, сиденья и ограждение первого ряда. Размеры берутся из
+ * проекта, поэтому подъём ряда и отступ видно так же, как в задании. В расчёт не входят.
  */
-function stands({ pitch }: Project): THREE.Group {
+function stands({ pitch, stands }: Project): THREE.Group {
   const group = new THREE.Group();
-  const rows = 8;
-  const tread = 0.9;
-  const rise = 0.4;
-  const gap = 8;
+  const cfg = stands ?? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 };
+  const { rows, tread, rise, gap } = cfg;
   const length = pitch.l + 10;
-  const geometry = new THREE.BoxGeometry(length, rise, tread);
-  const seats = new THREE.MeshBasicMaterial({ color: '#4a5663' });
-  const fronts = new THREE.MeshBasicMaterial({ color: '#3a4552' });
-  const mesh = new THREE.InstancedMesh(geometry, seats, rows * 2);
-  const front = new THREE.InstancedMesh(new THREE.BoxGeometry(length, rise + 0.12, 0.12), fronts, rows * 2);
+  const step = new THREE.BoxGeometry(length, 1, tread);
+  const seat = new THREE.BoxGeometry(length * 0.98, 0.16, tread * 0.42);
+  const steps = new THREE.InstancedMesh(step, new THREE.MeshBasicMaterial({ color: '#414c58' }), rows * 2);
+  const seats = new THREE.InstancedMesh(seat, new THREE.MeshBasicMaterial({ color: '#57646f' }), rows * 2);
+  const railBars: number[] = [];
   const matrix = new THREE.Matrix4();
   let i = 0;
   for (const side of [-1, 1]) {
     for (let r = 0; r < rows; r++) {
       const offset = pitch.w / 2 + gap + r * tread;
-      const y = (r + 0.5) * rise;
-      // world(): x → x, y → −z, z → y.
-      matrix.makeTranslation(pitch.cx, y, -(pitch.cy + side * offset));
-      mesh.setMatrixAt(i, matrix);
-      matrix.makeTranslation(pitch.cx, y, -(pitch.cy + side * (offset - tread / 2)));
-      front.setMatrixAt(i, matrix);
+      const top = (r + 1) * rise;
+      // Каждый ряд — ступень от земли до своей высоты: так видно подъём трибуны.
+      matrix.makeScale(1, top, 1).setPosition(pitch.cx, top / 2, -(pitch.cy + side * offset));
+      steps.setMatrixAt(i, matrix);
+      matrix.makeTranslation(pitch.cx, top + 0.08, -(pitch.cy + side * (offset - tread * 0.2)));
+      seats.setMatrixAt(i, matrix);
       i++;
     }
+    // Ограждение перед первым рядом.
+    const edge = pitch.w / 2 + gap - 0.35;
+    const y0 = 1.05;
+    for (let x = -length / 2; x < length / 2; x += 2.5) {
+      railBars.push(pitch.cx + x, 0, -(pitch.cy + side * edge), pitch.cx + x, y0, -(pitch.cy + side * edge));
+    }
+    railBars.push(pitch.cx - length / 2, y0, -(pitch.cy + side * edge), pitch.cx + length / 2, y0, -(pitch.cy + side * edge));
   }
-  group.add(mesh, front);
+  group.add(steps, seats);
+  const rails = new THREE.BufferGeometry();
+  rails.setAttribute('position', new THREE.Float32BufferAttribute(railBars, 3));
+  group.add(new THREE.LineSegments(rails, new THREE.LineBasicMaterial({ color: '#8d9aa6', transparent: true, opacity: 0.85 })));
   return group;
 }
 

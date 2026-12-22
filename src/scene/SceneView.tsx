@@ -39,6 +39,8 @@ export default function SceneView() {
   const [chart, setChart] = useState(false);
   const [rays, setRays] = useState(false);
   const [detail, setDetail] = useState<RigDetail>(DEFAULT_DETAIL);
+  // Трибуны, заданные в проекте, показываются всегда; переключатель может их скрыть.
+  const detailNow: RigDetail = { ...detail, stands: detail.stands || !!project.stands };
   const outcome = useOutcome()!;
   const map = useMap(project, outcome.shown.z);
   const host = useRef<HTMLDivElement>(null);
@@ -177,7 +179,7 @@ export default function SceneView() {
     const picked = new Set(
       selection.kind === 'lamps' ? selection.ids : selection.kind === 'mast' ? project.luminaires.filter((l) => l.mastId === selection.id).map((l) => l.id) : [],
     );
-    s.rig.rebuild(project, picked, rays, detail);
+    s.rig.rebuild(project, picked, rays, detailNow);
     s.draw();
   }, [project, selection, rays, detail]);
 
@@ -297,9 +299,9 @@ export default function SceneView() {
           )}
           {!present && (
             <button
-              aria-pressed={detail.stands}
-              onClick={() => setDetail({ ...detail, stands: !detail.stands })}
-              title="Трибуны вдоль бровок: восемь рядов. Показ, в расчёт не входят"
+              aria-pressed={detailNow.stands}
+              onClick={() => setDetail({ ...detail, stands: !detailNow.stands })}
+              title="Трибуны вдоль бровок: ряды, подъём и отступ задаются в свойствах проекта. В расчёт не входят"
             >
               Трибуны
             </button>

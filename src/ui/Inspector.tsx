@@ -9,6 +9,7 @@ import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project
 import { mastTwins } from '../core/symmetry';
 import {
   addMast,
+  autoFix,
   bringToNorm,
   rebuildLayout,
   deleteSelected,
@@ -27,6 +28,7 @@ import {
   setMaintenance,
   setPitch,
   setHeightLocked,
+  setStands,
   setSymmetric,
 } from '../state/actions';
 import { setState, useOutcome, useStore } from '../state/store';
@@ -105,8 +107,10 @@ function ProjectPanel({ project }: { project: Project }) {
   const lift = !locked && tallest + 0.5 < wish;
   const corners = mastLayout(project) === 'corners';
   const verticalOk = !criteria.some((c) => c.group === 'Вертикальная освещённость' && c.status === 'fail');
-  const step = lift
-    ? `Мачты поднимутся с ${short(tallest, 0)} до ${short(wish, 0)} м и наведутся заново; если света не хватит — добавлю прожекторы.`
+  const step = locked
+    ? `Мачты остаются ${short(tallest, 0)} м. Программа сама переберёт прицелы, число и мощность прожекторов и остановится, когда требования сойдутся или улучшать станет нечего.`
+    : lift
+    ? `Мачты поднимутся с ${short(tallest, 0)} до ${short(wish, 0)} м, прицелы и число прожекторов подберутся сами; пересвет снимется.`
     : locked
       ? `Мачты остаются ${short(tallest, 0)} м: наведу заново, а если средней не хватит — добавлю прожекторы и сниму лишние при пересвете.`
       : 'Мачты уже на расчётной высоте: наведу заново, а если средней не хватит — добавлю прожекторы.';
@@ -138,11 +142,14 @@ function ProjectPanel({ project }: { project: Project }) {
           ))}
         </ul>
         {notes.length > 3 && <p className="note">Ещё {notes.length - 3} — в отчёте, раздел «Рекомендации».</p>}
-        <button className="button is-primary" onClick={() => void bringToNorm()} disabled={aiming}>
+        <button className="button is-primary" onClick={() => void autoFix()} disabled={aiming}>
           <Icon name="target" />
-          {locked ? 'Довести светом, без подъёма мачт' : lift ? `Поднять мачты до ${short(wish, 0)} м и навести` : 'Довести до нормы'}
+          Исправить всё автоматически
         </button>
         <p className="note">{step}</p>
+        <button className="button is-small" onClick={() => void bringToNorm()} disabled={aiming}>
+          {locked ? 'Только наводка и свет' : lift ? `Поднять мачты до ${short(wish, 0)} м` : 'Только наводка и свет'}
+        </button>
         {corners && !verticalOk && !locked && (
           <>
             <div className="pair">
@@ -174,6 +181,47 @@ function ProjectPanel({ project }: { project: Project }) {
           />
         </div>
         <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!!project.stands}
+            onChange={(e) => setStands(e.currentTarget.checked ? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 } : undefined)}
+          />
+          <span>
+            Трибуны вдоль бровок
+            <small>Восемь рядов по 0,9 м, подъём 0,4 м, отступ 8 м. Видны в 3D, учитываются при расстановке опор.</small>
+          </span>
+        </label>
+        {project.stands && (
+          <div className="fields">
+            <NumberField
+              label="Рядов"
+              min={2}
+              max={30}
+              digits={0}
+              value={project.stands.rows}
+              onChange={(rows) => setStands({ ...project.stands!, rows: Math.round(rows) })}
+            />
+            <NumberField
+              label="Отступ"
+              unit="м"
+              min={5}
+              max={30}
+              step={0.5}
+              value={project.stands.gap}
+              onChange={(gap) => setStands({ ...project.stands!, gap })}
+            />
+            <NumberField
+              label="Подъём ряда"
+              unit="м"
+              min={0.2}
+              max={0.8}
+              step={0.05}
+              value={project.stands.rise}
+              onChange={(rise) => setStands({ ...project.stands!, rise })}
+            />
+          </div>
+        )}
         <label className="check">
           <input type="checkbox" checked={!!project.heightLocked} onChange={(e) => setHeightLocked(e.currentTarget.checked)} />
           <span>

@@ -32,7 +32,11 @@ export interface MastIssue {
   needHeight: number;
 }
 
-/** Проверка расстановки опор по правилам. Пустой список — всё в порядке. */
+/**
+ * Проверка расстановки опор по правилам. Пустой список — всё в порядке.
+ * Если у проекта есть трибуны, добавляются ещё два условия: опора не стоит в трибуне
+ * и её прожекторы не спрятаны за кромкой трибуны.
+ */
 export function mastIssues(project: Project): MastIssue[] {
   const { pitch } = project;
   const out: MastIssue[] = [];
@@ -49,6 +53,19 @@ export function mastIssues(project: Project): MastIssue[] {
     }
     if (m.h < MIN_MAST_HEIGHT) problems.push(`высота ${Math.round(m.h)} м — ниже ${MIN_MAST_HEIGHT} м для игры не применяют`);
     if (m.h + 0.5 < needHeight) problems.push(`до 25° от центра поля нужно ${Math.round(needHeight)} м`);
+    const stand = project.stands;
+    if (stand) {
+      const top = stand.rows * stand.rise;
+      const inner = pitch.w / 2 + stand.gap;
+      const outer = inner + stand.rows * stand.tread;
+      const alongPitch = Math.abs(m.x - pitch.cx) <= pitch.l / 2 + 6;
+      const depth = Math.abs(m.y - pitch.cy);
+      if (alongPitch && depth > inner - 0.5 && depth < outer + 0.5) {
+        problems.push('стоит в трибуне: опору ставят за последним рядом или на кромке крыши');
+      } else if (alongPitch && depth >= outer && m.h < top + 1) {
+        problems.push(`прожекторы ниже кромки трибуны (${Math.round(top * 10) / 10} м): трибуна закроет часть поля`);
+      }
+    }
     if (problems.length) out.push({ mastId: m.id, name: m.name, problems, needHeight });
   }
   return out;
