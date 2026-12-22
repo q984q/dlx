@@ -1,6 +1,17 @@
-import { accumulate, emitterOf, fifaGrid, HORIZONTAL, verticalNormals, type Normal } from './lighting';
-import type { Norm } from './norms';
-import { gridPoints, type CalcGrid, type Limits, type Luminaire, type Mast, type Project } from './project';
+import {
+  accumulate,
+  emitterOf,
+  fifaGrid,
+  glare,
+  HORIZONTAL,
+  verticalNormals,
+  type Emitter,
+  type Normal,
+} from './lighting';
+import { fifaViews, Goal, veilRow, type Views } from './goal';
+import { aimPolicy, type Norm } from './norms';
+import { gridPoints, type CalcGrid, type Luminaire, type Mast, type Project, type Rect } from './project';
+import { SCHEMES, mastSpot, type Aim, type MastSpot } from './schemes';
 import type { Photometry } from './photometry';
 import { clamp, type Vec3 } from './vec';
 
@@ -30,60 +41,146 @@ interface Variable {
   /** Точка прицеливания относительно центра поля. */
   aim: [number, number];
   tableKey: string;
+  /** Положение мачты относительно поля и номер прожектора на ней — для схем наведения. */
+  spot: MastSpot;
+  index: number;
+  count: number;
+  /** Куда ставит прожектор схема наведения. */
+  spotAims: Map<string, [number, number]>;
+}
+
+/** Что умеет один прожектор или группа: свет на расчётные плоскости и вклад в слепящее действие. */
+interface Row {
+  light: Float32Array;
+  veil: Float32Array | null;
 }
 
 export interface AimStep {
   luminaires: Luminaire[];
   /** 0…1. */
   progress: number;
+  /** Схема наведения, с которой начали: её название видят в интерфейсе. */
+  scheme?: string;
 }
 
-const samePlace = (m: Mast, x: number, y: number, h: number) => Math.hypot(m.x - x, m.y - y) < 0.8 && Math.abs(m.h - h) < 0.5;
+/** Сколько точек сетки максимум участвует в поиске и сколько строк вкладов держим в памяти. */
+const MAX_POINTS = 600;
+const MAX_ROWS = 25000;
+
+const samePlace = (m: Mast, x: number, y: number, h: number) =>
+  Math.hypot(m.x - x, m.y - y) < 0.8 && Math.abs(m.h - h) < 0.5;
 
 /**
  * Подбирает точки прицеливания так, чтобы выполнить требования класса, а затем сделать поле ровнее.
  *
- * Сначала для каждой мачты считается вклад прожектора, направленного в каждый узел сетки на поле.
- * Дальше прожекторы по очереди перебирают все узлы и остаются там, где общая картина лучше,
- * пока улучшения не кончатся; в конце точки уточняются до полуметра. Если мачты стоят симметрично,
- * зеркальные прожекторы наводятся вместе. После каждого прохода отдаётся промежуточный результат.
+ * Наводка идёт в два этапа, как у проектировщика. Сначала из библиотеки схем наведения выбирается
+ * та, что лучше всех выполняет норму на этом поле, — это стартовая расстановка. Потом каждый
+ * прожектор по очереди перебирает узлы сетки на поле и остаётся там, где общая картина лучше
+ * по всем требованиям нормы сразу: средняя, минимум, обе равномерности, вертикальные плоскости,
+ * слепящее действие и перепады. В конце точки уточняются до полуметра. Если мачты стоят
+ * симметрично, зеркальные прожекторы наводятся вместе. После каждого прохода отдаётся
+ * промежуточный результат.
  */
 export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generator<AimStep, void> {
   const { pitch } = project;
   const types = new Map(project.types.map((t) => [t.id, t]));
-  const variables = buildVariables(project, types);
+  const variables = buildVariables(project, types, pitch);
   if (variables.length === 0) return;
 
+  const policy = aimPolicy(norm);
   const plane = norm.grid === 'fifa' ? fifaGrid(pitch) : grid;
   const normals = norm.grid === 'fifa' && norm.ev ? [HORIZONTAL, ...verticalNormals(pitch)] : [HORIZONTAL];
-  const points = gridPoints(plane);
-  const n = points.length / 3;
-  const judge = new Judge(n, project.maintenance, norm.eh, normals.length > 1 ? norm.ev : undefined);
 
-  const contribution = (v: Variable, aim: readonly [number, number]): Float32Array => {
-    const out = new Float32Array(n * normals.length);
-    for (const m of v.members) {
-      const target: Vec3 = [pitch.cx + aim[0] * m.mirror[0], pitch.cy + aim[1] * m.mirror[1], 0];
-      accumulate(emitterOf({ ...m.luminaire, aim: target, roll: 0 }, v.type), points, normals as Normal[], out);
-    }
-    return out;
-  };
-
-  // Узлы, в которые можно целиться.
-  const step = clamp(Math.max(pitch.l, pitch.w) / 22, 1.5, 5);
-  const nx = 2 * Math.round(pitch.l / 2 / step) + 1;
-  const ny = 2 * Math.round(pitch.w / 2 / step) + 1;
-  const nodes: [number, number][] = [];
+  // Поиск идёт по прореженной сетке: на больших полях полная сетка дала бы таблицы вкладов
+  // в гигабайты. Итог всё равно считается по сетке нормы — прореживается только прицел.
+  const stride = Math.max(1, Math.ceil(Math.sqrt((plane.nx * plane.ny) / MAX_POINTS)));
+  const nx = Math.floor((plane.nx - 1) / stride) + 1;
+  const ny = Math.floor((plane.ny - 1) / stride) + 1;
+  const full = gridPoints(plane);
+  const points = new Float64Array(nx * ny * 3);
   for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) nodes.push([(i / (nx - 1) - 0.5) * pitch.l, (j / (ny - 1) - 0.5) * pitch.w]);
+    for (let i = 0; i < nx; i++) {
+      const from = (j * stride * plane.nx + i * stride) * 3;
+      const to = (j * nx + i) * 3;
+      points[to] = full[from]!;
+      points[to + 1] = full[from + 1]!;
+      points[to + 2] = full[from + 2]!;
+    }
+  }
+  const n = points.length / 3;
+  const goal = new Goal({
+    norm,
+    policy,
+    n,
+    // Перепады считаются только по полной сетке: на прореженной соседние точки далеко друг от друга.
+    nx: stride === 1 ? plane.nx : 0,
+    ny: stride === 1 ? plane.ny : 0,
+    maintenance: project.maintenance,
+    vertical: normals.length > 1,
+  });
+
+  // Узлы, в которые можно целиться: не больше, чем помещается в бюджет таблиц вкладов.
+  const budget = Math.max(60, Math.min(400, Math.floor(MAX_ROWS / variables.length)));
+  let step = clamp(Math.max(pitch.l, pitch.w) / 22, 1.5, 5);
+  const nodesAt = (s: number) => {
+    const cx = 2 * Math.round(pitch.l / 2 / s) + 1;
+    const cy = 2 * Math.round(pitch.w / 2 / s) + 1;
+    return cx * cy;
+  };
+  while (nodesAt(step) > budget) step *= 1.4;
+  const cnx = 2 * Math.round(pitch.l / 2 / step) + 1;
+  const cny = 2 * Math.round(pitch.w / 2 / step) + 1;
+  const nodes: [number, number][] = [];
+  for (let j = 0; j < cny; j++) {
+    for (let i = 0; i < cnx; i++) nodes.push([(i / (cnx - 1) - 0.5) * pitch.l, (j / (cny - 1) - 0.5) * pitch.w]);
   }
 
-  const tables = new Map<string, { aims: [number, number][]; rows: Float32Array[] }>();
+  // Слепящее действие считаем, только если оно есть в норме; на больших полях — пореже.
+  const wantGlare = !!norm.gr && policy.gr > 0;
+  const views: Views | null = wantGlare ? fifaViews(pitch, variables.length * nodes.length > 15000 ? 4 : 2) : null;
+
+  const tilt = (policy.tilt * Math.PI) / 180;
+  const contribution = (v: Variable, aim: readonly [number, number]): Row => {
+    const light = new Float32Array(n * normals.length);
+    const emitters: Emitter[] = [];
+    for (const m of v.members) {
+      const target: Vec3 = [pitch.cx + aim[0] * m.mirror[0], pitch.cy + aim[1] * m.mirror[1], 0];
+      const e = emitterOf({ ...m.luminaire, aim: target, roll: 0 }, v.type);
+      emitters.push(e);
+      accumulate(e, points, normals as Normal[], light);
+    }
+    const veil = views ? veilRow(emitters, views, project.maintenance) : null;
+    return { light, veil };
+  };
+
+  /** Приводит точку прицеливания к ограничениям: ось мачты, угол наклона, края поля. */
+  const fit = (v: Variable, x: number, y: number): [number, number] => {
+    const pos = v.members[0]!.luminaire.pos;
+    const ax = v.axisX ? 0 : x;
+    const ay = v.axisY ? 0 : y;
+    const dx = ax - (pos[0] - pitch.cx);
+    const dy = ay - (pos[1] - pitch.cy);
+    const distance = Math.hypot(dx, dy);
+    const reach = Math.max(0.5, pos[2] * Math.tan(tilt));
+    const k = distance > reach ? reach / distance : 1;
+    return [
+      v.axisX ? 0 : clamp(pos[0] - pitch.cx + dx * k, -pitch.l / 2, pitch.l / 2),
+      v.axisY ? 0 : clamp(pos[1] - pitch.cy + dy * k, -pitch.w / 2, pitch.w / 2),
+    ];
+  };
+
+  /** То же, но ещё и с шагом полметра: так точки прицеливания читаются на плане. */
+  const settle = (v: Variable, aim: Aim): [number, number] => {
+    const half = (value: number) => Math.round(value * 2) / 2;
+    return fit(v, half(aim[0]), half(aim[1]));
+  };
+
+  const tables = new Map<string, { aims: [number, number][]; rows: Row[] }>();
   const allowed = (v: Variable, [x, y]: readonly [number, number]) => {
     const first = v.members[0]!.luminaire.pos;
     const distance = Math.hypot(pitch.cx + x - first[0], pitch.cy + y - first[1]);
-    // Круче 70° от вертикали не наводим: руководство FIFA ограничивает так слепящее действие.
-    return distance <= first[2] * Math.tan((70 * Math.PI) / 180) && (!v.axisX || x === 0) && (!v.axisY || y === 0);
+    // Круче предела наклона не наводим: так ограничено слепящее действие.
+    return distance <= first[2] * Math.tan(tilt) && (!v.axisX || x === 0) && (!v.axisY || y === 0);
   };
   for (const v of variables) {
     if (tables.has(v.tableKey)) continue;
@@ -92,12 +189,57 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     tables.set(v.tableKey, { aims, rows: aims.map((a) => contribution(v, a)) });
   }
 
-  const sum = new Float64Array(n * normals.length);
-  const rows = variables.map((v) => contribution(v, v.aim));
-  for (const r of rows) addTo(sum, r, 1);
-  let cost = judge.cost(sum, null);
+  /* ---------- стартовая расстановка из библиотеки схем ---------- */
 
-  const snapshot = (progress: number): AimStep => {
+  const seeds: { id: string; name: string; aim: (v: Variable) => Aim }[] = [
+    { id: 'current', name: '', aim: (v) => v.aim },
+    ...SCHEMES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      aim: (v: Variable) => v.spotAims.get(s.id) ?? v.aim,
+    })),
+  ];
+  /** Строит картину для набора наводок: вклады прожекторов, суммы и вуаль. */
+  const build = (aim: (v: Variable) => Aim) => {
+    const aims = variables.map((v) => settle(v, aim(v)));
+    const rows = variables.map((v, i) => contribution(v, aims[i]!));
+    const sum = new Float64Array(n * normals.length);
+    const veil = views ? new Float64Array(views.x.length) : null;
+    rows.forEach((r) => {
+      addTo(sum, r.light, 1);
+      if (veil && r.veil) addTo(veil, r.veil, 1);
+    });
+    return { rows, sum, veil, aims, cost: 0 };
+  };
+
+  // Калибровка слепящего действия по точному расчёту: переводим сумму вуали в показатель GR.
+  // Делается по текущим наводкам проекта — до выбора схемы, иначе схемы сравнивались бы без GR.
+  const calibrate = (veil: Float64Array, sum: Float64Array) => {
+    let worst = 0;
+    for (let i = 0; i < veil.length; i++) if (veil[i]! > worst) worst = veil[i]!;
+    const avg = mean(sum, n) * project.maintenance;
+    const exact = glare(project, avg);
+    goal.calibrate({ gr: exact.reduce((m, o) => Math.max(m, o.gr), 0), veil: worst, avg });
+  };
+
+  const candidates = seeds.map((seed) => build(seed.aim));
+  if (views) calibrate(candidates[0]!.veil!, candidates[0]!.sum);
+  candidates.forEach((c) => {
+    c.cost = goal.cost(c.sum, null, c.veil, null);
+  });
+  let best = 0;
+  for (let i = 1; i < candidates.length; i++) if (candidates[i]!.cost < candidates[best]!.cost) best = i;
+  const start = candidates[best]!;
+  const startName = seeds[best]!.name;
+  const rows = start.rows;
+  const sum = start.sum;
+  const veilSum = start.veil;
+  let cost = start.cost;
+  variables.forEach((v, i) => {
+    v.aim = [...start.aims[i]!] as [number, number];
+  });
+
+  const snapshot = (progress: number, scheme?: string): AimStep => {
     const aims = new Map<string, Vec3>();
     for (const v of variables) {
       for (const m of v.members) {
@@ -106,12 +248,15 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     }
     return {
       progress,
+      ...(scheme ? { scheme } : {}),
       luminaires: project.luminaires.map((l) => {
         const aim = aims.get(l.id);
         return aim ? { ...l, aim, roll: 0 } : l;
       }),
     };
   };
+
+  yield snapshot(0.05, startName);
 
   const order = variables.map((_, i) => i);
   let seed = 7;
@@ -131,11 +276,13 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     for (const k of order) {
       const v = variables[k]!;
       const table = tables.get(v.tableKey)!;
-      addTo(sum, rows[k]!, -1);
-      let best = judge.cost(sum, rows[k]!);
+      addTo(sum, rows[k]!.light, -1);
+      if (veilSum && rows[k]!.veil) addTo(veilSum, rows[k]!.veil!, -1);
+      let best = goal.cost(sum, rows[k]!.light, veilSum, rows[k]!.veil);
       let choice = -1;
       for (let c = 0; c < table.rows.length; c++) {
-        const value = judge.cost(sum, table.rows[c]!, best);
+        const next = table.rows[c]!;
+        const value = goal.cost(sum, next.light, veilSum, next.veil, best);
         if (value < best) {
           best = value;
           choice = c;
@@ -145,10 +292,11 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
         v.aim = [...table.aims[choice]!];
         rows[k] = table.rows[choice]!;
       }
-      addTo(sum, rows[k]!, 1);
+      addTo(sum, rows[k]!.light, 1);
+      if (veilSum && rows[k]!.veil) addTo(veilSum, rows[k]!.veil!, 1);
       cost = best;
     }
-    yield snapshot((0.7 * (s + 1)) / sweeps);
+    yield snapshot(0.1 + (0.6 * (s + 1)) / sweeps);
     if (before - cost < before * 0.002) break;
   }
 
@@ -159,20 +307,18 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     shuffle();
     for (const k of order) {
       const v = variables[k]!;
-      addTo(sum, rows[k]!, -1);
-      let best = judge.cost(sum, rows[k]!);
+      addTo(sum, rows[k]!.light, -1);
+      if (veilSum && rows[k]!.veil) addTo(veilSum, rows[k]!.veil!, -1);
+      let best = goal.cost(sum, rows[k]!.light, veilSum, rows[k]!.veil);
       const base: [number, number] = [Math.round(v.aim[0] / 0.5) * 0.5, Math.round(v.aim[1] / 0.5) * 0.5];
       const from = [...v.aim];
       const tries: [number, number][] = [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d], [d, d], [d, -d], [-d, d], [-d, -d]];
       let snapped = false;
       for (const [dx, dy] of tries) {
-        const aim: [number, number] = [
-          v.axisX ? 0 : clamp(base[0] + dx, -pitch.l / 2, pitch.l / 2),
-          v.axisY ? 0 : clamp(base[1] + dy, -pitch.w / 2, pitch.w / 2),
-        ];
+        const aim = fit(v, base[0] + dx, base[1] + dy);
         if (aim[0] === from[0] && aim[1] === from[1]) continue;
         const row = contribution(v, aim);
-        const value = judge.cost(sum, row);
+        const value = goal.cost(sum, row.light, veilSum, row.veil);
         // Первая попытка — округление до полуметра: его принимаем, даже если стало чуть хуже.
         if (value < best || (!snapped && dx === 0 && dy === 0)) {
           snapped = true;
@@ -181,7 +327,8 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
           rows[k] = row;
         }
       }
-      addTo(sum, rows[k]!, 1);
+      addTo(sum, rows[k]!.light, 1);
+      if (veilSum && rows[k]!.veil) addTo(veilSum, rows[k]!.veil!, 1);
       cost = best;
     }
     yield snapshot(0.7 + (0.3 * (f + 1)) / fine.length);
@@ -190,73 +337,19 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
+function mean(sum: Float64Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += sum[i]!;
+  return s / n;
+}
+
 function addTo(sum: Float64Array, row: Float32Array, sign: 1 | -1): void {
   for (let i = 0; i < sum.length; i++) sum[i]! += sign * row[i]!;
 }
 
-/**
- * Оценка картины. Большой штраф — за невыполненные требования, малый — за неровность: сначала
- * выполняется норма, потом поле выравнивается. Вертикальные плоскости весят меньше, потому что
- * при четырёх мачтах их требования недостижимы и не должны портить горизонтальные.
- */
-class Judge {
-  private readonly planes: { limits: Limits; low: number; high: number; weight: number }[];
-
-  constructor(
-    private readonly n: number,
-    private readonly maintenance: number,
-    eh: Limits,
-    ev?: Limits,
-  ) {
-    const plane = (limits: Limits, weight: number) => {
-      // Запас к равномерности, чтобы результат не балансировал на границе нормы.
-      const low = clamp((limits.u2 ?? 0.7) + 0.04, 0.3, 0.86);
-      const high = limits.u1 ? low / clamp(limits.u1 + 0.05, 0.2, 0.9) : low / 0.55;
-      return { limits, low, high, weight };
-    };
-    this.planes = [plane(eh, 1), ...(ev ? [0, 1, 2, 3].map(() => plane(ev, 0.02)) : [])];
-  }
-
-  /** Стоимость суммы sum + row; считать дальше worse нет смысла. */
-  cost(sum: Float64Array, row: Float32Array | null, worse = Infinity): number {
-    const { n } = this;
-    let total = 0;
-    for (let p = 0; p < this.planes.length; p++) {
-      const { limits, low, high, weight } = this.planes[p]!;
-      const o = p * n;
-      let s = 0;
-      for (let i = o; i < o + n; i++) s += sum[i]! + (row ? row[i]! : 0);
-      const avg = s / n;
-      if (!(avg > 0)) return Infinity;
-      const lo = low * avg;
-      const hi = high * avg;
-      let under = 0;
-      let over = 0;
-      let spread = 0;
-      for (let i = o; i < o + n; i++) {
-        const v = sum[i]! + (row ? row[i]! : 0);
-        const d = v - avg;
-        spread += d * d;
-        if (v < lo) under += (lo - v) * (lo - v);
-        else if (v > hi) over += (v - hi) * (v - hi);
-      }
-      const k = 1 / (n * avg * avg);
-      let plane = 300 * (under + over) * k + 0.6 * spread * k;
-      if (limits.avg) {
-        const short = 1.03 - (avg * this.maintenance) / limits.avg;
-        if (short > 0) plane += 300 * short * short;
-        plane += (0.1 * limits.avg) / (avg * this.maintenance + limits.avg);
-      }
-      total += weight * plane;
-      if (total > worse) return total;
-    }
-    return total;
-  }
-}
-
 /* ---------- симметрия ---------- */
 
-function buildVariables(project: Project, types: Map<string, Photometry>): Variable[] {
+function buildVariables(project: Project, types: Map<string, Photometry>, pitch: Rect): Variable[] {
   const { cx, cy } = project.pitch;
   const own = new Map<string, Luminaire[]>();
   for (const m of project.masts) {
@@ -282,6 +375,7 @@ function buildVariables(project: Project, types: Map<string, Photometry>): Varia
     const lists = new Map(images.map((i) => [i.mast.id, own.get(i.mast.id)!]));
     const count = lists.get(mast.id)!.length;
     const h = stabilizer.length;
+    const spot = mastSpot(mast, pitch);
 
     // Прожекторы одного типа на осевой мачте делятся на зеркальные пары.
     for (let i = 0; i < count; ) {
@@ -301,6 +395,12 @@ function buildVariables(project: Project, types: Map<string, Photometry>): Varia
       const alone = size < h;
       const axisX = alone && stabilizer.some((g) => g[0] === -1);
       const axisY = alone && stabilizer.some((g) => g[1] === -1);
+      const spotAims = new Map<string, [number, number]>();
+      // Схема задаёт доли половины поля — переводим их в метры от центра.
+      SCHEMES.forEach((s) => {
+        const [fx, fy] = s.aim(spot, i + (size - 1) / 2, count);
+        spotAims.set(s.id, [(fx * pitch.l) / 2, (fy * pitch.w) / 2]);
+      });
       variables.push({
         members,
         type: types.get(lead.typeId)!,
@@ -308,6 +408,10 @@ function buildVariables(project: Project, types: Map<string, Photometry>): Varia
         axisY,
         aim: [axisX ? 0 : lead.aim[0] - cx, axisY ? 0 : lead.aim[1] - cy],
         tableKey: [mast.id, lead.typeId, lead.flux ?? '', size, axisX, axisY].join('|'),
+        spot,
+        index: i + (size - 1) / 2,
+        count,
+        spotAims,
       });
       i += size;
     }

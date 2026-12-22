@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Solver } from '../src/core/lighting';
-import { NORMS, check, lxDigits, maurFailures, normOf, suggestNorm, worstVertical } from '../src/core/norms';
+import { aimPolicy, DEFAULT_AIM, NORMS, check, lxDigits, maurFailures, normOf, suggestNorm, worstVertical } from '../src/core/norms';
 import { activeGrid } from '../src/core/project';
 import { FILES, load } from './files';
 
@@ -25,6 +25,25 @@ describe('нормы и проверка', () => {
       if (norm.gr !== undefined) expect(norm.gr).toBeLessThanOrEqual(100);
     }
     expect(new Set(NORMS.map((n) => n.id)).size).toBe(NORMS.length);
+  });
+
+  test('политика наведения задана у каждого класса и правдоподобна', () => {
+    for (const norm of NORMS) {
+      const aim = aimPolicy(norm);
+      expect(aim.tilt).toBeGreaterThanOrEqual(55);
+      expect(aim.tilt).toBeLessThanOrEqual(85);
+      for (const w of [aim.avg, aim.min, aim.eh, aim.ev, aim.gr, aim.maur]) expect(w).toBeGreaterThanOrEqual(0);
+      expect(aim.margin).toBeGreaterThan(0);
+      expect(aim.margin).toBeLessThan(0.2);
+      // Требований, которых нет в норме, политика не выдумывает.
+      expect(aim.ev > 0).toBe(norm.ev !== undefined);
+    }
+  });
+
+  test('у вертикальных требований вес не меньше, чем у горизонтальных', () => {
+    expect(aimPolicy(NORMS.find((n) => n.id === 'kff-4')!).ev).toBeGreaterThan(0.2);
+    expect(aimPolicy(NORMS.find((n) => n.id === 'en-3')!).ev).toBe(0);
+    expect(aimPolicy(NORMS.find((n) => n.id === 'en-3')!).tilt).toBeGreaterThanOrEqual(DEFAULT_AIM.tilt);
   });
 
   test('проверка возвращает все показатели проекта', () => {

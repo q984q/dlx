@@ -21,10 +21,59 @@ export interface Norm {
   url: string;
   /** Оговорка о том, как применяется норма. */
   note?: string;
+  /** Как наводить прожекторы под этот класс; незаданное берётся из политики семейства. */
+  aim?: AimPolicy;
 }
+
+/**
+ * Как наводить прожекторы под норму. Всё, что раньше было подобрано на глаз в оптимизаторе,
+ * лежит здесь, рядом с самими требованиями: у каждого семейства норм своя политика, у класса
+ * можно её переопределить.
+ */
+export interface AimPolicy {
+  /** Предельный угол луча от вертикали, градусы: круче наводить нельзя, слепит. */
+  tilt: number;
+  /** Вес средней освещённости в каждой плоскости: главное требование нормы. */
+  avg: number;
+  /** Вес минимальной освещённости. */
+  min: number;
+  /** Вес равномерности Eмин/Eср и Eмин/Eмакс. */
+  uniformity: number;
+  /** Вес требований к горизонтальной плоскости целиком. */
+  eh: number;
+  /** Вес требований к каждой вертикальной плоскости. */
+  ev: number;
+  /** Вес слепящего действия (GR). */
+  gr: number;
+  /** Вес перепадов между соседними точками (MAUR). */
+  maur: number;
+  /** Запас, с которым наводим: 0,05 — на 5 % строже нормы. */
+  margin: number;
+  /** Доля средней сверх нормы, которая считается пересветом и портит оценку. */
+  waste: number;
+  /** Вес ровности, когда требования уже выполнены: по нему оптимизатор не стоит на месте. */
+  even: number;
+}
+
+/** Политика по умолчанию: требования выполняются с запасом 5 %, пересвет не поощряется. */
+export const DEFAULT_AIM: AimPolicy = {
+  tilt: 70,
+  avg: 3.5,
+  min: 2.5,
+  uniformity: 1,
+  eh: 1,
+  ev: 0.5,
+  gr: 2.5,
+  maur: 0.5,
+  margin: 0.05,
+  waste: 0.05,
+  even: 0.05,
+};
 
 const KFF = {
   family: 'КФФ',
+  // У КФФ вертикальные требования обязательны для телевизионных категорий, поэтому вес высокий.
+  aim: DEFAULT_AIM,
   grid: 'fifa' as const,
   source: 'Регламент КФФ по инфраструктуре стадионов, издание 2026 г., статья 18',
   url: 'https://kff.kz/ru/documents/certification',
@@ -34,6 +83,7 @@ const UEFA = {
   family: 'УЕФА',
   grid: 'fifa' as const,
   gr: 50,
+  aim: DEFAULT_AIM,
   source: 'UEFA Stadium Lighting Guide 2023, разделы 3 и 4',
   url: 'https://documents.uefa.com/r/UEFA-Stadium-Lighting-Guide-2023-2023-Online',
 };
@@ -41,12 +91,15 @@ const FIFA = {
   family: 'FIFA',
   grid: 'fifa' as const,
   gr: 50,
+  aim: DEFAULT_AIM,
   source: 'FIFA Lighting Guide 2020, разделы 1.5–1.9',
   url: 'https://digitalhub.fifa.com/m/75486e34dc4aa39f/original/guide-the-artificial-lighting-for-football-pitches-552751.pdf',
 };
 const EN = {
   family: 'EN 12193',
   grid: 'project' as const,
+  // EN 12193 не нормирует вертикальную освещённость и не ограничивает угол наклона.
+  aim: { ...DEFAULT_AIM, tilt: 75, ev: 0, maur: 0, gr: 0.8 },
   source: 'EN 12193:2018, футбол на открытом воздухе',
   url: 'https://www.licht.de/de/lichtanwendungen/bereich/11-sport-und-freizeit/207-normentabellen',
 };
@@ -54,6 +107,8 @@ const SP = {
   family: 'СП 440',
   grid: 'project' as const,
   gr: 55,
+  // СП 440 для футбола задаёт только горизонтальную освещённость и равномерность.
+  aim: { ...DEFAULT_AIM, ev: 0, maur: 0, gr: 0.8 },
   source: 'СП 440.1325800.2023 (РФ), таблица 5.3',
   url: 'https://protect.gost.ru/sp/details/4680c31f-49e5-40fd-b3df-9aa5eb7be8b5',
 };
@@ -186,8 +241,12 @@ export function normOf(project: Project): Norm {
     ...(gr ? { gr } : {}),
     source: 'Требования заказчика',
     url: '',
+    aim: DEFAULT_AIM,
   };
 }
+
+/** Политика наведения: своя у класса, иначе общая. */
+export const aimPolicy = (n: Norm): AimPolicy => n.aim ?? DEFAULT_AIM;
 
 export const normTitle = (n: Norm): string =>
   n.id === CUSTOM_ID ? n.family : `${n.family}, ${n.name[0]!.toLowerCase()}${n.name.slice(1)}`;

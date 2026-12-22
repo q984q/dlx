@@ -148,10 +148,10 @@ export function saveToFile(): void {
 }
 
 let noticeTimer = 0;
-export function notify(text: string, tone: 'info' | 'error' = 'info'): void {
+export function notify(text: string, tone: 'info' | 'error' = 'info', ms?: number): void {
   setState({ notice: { text, tone } });
   clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => setState({ notice: null }), tone === 'error' ? 9000 : 4000);
+  noticeTimer = window.setTimeout(() => setState({ notice: null }), ms ?? (tone === 'error' ? 9000 : 4000));
 }
 
 /** Сохраняет проект в браузере через полсекунды после последней правки. */
@@ -416,15 +416,40 @@ export async function runAim(): Promise<void> {
   const tag = `aim-run-${run}`;
   setState({ aiming: 0 });
   await frame();
+  let scheme = '';
   for (const step of autoAim(project, grid, norm)) {
     if (run !== aimRun) return;
+    if (step.scheme) scheme = step.scheme;
     edit((p) => ({ ...p, luminaires: step.luminaires }), tag);
     setState({ aiming: step.progress });
     await frame();
     await frame();
   }
   endGesture();
-  if (run === aimRun) setState({ aiming: null });
+  if (run !== aimRun) return;
+  setState({ aiming: null });
+  const aimed = getState().project;
+  if (aimed) notify(aimReport(aimed, scheme), 'info', 12000);
+}
+
+/**
+ * Итог наведения словами проектировщика: какая схема взята за основу, сколько требований
+ * класса выполнено и чего не хватает. Если вертикальные плоскости недостижимы при таком
+ * числе мачт, это говорится прямо: наводкой их не исправить.
+ */
+function aimReport(project: Project, scheme: string): string {
+  const { criteria } = outcomeOf(project);
+  const checked = criteria.filter((c) => c.status !== 'info');
+  const failed = checked.filter((c) => c.status === 'fail');
+  const parts: string[] = [];
+  parts.push(scheme ? `Наведено по схеме «${scheme}»` : 'Наведено');
+  parts.push(`выполнено ${checked.length - failed.length} из ${checked.length} требований`);
+  if (failed.length > 0) {
+    parts.push(`не хватает: ${failed.slice(0, 3).map((c) => c.short).join(', ')}${failed.length > 3 ? '…' : ''}`);
+  }
+  const vertical = failed.some((c) => c.group === 'Вертикальная освещённость');
+  if (vertical) parts.push('вертикальные плоскости наводкой не добрать — нужны мачты вдоль бровок');
+  return `${parts.join(', ')}.`;
 }
 
 const frame = () => new Promise<void>((resolve) => {
