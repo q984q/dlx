@@ -1,6 +1,7 @@
 import type { Photometry } from './photometry.ts';
 import type { SpillZone } from './spill.ts';
 import type { Underlay } from './underlay.ts';
+import type { Variant } from './variants.ts';
 import type { Vec3 } from './vec.ts';
 
 /** Прямоугольник на плане, стороны вдоль осей x и y, метры. */
@@ -99,6 +100,8 @@ export interface Project {
   spillZone?: SpillZone;
   /** Подложка плана: растровый чертёж участка под моделью. */
   underlay?: Underlay;
+  /** Снимки вариантов установки: по ним в отчёте строится сравнение. */
+  variants?: Variant[];
 }
 
 export interface Stands {

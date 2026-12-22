@@ -5,6 +5,7 @@ import { aimAngles, MAX_TILT } from '../core/angles';
 import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
 import { activeGrid } from '../core/project';
 import { SPILL_ZONES } from '../core/spill';
+import { heightLabel, metricsOf } from '../core/variants';
 import { Solver, type Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
@@ -113,6 +114,10 @@ export default function ReportView() {
 
         <Block title="Режимы и резервное освещение">
           <Modes project={project} results={results} norm={norm} />
+        </Block>
+
+        <Block title="Варианты">
+          <VariantsTable project={project} outcome={outcome} />
         </Block>
 
         <Block title="Классы и требования">
@@ -438,6 +443,77 @@ function AimingTables({ project }: { project: Project }) {
           </table>
         ))}
       </div>
+    </>
+  );
+}
+
+/** Варианты установки: текущий расчёт и снимки, снятые кнопкой «Сохранить вариант». */
+function VariantsTable({ project, outcome }: { project: Project; outcome: Outcome }) {
+  const variants = project.variants ?? [];
+  const current = metricsOf(project, outcome.results);
+  const normName = (id: string) => {
+    const n = NORMS.find((x) => x.id === id);
+    return n ? normTitle(n) : 'свои требования';
+  };
+  const norm = outcome.norm;
+  const rows = [
+    {
+      id: 'now',
+      name: 'Сейчас',
+      norm: normTitle(norm),
+      setup: `${masts(project.masts.length)}, ${heightLabel(project)}, ${project.luminaires.length} шт.`,
+      m: current,
+      at: null as number | null,
+    },
+    ...variants.map((v) => ({
+      id: v.id,
+      name: v.name,
+      norm: normName(v.normId),
+      setup: `${masts(v.masts)}, ${v.height}, ${v.lamps} шт.`,
+      m: v.metrics,
+      at: v.at,
+    })),
+  ];
+  return (
+    <>
+      <table className="sheet-table is-tight">
+        <thead>
+          <tr>
+            <th scope="col">Вариант</th>
+            <th scope="col">Класс</th>
+            <th scope="col">Установка</th>
+            <th scope="col">Eср, лк</th>
+            <th scope="col">Eмин/Eср</th>
+            <th scope="col">GR</th>
+            <th scope="col">Eв, лк</th>
+            <th scope="col">Мощность, кВт</th>
+            <th scope="col">За участком, лк</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className={r.id === 'now' ? 'group' : undefined}>
+              <th scope="row">
+                {r.name}
+                {r.at ? <small className="variant-date"> {date(r.at)}</small> : null}
+              </th>
+              <td className="is-text">{r.norm}</td>
+              <td className="is-text">{r.setup}</td>
+              <td>{num(r.m.eh)}</td>
+              <td>{num(r.m.u2, 2)}</td>
+              <td>{num(r.m.gr)}</td>
+              <td>{num(r.m.ev)}</td>
+              <td>{num(r.m.power / 1000, 1)}</td>
+              <td>{num(r.m.spill, r.m.spill < 10 ? 1 : 0)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sheet-note">
+        {variants.length === 0
+          ? 'Пока один вариант. Кнопка «Сохранить вариант» в свойствах проекта снимает показатели установки — после смены числа мачт, высоты или прожекторов их можно сравнить здесь.'
+          : 'Показатели сняты в момент сохранения варианта; чтобы обновить — сохраните его заново. Строка «Сейчас» всегда считается по нынешнему проекту.'}
+      </p>
     </>
   );
 }

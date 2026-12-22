@@ -35,9 +35,12 @@ import {
   setStands,
   setSymmetric,
   setUnderlay,
+  saveVariant,
+  removeVariant,
+  renameVariant,
   notify,
 } from '../state/actions';
-import { setState, useOutcome, useStore } from '../state/store';
+import { endGesture, setState, useOutcome, useStore } from '../state/store';
 import { BeamChart } from './BeamChart';
 import { lamps, masts, num, short } from './format';
 import { Icon } from './Icon';
@@ -255,11 +258,54 @@ function ProjectPanel({ project }: { project: Project }) {
           </span>
         </label>
       </Section>
+      <VariantsSection project={project} />
       <UnderlaySection project={project} />
       <GridSection project={project} />
       <MastList project={project} />
       <TypeList project={project} />
     </>
+  );
+}
+
+/**
+ * Варианты: снимки установки с показателями. Сравнение живёт в отчёте, здесь — только
+ * сохранить, переименовать и удалить.
+ */
+function VariantsSection({ project }: { project: Project }) {
+  const list = project.variants ?? [];
+  return (
+    <Section title="Варианты">
+      <p className="note">
+        Снимок установки с показателями: «четыре мачты по 20 м» и «шесть по 18» можно сравнить на одном листе отчёта.
+      </p>
+      <button className="button is-small" onClick={() => saveVariant()}>
+        <Icon name="check" />
+        Сохранить вариант
+      </button>
+      {list.length === 0 ? (
+        <p className="note">Пока пусто. Сохраните нынешний расчёт, поменяйте установку и сохраните второй — разница будет видна в отчёте.</p>
+      ) : (
+        <ul className="variants">
+          {list.map((v) => (
+            <li key={v.id}>
+              <input
+                value={v.name}
+                aria-label="Название варианта"
+                onChange={(e) => renameVariant(v.id, e.currentTarget.value)}
+                onBlur={() => endGesture()}
+              />
+              <span>
+                {num(v.metrics.eh)} лк · GR {num(v.metrics.gr)} · {num(v.metrics.power / 1000, 1)} кВт
+              </span>
+              <button className="icon-button" onClick={() => removeVariant(v.id)} aria-label={`Удалить вариант «${v.name}»`}>
+                <Icon name="trash" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.length > 0 && <p className="note">Сравнение вариантов — в отчёте, раздел «Варианты».</p>}
+    </Section>
   );
 }
 

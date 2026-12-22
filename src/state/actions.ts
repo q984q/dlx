@@ -7,6 +7,7 @@ import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import type { Photometry } from '../core/photometry';
 import type { SpillZone } from '../core/spill';
+import { variantOf, withVariant } from '../core/variants';
 import {
   typeOf,
   activeGrid,
@@ -194,6 +195,27 @@ export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...
 
 /** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */
 export const setSpillZone = (spillZone: SpillZone): void => edit((p) => ({ ...p, spillZone }));
+
+/* ---------- варианты ---------- */
+
+/** Снимок текущей установки: показатели считаются один раз, при сохранении. */
+export function saveVariant(name?: string): void {
+  const { project } = getState();
+  if (!project) return;
+  const { results } = outcomeOf(project);
+  const variant = variantOf(project, results, name);
+  edit((p) => ({ ...p, variants: withVariant(p.variants, variant) }));
+  notify(`Вариант «${variant.name}» сохранён. Сравнение — в отчёте.`);
+}
+
+export const removeVariant = (id: string): void =>
+  edit((p) => ({ ...p, variants: (p.variants ?? []).filter((v) => v.id !== id) }));
+
+export const renameVariant = (id: string, name: string): void =>
+  edit(
+    (p) => ({ ...p, variants: (p.variants ?? []).map((v) => (v.id === id ? { ...v, name } : v)) }),
+    `variant-${id}`,
+  );
 
 /** Подложка плана: растровый чертёж участка под моделью. */
 export const setUnderlay = (underlay: Project['underlay']): void => edit((p) => ({ ...p, underlay }), 'underlay');
