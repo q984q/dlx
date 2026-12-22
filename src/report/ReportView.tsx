@@ -94,6 +94,7 @@ export default function ReportView() {
             <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
+            <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над газоном`} />
             {project.stands ? <Fact label="Трибуны" value={`${project.stands.rows} рядов, отступ ${short(project.stands.gap, 0)} м`} /> : null}
             {shadedPoints > 0 ? <Fact label="В тени трибуны" value={`${num(shadedPoints)} точек`} /> : null}
             <Fact

@@ -31,6 +31,7 @@ import {
   setMaintenance,
   setPitch,
   setHeightLocked,
+  setEvZ,
   setSpillZone,
   setStands,
   setSymmetric,
@@ -512,6 +513,7 @@ function GridSection({ project }: { project: Project }) {
         <p className="note">
           {shown.nx} × {shown.ny} точек по линиям поля, высота {short(shown.z)} м. Этого требует выбранная норма.
         </p>
+        <EvHeight project={project} />
       </Section>
     );
   }
@@ -526,6 +528,7 @@ function GridSection({ project }: { project: Project }) {
           ))}
         </select>
       )}
+      <EvHeight project={project} />
       <div className="fields">
         <NumberField label="Точек вдоль" min={3} max={60} digits={0} value={grid.nx} onChange={(v) => editGrid(grid.id, { nx: Math.round(v) })} />
         <NumberField label="Точек поперёк" min={3} max={60} digits={0} value={grid.ny} onChange={(v) => editGrid(grid.id, { ny: Math.round(v) })} />
@@ -558,6 +561,33 @@ function GridSection({ project }: { project: Project }) {
         </table>
       )}
     </Section>
+  );
+}
+
+/**
+ * Высота плоскостей вертикальной освещённости. FIFA и EN 12193 считают вертикаль на 1 м;
+ * в проектах КФФ плоскости иногда задают на 1,5 м — тогда проверка и отчёт идут по ним.
+ */
+function EvHeight({ project }: { project: Project }) {
+  const value = project.evZ ?? 1;
+  return (
+    <>
+      <label className="row">
+        <span>Плоскости Eв</span>
+        <select
+          className="select"
+          aria-label="Высота плоскостей вертикальной освещённости"
+          value={String(value)}
+          onChange={(e) => setEvZ(Number(e.currentTarget.value))}
+        >
+          <option value="1">1 м — FIFA, EN 12193</option>
+          <option value="1.5">1,5 м — если так задано проектом</option>
+        </select>
+      </label>
+      <p className="note">
+        Горизонталь всегда считается на 1 м над газоном. Высота вертикальных плоскостей пересчитывает Eв и проверку класса.
+      </p>
+    </>
   );
 }
 

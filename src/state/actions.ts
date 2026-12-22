@@ -193,6 +193,9 @@ export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, s
 /** Трибуны вдоль бровок: только показ и проверка расстановки опор, в расчёт не входят. */
 export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...p, stands }));
 
+/** Высота плоскостей вертикальной освещённости: 1 м по FIFA и EN 12193, 1,5 м — если так задано проектом. */
+export const setEvZ = (evZ: number): void => edit((p) => ({ ...p, evZ }));
+
 /** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */
 export const setSpillZone = (spillZone: SpillZone): void => edit((p) => ({ ...p, spillZone }));
 

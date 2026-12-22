@@ -331,7 +331,10 @@ export interface Results {
 /** Считает итоговые показатели и держит вклад каждого прожектора, чтобы правка одного стоила доли миллисекунды. */
 export class Solver {
   private grid: { key: string; field: Field } | null = null;
+  /** Горизонталь по 96 точкам: всегда 1 м над газоном. */
   private fifa: { key: string; field: Field } | null = null;
+  /** Вертикальные плоскости: своя высота, по умолчанию тоже 1 м. */
+  private vertical: { key: string; field: Field } | null = null;
   /** Поля засветки: по одному на полосу, чтобы правка прожектора стоила столько же, сколько на поле. */
   private spill = new Map<string, Field>();
 
@@ -360,17 +363,27 @@ export class Solver {
     const reference = fifaGrid(project.pitch);
     const pitchKey = JSON.stringify(project.pitch);
     if (this.fifa?.key !== pitchKey) {
-      const normals = [HORIZONTAL, ...verticalNormals(project.pitch)];
-      this.fifa = { key: pitchKey, field: new Field(gridPoints(reference), normals) };
+      this.fifa = { key: pitchKey, field: new Field(gridPoints(reference), [HORIZONTAL]) };
+    }
+    // Вертикаль по КФФ может считаться на 1,5 м: тогда для неё своя сетка точек.
+    const evZ = project.evZ && project.evZ > 0 ? project.evZ : 1;
+    const vKey = JSON.stringify([pitchKey, evZ]);
+    if (this.vertical?.key !== vKey) {
+      this.vertical = {
+        key: vKey,
+        field: new Field(gridPoints({ ...reference, z: evZ }), verticalNormals(project.pitch)),
+      };
     }
     this.grid.field.update(project);
     this.fifa.field.update(project);
+    this.vertical.field.update(project);
 
     const scaled = (v: Float64Array) => v.map((x) => Math.max(0, x) * k);
     const values = scaled(this.grid.field.sum);
     const n = reference.nx * reference.ny;
     const sum = this.fifa.field.sum;
-    const planes = [0, 1, 2, 3, 4].map((c) => scaled(sum.subarray(c * n, (c + 1) * n)));
+    const vsum = this.vertical.field.sum;
+    const planes = [scaled(sum), ...[0, 1, 2, 3].map((c) => scaled(vsum.subarray(c * n, (c + 1) * n)))];
     const [eh, ...ev] = planes.map((p) => statsOf(p));
     const observers = glare(project, eh!.avg);
     const types = new Map(project.types.map((t) => [t.id, t]));
