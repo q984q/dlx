@@ -7,6 +7,7 @@ import { TYPICAL } from '../design/library';
 import type { Project, Shell } from '../model';
 import { DEFAULT_WALLS, placeOnWalls, usualWalls, withWalls, withoutWalls, wallsOf } from '../project/court';
 import { fmt, formatLux, short } from '../render/colormap';
+import { More } from './More';
 import { NumberField } from './NumberField';
 
 interface Props {
@@ -81,11 +82,12 @@ export default function CourtCard({ project, need, standard, apply }: Props) {
         <h3>
           <Fence size={15} /> Стены вокруг площадки
         </h3>
-        <p className="muted small">
-          Школьная площадка по мини-футболу часто огорожена: прожекторы ставят на стены, мачт на
-          газоне нет, а стены возвращают часть света обратно. Здесь можно оградить площадку и
-          посчитать это так же, как купол.
-        </p>
+        <More title="Как это считается">
+          <p>
+            Школьный двор часто огорожен: прожекторы ставят на стены, мачт на газоне нет, а стены
+            возвращают часть света обратно. Считается так же, как купол.
+          </p>
+        </More>
         <button className="primary" onClick={() => apply((p) => withWalls(p, DEFAULT_WALLS))}>
           <Fence size={15} /> Оградить площадку стенами
         </button>
@@ -138,9 +140,8 @@ export default function CourtCard({ project, need, standard, apply }: Props) {
         <NumberField label="ρ верха, %" value={wall.ceiling * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setWall({ ceiling: v / 100 })} />
         <NumberField label="ρ покрытия, %" value={wall.floor * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setWall({ floor: v / 100 })} />
       </div>
-      <p className="muted small">
-        Окна считаются вылетом света наружу: в отражении участвует только глухая часть стен. При
-        открытом верхе свет уходит в небо — отражённой составляющей меньше, чем под навесом.
+      <p className="muted small" title="Окна — вылет света наружу: в отражении участвует только глухая часть стен. При открытом верхе свет уходит в небо">
+        {wall.roof === 'open' ? 'Верх открыт: часть света уходит в небо' : 'Свет держат стены и верх'}
       </p>
 
       <div className="metrics">
@@ -234,28 +235,36 @@ export default function CourtCard({ project, need, standard, apply }: Props) {
           <Wand2 size={15} /> {busy ? 'Считаю…' : 'Подобрать под норму'}
         </button>
       </div>
-      <p className="muted small">
-        Прожекторы крепятся к стене изнутри на заданной высоте; короткие стены (за воротами) можно
-        оставить без них — кнопки выше ставят их по всему периметру, только по длинным сторонам или
-        только за воротами. Светильники на заборе заменяют мачты: на школьном дворе им стоять негде. «Дальность прицела» — как далеко от стены падает центр пятна: 0 — у самой
-        стены, 1 — у противоположной. Для школьной площадки 40 × 20 м ровнее всего выходит заливка
-        «на свою половину» с дальностью 0,6–0,75: свет от двух стен перекрывается в середине.
-      </p>
-      {report && (
-        <p className={report.met ? 'advice' : 'advice bad'}>
-          {report.met ? 'Норма выполняется' : 'Норму выполнить не удалось'}: {report.count} прожекторов, {fmt(report.power, 1)} кВт,
-          Eср {formatLux(report.avg)} лк, мин/ср {fmt(report.u0, 2)}
-          {need ? ` при норме ${formatLux(need.avg)} лк` : ''}
-          {standard ? ` (${standard.name})` : ''}. По {report.place.long} на длинную стену и {report.place.short} на
-          короткую, высота {short(report.place.height)} м
-          {report.place.aim === 'near' ? ', заливка на свою половину' : ', прицел на противоположную половину'}.
-          {need && report.met && report.avg > need.avg * 1.3 &&
-            ` Запас по уровню — плата за равномерность: на ширине ${short(project.field?.height ?? wall.width)} м при стенах ${short(
-              report.place.height,
-            )} м ровность ${fmt(need.u2 ?? 0, 1)} иначе не набирается. Поднимите стены — прожекторов нужно меньше.`}
-          {!report.met &&
-            ' Попробуйте стены повыше, светильник пошире лучом или добавьте прожекторы на короткие стены.'}
+      <More title="Как ставить">
+        <p>
+          Прожекторы крепятся к стене изнутри на заданной высоте; короткие стены можно оставить без них.
+          «Дальность прицела» — как далеко от стены падает центр пятна: 0 — у стены, 1 — у
+          противоположной. Для площадки 40 × 20 м ровнее всего заливка «на свою половину» с дальностью
+          0,6–0,75: свет двух стен перекрывается в середине.
         </p>
+      </More>
+      {report && (
+        <div className={report.met ? 'advice' : 'advice bad'}>
+          <p>
+            {report.met ? 'Норма выполняется' : 'Норму не выполнить'}: {report.count} шт., {fmt(report.power, 1)} кВт, Eср{' '}
+            {formatLux(report.avg)} лк, мин/ср {fmt(report.u0, 2)}
+            {need ? ` / ${formatLux(need.avg)} лк` : ''}
+            {standard ? ` (${standard.name})` : ''}
+          </p>
+          <More title="Раскладка и запас">
+            <p>
+              По {report.place.long} на длинную стену и {report.place.short} на короткую, высота{' '}
+              {short(report.place.height)} м
+              {report.place.aim === 'near' ? ', заливка на свою половину' : ', прицел на противоположную половину'}.
+              {need && report.met && report.avg > need.avg * 1.3 &&
+                ` Запас — плата за равномерность: на ширине ${short(
+                  project.field?.height ?? wall.width,
+                )} м при стенах ${short(report.place.height)} м ровность ${fmt(need.u2 ?? 0, 1)} иначе не набирается. Поднимите стены — прожекторов нужно меньше.`}
+              {!report.met &&
+                ' Попробуйте стены повыше, светильник пошире лучом или добавьте прожекторы на короткие стены.'}
+            </p>
+          </More>
+        </div>
       )}
       <button className="link" onClick={() => apply(withoutWalls)}>
         убрать стены и считать как открытое поле

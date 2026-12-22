@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { roomLight } from '../calc/indoor';
 import type { Project, Shell } from '../model';
 import { fmt, formatLux } from '../render/colormap';
+import { More } from './More';
 import { NumberField } from './NumberField';
 
 interface Props {
@@ -26,10 +27,9 @@ export default function ShellCard({ project, apply }: Props) {
       <h3>
         <Tent size={15} /> {shell.name} из чертежа
       </h3>
-      <p className="muted small">
-        Замкнутая оболочка найдена в 3D-модели проекта: {fmt(shell.length, 1)} × {fmt(shell.width, 1)} м, высота{' '}
-        {fmt(shell.height, 2)} м, центр [{fmt(shell.center[0], 1)}; {fmt(shell.center[1], 1)}]. Свет внутри неё
-        отражается от пола, стен и купола, поэтому к прямому расчёту добавляется отражённый.
+      <p className="muted small" title={`Центр [${fmt(shell.center[0], 1)}; ${fmt(shell.center[1], 1)}]`}>
+        Оболочка из чертежа: {fmt(shell.length, 1)}×{fmt(shell.width, 1)} м, h {fmt(shell.height, 2)} м — свет внутри
+        отражается от пола, стен и купола
       </p>
       <div className="grid-2">
         <NumberField label="Длина, м" value={shell.length} min={2} max={400} step={0.1} digits={1} onCommit={(v) => set({ length: v })} />
@@ -64,16 +64,17 @@ export default function ShellCard({ project, apply }: Props) {
           <b>{light ? `${formatLux(light.ceiling)} лк` : '—'}</b>
         </div>
       </div>
-      <p className="muted small">
-        Отражённый свет считается как средняя по объёму величина: поток, упавший на пол, стены и купол,
-        распределяется по всем поверхностям рядом отражений. Форму световых пятен на куполе модель не
-        воспроизводит; для белой мембраны обычно берут ρ = 50–60 %, для травы — 20 %.
-      </p>
-      <p className="muted small">
-        Автоподбор освещения ставит обычные мачты по земле — под куполом так не делают. Подвесы под
-        оболочкой задаются вручную: точку подвеса и высоту можно поправить в списке «Мачты», там
-        прожекторы показаны по одному.
-      </p>
+      <More title="Как считается отражённый свет">
+        <p>
+          Средняя по объёму величина: поток, упавший на пол, стены и купол, распределяется по поверхностям
+          рядом отражений. Форму пятен на куполе модель не воспроизводит; для белой мембраны берут ρ = 50–60 %,
+          для травы — 20 %.
+        </p>
+        <p>
+          Автоподбор ставит мачты по земле — под куполом так не делают. Подвесы задаются вручную: точку и
+          высоту правят в списке «Мачты», прожекторы там по одному.
+        </p>
+      </More>
     </section>
   );
 }

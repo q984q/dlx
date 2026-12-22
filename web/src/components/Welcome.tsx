@@ -30,11 +30,7 @@ export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }
         <h2>
           Свет на поле и в помещении — ещё до монтажа
         </h2>
-        <p className="lead">
-          Площадка любого вида или комната с размерами, норма из EN 12193 и EN 12464-1, подбор
-          прожекторов и светильников, расчёт и отчёт прямо в браузере. Проекты DIALux открываются
-          как есть.
-        </p>
+        <p className="lead">Площадка или комната, норма EN 12193 и EN 12464-1, подбор света, расчёт и отчёт.</p>
         <button className="primary large" onClick={onDesign}>
           <WandSparkles size={17} /> Подобрать освещение
         </button>
@@ -70,8 +66,8 @@ export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }
             ))}
           </div>
         )}
-        <p className="footnote">
-          <ShieldCheck size={14} /> Файлы обрабатываются в браузере и никуда не отправляются. Можно перетащить их прямо в окно.
+        <p className="footnote" title="Проекты DIALux открываются как есть; файлы можно перетащить прямо в окно">
+          <ShieldCheck size={14} /> Файлы не покидают браузер
         </p>
       </div>
     </div>

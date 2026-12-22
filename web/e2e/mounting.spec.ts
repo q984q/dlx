@@ -13,14 +13,16 @@ test('the scheme, the glare check and the mirroring are in the panel, not only i
   // The card names the arrangement the trade uses for a club ground, not just "masts".
   await expect(card.locator('.template-spec')).toContainText('по длинным сторонам');
   await expect(card.locator('.template-spec')).toContainText('GR');
-  await expect(card.locator('.template-spec')).toContainText('с центра поля нижний прожектор виден под');
+  // The angle from the centre to the lowest floodlight stays on the card as a number.
+  await expect(card.locator('.template-spec')).toContainText('с центра');
+  await expect(card.locator('.template-spec')).toContainText('°');
 
   // Behind the stands is a choice, and the card says what it does before anything is built.
   const behind = card.locator('input[type=checkbox]').first();
   await behind.check();
   await expect(card).toContainText('за трибунами 4');
   await behind.uncheck();
-  await expect(card).toContainText('мачты перед трибунами');
+  await expect(card).toContainText('перед трибунами');
 
   // Mirroring: the whole installation, then a single mast's aims from its own card.
   await expect(page.getByRole('button', { name: 'Все на другую боковую' })).toBeVisible();

@@ -14,6 +14,7 @@ import CourtCard from './CourtCard';
 import CustomNormFields from './CustomNormFields';
 import RoomCard from './RoomCard';
 import ShellCard from './ShellCard';
+import { More } from './More';
 import { NumberField } from './NumberField';
 import { StandardSelect } from './StandardSelect';
 import StandEditor from './StandEditor';
@@ -149,9 +150,11 @@ export function ProjectPanel(p: Props) {
               <Metric label="Eмин" value={stats.min} reference={dialux?.min} />
               <Metric label="Eмакс" value={stats.max} reference={dialux?.max} />
             </div>
-            <p className="muted small">
-              {grid.name}: {short(grid.width)}×{short(grid.height)} м, {grid.nx}×{grid.ny} точек, высота {short(grid.center[2])} м.
-              {dialux && p.modified && ' DIALux — значения до ваших правок.'}
+            <p
+              className="muted small"
+              title={`${grid.name}${dialux && p.modified ? ' · DIALux — значения до ваших правок' : ''}`}
+            >
+              {short(grid.width)}×{short(grid.height)} м · {grid.nx}×{grid.ny} точек · h {short(grid.center[2])} м
             </p>
           </>
         )}
@@ -206,11 +209,15 @@ export function ProjectPanel(p: Props) {
                 </li>
               ))}
             </ul>
-            <p className="muted small">
-              {project.room
-                ? `По рабочей плоскости, поддерживаемые значения. Цветопередачу Ra ≥ ${std!.ra} проверяют по паспорту светильника. Ослеплённость в помещениях не считается.`
-                : `По основной площадке, поддерживаемые значения. Цветопередачу Ra ≥ ${std!.ra} проверяют по паспорту прожектора. ${std!.note ?? ''}`}
-            </p>
+            <More title="Что проверяется">
+              <p>
+                {project.room
+                  ? 'Поддерживаемые значения по рабочей плоскости. Ослеплённость в помещениях не считается.'
+                  : 'Поддерживаемые значения по основной площадке.'}{' '}
+                Цветопередачу Ra ≥ {std!.ra} проверяют по паспорту {project.room ? 'светильника' : 'прожектора'}.
+                {!project.room && std!.note ? ` ${std!.note}` : ''}
+              </p>
+            </More>
           </>
         )}
         {!project.room && (
@@ -222,9 +229,9 @@ export function ProjectPanel(p: Props) {
           <NumberField label="Отражение травы (для GR)" value={p.reflectance} min={0.05} max={0.9} step={0.05} onCommit={p.onReflectance} />
         )}
         {p.glare && (
-          <p className="muted small">
-            GR макс <b className="strong">{fmt(p.glare.max, 1)}</b> — наблюдатель ({Math.round(p.glare.at[0]) || 0}; {Math.round(p.glare.at[1]) || 0}), взгляд{' '}
-            {p.glare.azimuth}°. Формула CIE 112, с DIALux не сверялось.
+          <p className="muted small" title="Формула CIE 112; с DIALux не сверялось">
+            GR макс <b className="strong">{fmt(p.glare.max, 1)}</b> · наблюдатель ({Math.round(p.glare.at[0]) || 0};{' '}
+            {Math.round(p.glare.at[1]) || 0}) · взгляд {p.glare.azimuth}°
           </p>
         )}
       </section>
@@ -237,7 +244,7 @@ export function ProjectPanel(p: Props) {
 
       <section className="card">
         <h3>Отображение</h3>
-        <NumberField label="Коэффициент эксплуатации" value={project.maintenance} min={0.3} max={1} step={0.05} onCommit={p.onMaintenance} />
+        <NumberField label="Коэф. эксплуатации" value={project.maintenance} min={0.3} max={1} step={0.05} onCommit={p.onMaintenance} />
         <UpkeepCard project={project} onMaintenance={p.onMaintenance} />
         <NumberField
           label={display.scaleMax === null ? 'Шкала до, лк (авто)' : 'Шкала до, лк'}
@@ -251,11 +258,11 @@ export function ProjectPanel(p: Props) {
         )}
         {(
           [
-            ['heat', 'Псевдоцвета на плане'],
+            ['heat', 'Псевдоцвета'],
             ['isolines', 'Изолинии'],
             ['values', 'Значения в точках'],
             ['aims', 'Все прицелы'],
-            ['shadows', 'Тени: где свет перекрыт'],
+            ['shadows', 'Тени от трибун'],
           ] as const
         ).map(([key, label]) => (
           <label key={key} className="switch">
@@ -292,13 +299,13 @@ function BuildingsCard({ project, apply }: Pick<Props, 'project' | 'apply'>) {
         digits={0}
         onCommit={(v) => apply((p) => ({ ...p, buildings: (p.buildings ?? []).map((b) => ({ ...b, h: v })) }))}
       />
-      <p className="muted small">
-        {list.length} {plural(list.length, 'постройка', 'постройки', 'построек')} вокруг поля:{' '}
+      <p className="muted small" title="При высоте больше нуля затеняют поле, как трибуны; ноль — не учитывать">
+        {list.length} {plural(list.length, 'постройка', 'постройки', 'построек')}:{' '}
         {list
           .slice(0, 3)
-          .map((b) => `${short(b.w)} × ${short(b.d)} м`)
-          .join(', ')}
-        {list.length > 3 ? ' и другие' : ''}. При высоте больше нуля они затеняют поле, как трибуны; ноль — не учитывать.
+          .map((b) => `${short(b.w)}×${short(b.d)}`)
+          .join(', ')} м
+        {list.length > 3 ? ' и другие' : ''}
       </p>
     </section>
   );
@@ -325,17 +332,18 @@ function StandsCard({ project, apply }: Pick<Props, 'project' | 'apply'>) {
       {!!hidden.length && (
         <p className="alert">
           <TriangleAlert size={15} />
-          <span>
-            Мачты {hidden.map((m) => `М${m.id}`).join(', ')} стоят за трибуной, но ниже козырька
-            ({hidden.map((m) => `${short(m.top)} м`).join(', ')}): крыша срезает часть света. Поднимите
-            мачту выше козырька на 1–2 м или включите «Мачты за трибунами» в готовых объектах.
+          <span title="Поднимите мачту выше козырька на 1–2 м или включите «Мачты за трибунами» в готовых объектах">
+            Мачты {hidden.map((m) => `М${m.id}`).join(', ')} ниже козырька (
+            {hidden.map((m) => `${short(m.top)} м`).join(', ')}): крыша срезает свет
           </span>
         </p>
       )}
       {!!inside.length && (
         <p className="alert">
           <TriangleAlert size={15} />
-          <span>Мачты {inside.map((n) => `М${n}`).join(', ')} стоят на месте трибун — перенесите их или подберите освещение заново.</span>
+          <span>
+            Мачты {inside.map((n) => `М${n}`).join(', ')} стоят на трибунах — перенесите их
+          </span>
         </p>
       )}
     </section>

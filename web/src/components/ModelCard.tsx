@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../model';
 import { addDecor, moveDecor, removeDecor } from '../project/decor';
 import { putModel, saveModel } from '../render3d/modelStore';
+import { More } from './More';
 import { NumberField } from './NumberField';
 
 interface SetModel {
@@ -103,27 +104,27 @@ export function ModelCard({ project, apply }: Props) {
       {error && <p className="advice">{error}</p>}
       {sets.map((set) => (
         <div key={set.title} className="model-set">
-          <p className="set-title">
-            Готовый набор: {set.title.toLowerCase()} <span className="muted">{set.licence}</span>
+          <p className="set-title" title={set.credit}>
+            {set.title} <span className="muted">· {set.licence}</span>
           </p>
           <div className="set-list">
             {set.models.map((m) => (
               <button key={m.file} className="set-item" disabled={busy} onClick={() => void fromSet(set, m)} title={`${m.size ?? ''} · ${set.credit}`}>
                 <Plus size={13} />
                 <span>{m.name}</span>
-                <span className="muted">{m.size}</span>
               </button>
             ))}
           </div>
-          <p className="muted small">{set.credit}</p>
         </div>
       ))}
       {!decor.length && (
-        <p className="muted small">
-          Готовая модель стадиона, трибуны, мачты или экрана. Модель стоит в метрах и поворачивается мышью —
-          но свет считается по фотометрии светильников, а не по её внешнему виду. Чтобы объект давал тень в
-          расчёте, добавьте его и как «Постройку» на вкладке слева.
-        </p>
+        <More title="Что даёт модель">
+          <p>
+            Модель стоит в метрах и поворачивается мышью. Свет считается по фотометрии светильников, а не по
+            её виду: тень в расчёте даёт только «Постройка» на вкладке слева. Автор указан в подсказке к
+            названию набора и попадает в отчёт.
+          </p>
+        </More>
       )}
       {decor.map((d) => (
         <div key={d.id} className="decor">

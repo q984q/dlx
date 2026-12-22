@@ -68,7 +68,7 @@ export default function StandEditor({ length, width, form, onChange }: Props) {
             <button key={side} className={on ? 'side on' : 'side'} onClick={() => toggle(side)} aria-pressed={on}>
               <b>{SIDE_NAMES[side].split(',')[0]}</b>
               <span>
-                {side === 'north' || side === 'south' ? 'длинная' : 'за воротами'} · {short(len)} м
+                {short(len)} м
               </span>
             </button>
           );
@@ -117,14 +117,19 @@ export default function StandEditor({ length, width, form, onChange }: Props) {
           <Section form={form} perSide={perSide} />
 
           {sight && (
-            <p className={sight.ok ? 'muted small' : 'alert'}>
-              <span>
-                {sight.ok
-                  ? `Обзорность: просвет над впереди сидящим ${Math.round(sight.c * 100)} см ≥ ${Math.round(CLEARANCE * 100)} см — с последнего ряда видно бровку.`
-                  : `Обзорность: просвет ${Math.round(sight.c * 100)} см, мало (${sight.row}-й ряд). Поднимите подъём ряда до ${short(
-                      sight.needRise,
-                    )} м, уменьшите глубину ряда или отодвиньте трибуну.`}
-              </span>
+            <p
+              className={sight.ok ? 'muted small' : 'alert'}
+              title={
+                sight.ok
+                  ? 'С последнего ряда видно бровку поля'
+                  : 'Поднимите подъём ряда, уменьшите глубину ряда или отодвиньте трибуну'
+              }
+            >
+              {sight.ok
+                ? `Обзорность ${Math.round(sight.c * 100)} см ≥ ${Math.round(CLEARANCE * 100)}`
+                : `Обзорность ${Math.round(sight.c * 100)} см < ${Math.round(CLEARANCE * 100)} — подъём до ${short(
+                    sight.needRise,
+                  )} м`}
             </p>
           )}
 
@@ -141,7 +146,7 @@ export default function StandEditor({ length, width, form, onChange }: Props) {
                 );
               }}
             />
-            своя высота у каждой стороны
+            свои высоты
           </label>
           {perSide && (
             <div className="stand-fields side-heights">
@@ -173,7 +178,7 @@ export default function StandEditor({ length, width, form, onChange }: Props) {
                 );
               }}
             />
-            своя длина у каждой стороны
+            свои длины
           </label>
           {ownLengths && (
             <div className="stand-fields side-lengths">
@@ -202,18 +207,24 @@ export default function StandEditor({ length, width, form, onChange }: Props) {
             </div>
           </details>
 
-          <p className="muted small">
-            {names.length === 1 ? 'Трибуна' : 'Трибуны'} {names.join(', ')}: {form.rows} {plural(form.rows, 'ряд', 'ряда', 'рядов')}, верх {short(height)} м, глубина{' '}
-            {short(standDepthOf(form))} м, отступ {short(form.distance)} м
-            {roof === undefined ? ', без козырька' : `, низ козырька ${short(roof)} м`}.
-            {form.lengths &&
-              ` Длина: ${form.sides.map((side) => `${SIDE_NAMES[side].split(',')[0].toLowerCase()} ${short(lengthOn(form, side, length, width))}`).join(', ')} м.`}
-            {form.heights &&
-              ` По сторонам: ${form.sides.map((side) => `${SIDE_NAMES[side].split(',')[0].toLowerCase()} ${short(heightOn(form, side))}`).join(', ')} м.`}
+          <p
+            className="muted small"
+            title={[
+              form.lengths &&
+                `Длина: ${form.sides.map((side) => `${SIDE_NAMES[side].split(',')[0].toLowerCase()} ${short(lengthOn(form, side, length, width))}`).join(', ')} м`,
+              form.heights &&
+                `Высота по сторонам: ${form.sides.map((side) => `${SIDE_NAMES[side].split(',')[0].toLowerCase()} ${short(heightOn(form, side))}`).join(', ')} м`,
+            ]
+              .filter(Boolean)
+              .join('. ')}
+          >
+            {names.join(', ')}: {form.rows} {plural(form.rows, 'ряд', 'ряда', 'рядов')} · верх {short(height)} м ·{' '}
+            {short(standDepthOf(form))} м глубина · отступ {short(form.distance)} м ·{' '}
+            {roof === undefined ? 'без козырька' : `козырёк ${short(roof)} м`}
           </p>
         </>
       ) : (
-        <p className="muted small">Без трибун: расчёт по голому полю.</p>
+        <p className="muted small">Без трибун — расчёт по голому полю.</p>
       )}
     </div>
   );
