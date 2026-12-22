@@ -7,15 +7,16 @@ import { SURFACES, surfaceOf, type SurfaceKind } from '../render3d/surfaces';
 interface Props {
   project: Project;
   /** Builds the template's project and, where one exists, puts its 3D model on the site. */
-  onCreate: (template: SiteTemplate) => void;
+  onCreate: (template: SiteTemplate, options?: { behindStands?: boolean }) => void;
   apply: (fn: (p: Project) => Project) => void;
 }
 
 /** Ready-made objects: a standard area with its masts, stands, lighting class and 3D model. */
 export function TemplateCard({ project, onCreate, apply }: Props) {
   const [picked, setPicked] = useState(TEMPLATES[0].id);
+  const [behind, setBehind] = useState(false);
   const template = templateById(picked) ?? TEMPLATES[0];
-  const summary = templateSummary(template);
+  const summary = templateSummary(template, { behindStands: behind });
   const surface = surfaceOf(project.surface);
 
   const groups: [string, SiteTemplate[]][] = [
@@ -55,15 +56,36 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
             <td>{summary.standard}</td>
           </tr>
           <tr>
+            <th>Схема</th>
+            <td>{summary.scheme}</td>
+          </tr>
+          <tr>
             <th>Свет</th>
             <td>{summary.masts}</td>
           </tr>
+          {template.kind === 'pitch' && (
+            <tr>
+              <th>Слепящий свет</th>
+              <td>
+                с центра поля нижний прожектор виден под {Math.round(summary.angle.value)}° ·{' '}
+                {summary.angle.ok ? 'не слепит' : 'низко — поднимите мачты'}
+                {summary.gr.value !== undefined && (
+                  <>
+                    <br />
+                    GR {Math.round(summary.gr.value)} при пределе {summary.gr.limit}
+                    {summary.gr.ok ? '' : ' — выше класса, нужны бленды или выше мачты'}
+                  </>
+                )}
+                {summary.aim.ok ? '' : ` · прицел ${Math.round(summary.aim.tilt ?? 0)}° круче 65°`}
+              </td>
+            </tr>
+          )}
           {summary.even.need > 0 && (
             <tr>
               <th>Ровность</th>
               <td>
                 Eмин / Еср {summary.even.value.toFixed(2)} · класс просит {summary.even.need.toFixed(2)}
-                {summary.even.ok ? '' : ' — четыре мачты по углам так не вытягивают; кнопка «Подобрать освещение» добавит мачты и выровняет поле'}
+                {summary.even.ok ? '' : ' — четырьмя мачтами так не вытянуть; кнопка «Подобрать освещение» добавит мачты и выровняет поле'}
               </td>
             </tr>
           )}
@@ -79,6 +101,7 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
       </table>
 
       <p className="muted small">{template.rule}</p>
+      {template.practice && <p className="muted small">Как светят на самом деле: {template.practice}</p>}
       {template.note && <p className="muted small">{template.note}</p>}
       {template.model && (
         <p className="muted small">
@@ -86,7 +109,21 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
         </p>
       )}
 
-      <button onClick={() => onCreate(template)}>
+      {template.stands && template.kind === 'pitch' && (
+        <label className="check">
+          <input type="checkbox" checked={behind} onChange={(e) => setBehind(e.target.checked)} />
+          <span>
+            Мачты за трибунами
+            <small>
+              Мачта уходит за трибуну и поднимается выше козырька — иначе свет режет крыша. Сейчас{' '}
+              {summary.behind ? `за трибунами ${summary.behind}` : 'мачты перед трибунами'}
+              {summary.raised ? ', выше козырька' : ''}.
+            </small>
+          </span>
+        </label>
+      )}
+
+      <button onClick={() => onCreate(template, { behindStands: behind })}>
         <LayoutTemplate size={15} /> Создать объект
       </button>
 

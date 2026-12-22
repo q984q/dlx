@@ -84,6 +84,22 @@ export function Inspector(props: Props) {
       <>
         <section className="card">
           <h3>{room ? 'Светильники' : 'Мачты'} ({masts.length})</h3>
+          {!room && masts.length > 0 && (
+            <div className="row">
+              <button
+                title="Скопировать все мачты с зеркальными прицелами на другую боковую"
+                onClick={() => apply((p) => edit.mirrorLayout(p, 'touchline'))}
+              >
+                <FlipVertical2 size={15} /> Все на другую боковую
+              </button>
+              <button
+                title="Скопировать все мачты с зеркальными прицелами на другую половину"
+                onClick={() => apply((p) => edit.mirrorLayout(p, 'halfway'))}
+              >
+                <FlipHorizontal2 size={15} /> Все на другую половину
+              </button>
+            </div>
+          )}
           {masts.length > 6 && (
             <div className="list-tools">
               <label className="search">
@@ -177,6 +193,14 @@ export function Inspector(props: Props) {
           </button>
           {!room && mirror('touchline', 'На другую боковую', FlipVertical2)}
           {!room && mirror('halfway', 'На другую половину', FlipHorizontal2)}
+          {!room && (
+            <button
+              title="Отразить прицелы этой мачты, не копируя её: свет уйдёт на другую половину"
+              onClick={() => apply((p) => edit.mirrorAims(p, mast.id, 'touchline'))}
+            >
+              <FlipVertical2 size={15} /> Отразить прицелы
+            </button>
+          )}
           <button
             className="danger"
             onClick={() => {

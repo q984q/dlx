@@ -457,9 +457,9 @@ export function App() {
   const startNew = (sportId = 'football') => guarded('Новая площадка', () => startNewNow(sportId));
 
   /** A ready-made object: its sizes, masts or ceiling luminaires, stands, surface and 3D model. */
-  const createTemplate = (template: SiteTemplate) =>
+  const createTemplate = (template: SiteTemplate, options: { behindStands?: boolean } = {}) =>
     guarded(`Создать «${template.name}»`, () => {
-      load(buildTemplate(template));
+      load(buildTemplate(template, undefined, options));
       setTab('plan');
       const model = template.model;
       if (!model) return;

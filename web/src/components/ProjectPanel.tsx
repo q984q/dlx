@@ -6,7 +6,7 @@ import type { Stats } from '../calc/illuminance';
 import { CUSTOM_ID, standardFor } from '../calc/standards';
 import { upkeep as upkeepOf, type Dirt } from '../calc/upkeep';
 import type { CustomNorm, Grid, Project } from '../model';
-import { groundHeight, masts as mastsOf } from '../project/edit';
+import { groundHeight, masts as mastsOf, mastsBelowRoof } from '../project/edit';
 import { fieldOf, pitchFrame } from '../project/frame';
 import { DEFAULT_STAND_FORM, formFrom, mastsInStands, standsFrom } from '../project/stands';
 import { fmt, formatLux, plural, short } from '../render/colormap';
@@ -311,6 +311,7 @@ function StandsCard({ project, apply }: Pick<Props, 'project' | 'apply'>) {
   const stands = project.stands ?? [];
   const form = formFrom(stands, length, width) ?? DEFAULT_STAND_FORM;
   const inside = mastsInStands(project);
+  const hidden = mastsBelowRoof(project);
 
   return (
     <section className="card">
@@ -321,6 +322,16 @@ function StandsCard({ project, apply }: Pick<Props, 'project' | 'apply'>) {
         form={form}
         onChange={(next) => apply((p) => ({ ...p, stands: standsFrom(next, length, width) }))}
       />
+      {!!hidden.length && (
+        <p className="alert">
+          <TriangleAlert size={15} />
+          <span>
+            Мачты {hidden.map((m) => `М${m.id}`).join(', ')} стоят за трибуной, но ниже козырька
+            ({hidden.map((m) => `${short(m.top)} м`).join(', ')}): крыша срезает часть света. Поднимите
+            мачту выше козырька на 1–2 м или включите «Мачты за трибунами» в готовых объектах.
+          </span>
+        </p>
+      )}
       {!!inside.length && (
         <p className="alert">
           <TriangleAlert size={15} />

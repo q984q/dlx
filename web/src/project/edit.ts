@@ -105,6 +105,66 @@ export function mirrorMast(project: Project, poleId: number, across: 'touchline'
   return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
 }
 
+/**
+ * Mirrors a mast's aims in place: the lamps stay on the same pole and look at the mirrored points.
+ * Use it when a mast has been moved to the other side and its aims still point at the old half.
+ */
+export function mirrorAims(project: Project, poleId: number, across: 'touchline' | 'halfway'): Project {
+  const field = fieldOf(project);
+  if (!field) return project;
+  const frame = pitchFrame(field);
+  return mapLums(project, (l) => {
+    if (l.poleId !== poleId) return l;
+    const target = aimPoint(l.pos, l.rot, frame.ground);
+    if (!target) return l;
+    const [u, v] = frame.local(target[0], target[1]);
+    const [x, y] = across === 'touchline' ? frame.world(u, -v) : frame.world(-u, v);
+    const rot = aimAt(l.pos, l.rot, [x, y, frame.ground]);
+    return { ...l, rot: rotationFrom({ ...orientationOf(rot), spin: -orientationOf(l.rot).spin }) };
+  });
+}
+
+/**
+ * Mirrors the whole installation: every mast is copied to the other side with its aims mirrored,
+ * so a symmetric scheme is built from the masts already tuned by hand instead of laying it out again.
+ */
+export function mirrorLayout(project: Project, across: 'touchline' | 'halfway'): Project {
+  const poles = masts(project).map((m) => m.id);
+  let out = project;
+  for (const pole of poles) out = mirrorMast(out, pole, across).project;
+  return out;
+}
+
+/**
+ * The masts a stand hides: they stand behind a stand and their heads are below its canopy, so part
+ * of their light never reaches the pitch. Returns the numbers for the panel and the report.
+ */
+export function mastsBelowRoof(project: Project): { id: number; top: number }[] {
+  if (!project.stands?.length) return [];
+  const field = fieldOf(project);
+  if (!field) return [];
+  const frame = pitchFrame(field);
+  const out: { id: number; top: number }[] = [];
+  for (const m of masts(project)) {
+    const [u, v] = frame.local(m.x, m.y);
+    for (const s of project.stands) {
+      const along = s.side === 'north' || s.side === 'south';
+      const sign = s.side === 'north' || s.side === 'east' ? 1 : -1;
+      const reach = (along ? frame.width : frame.length) / 2;
+      const outFrom = Math.abs(along ? v : u) - reach;
+      const depth = s.rows * s.rowDepth;
+      if (Math.sign(along ? v : u) !== sign) continue;
+      if (Math.abs(along ? u : v) > s.length / 2) continue;
+      // Behind the stand, and lower than the canopy the light has to clear.
+      const behind = outFrom > s.distance + depth - 0.5;
+      const top = s.front + s.rows * s.rise;
+      const roof = s.roof ?? top;
+      if (behind && m.z - groundHeight(project) < roof + 1) out.push({ id: m.id + 1, top: roof });
+    }
+  }
+  return out;
+}
+
 export function addMast(project: Project, x: number, y: number, z: number, type: LumType, count: number) {
   const poleId = nextPole(project);
   const id = nextId(project);
@@ -123,36 +183,73 @@ export function addMast(project: Project, x: number, y: number, z: number, type:
   return { project: spreadAims(added, poleId), poleId };
 }
 
-/** Spreads a mast's aim points evenly over the half (or quarter) of the field nearest to it. */
-export function spreadAims(project: Project, poleId: number): Project {
+/**
+ * Spreads a mast's aim points over the part of the field that is nearer to it than to any other
+ * mast. Four corner masts end up with a quarter each — the old rule — while masts along the
+ * touchlines or a ring around a track get the band they actually face, so no part of the field is
+ * left to a mast that cannot see it.
+ */
+export function spreadAims(project: Project, poleId: number, maxTilt = 90): Project {
   const area: Area | undefined = project.field ?? project.grids[0];
   const mast = masts(project).find((m) => m.id === poleId);
   if (!area || !mast) return project;
-  const dx = mast.x - area.center[0];
-  const dy = mast.y - area.center[1];
-  const local = (axis: Vec3) => dx * axis[0] + dy * axis[1];
-  const half = (pos: number, size: number) => ({ c: Math.max(-size / 4, Math.min(size / 4, pos)), w: size / 2 });
-  const u = half(local(area.ax), area.width);
-  const v = half(local(area.ay), area.height);
-  const n = mast.lums.length;
-  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * u.w) / v.w))));
-  const rows = Math.ceil(n / cols);
+  const others = masts(project).filter((m) => m.id !== poleId);
   const z = groundHeight(project);
+  // The rectangle of the field that is nearer to this mast than to any other: a quarter for a
+  // corner mast, a band for a mast on the touchline, a fifth of the ring for one beside a curve.
+  const local = (x: number, y: number): [number, number] => [
+    (x - area.center[0]) * area.ax[0] + (y - area.center[1]) * area.ax[1],
+    (x - area.center[0]) * area.ay[0] + (y - area.center[1]) * area.ay[1],
+  ];
+  const [mu, mv] = local(mast.x, mast.y);
+  let u0 = Infinity;
+  let u1 = -Infinity;
+  let v0 = Infinity;
+  let v1 = -Infinity;
+  const nx = 14;
+  const ny = 10;
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0; j <= ny; j++) {
+      const pu = (i / nx - 0.5) * area.width;
+      const pv = (j / ny - 0.5) * area.height;
+      const x = area.center[0] + area.ax[0] * pu + area.ay[0] * pv;
+      const y = area.center[1] + area.ax[1] * pu + area.ay[1] * pv;
+      const d = Math.hypot(x - mast.x, y - mast.y);
+      if (others.some((other) => Math.hypot(x - other.x, y - other.y) < d - 1e-9)) continue;
+      u0 = Math.min(u0, pu);
+      u1 = Math.max(u1, pu);
+      v0 = Math.min(v0, pv);
+      v1 = Math.max(v1, pv);
+    }
+  }
+  if (!Number.isFinite(u0)) return project;
+  const w = Math.max(1, u1 - u0);
+  const h = Math.max(1, v1 - v0);
+  const n = mast.lums.length;
+  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * w) / h))));
+  const rows = Math.ceil(n / cols);
   const targets = new Map<number, Vec3>();
   mast.lums.forEach((l, k) => {
     const row = Math.floor(k / cols);
     const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
-    const pu = u.c + (((k % cols) + 0.5) / inRow - 0.5) * u.w;
-    const pv = v.c + ((row + 0.5) / rows - 0.5) * v.w;
+    const pu = u0 + (((k % cols) + 0.5) / inRow) * w;
+    const pv = v0 + ((row + 0.5) / rows) * h;
     targets.set(l.id, [
       area.center[0] + area.ax[0] * pu + area.ay[0] * pv,
       area.center[1] + area.ax[1] * pu + area.ay[1] * pv,
       z,
     ]);
   });
+  void mu;
+  void mv;
   return mapLums(project, (l) => {
     const t = targets.get(l.id);
-    return t ? { ...l, rot: aimAt(l.pos, l.rot, t) } : l;
+    if (!t) return l;
+    const rot = aimAt(l.pos, l.rot, t);
+    // A fitting is not aimed shallower than the trade allows: past `maxTilt` from the vertical the
+    // light grazes the pitch and goes into people's eyes instead of onto the grass.
+    const aim = orientationOf(rot);
+    return { ...l, rot: aim.tilt > maxTilt ? rotationFrom({ ...aim, tilt: maxTilt }) : rot };
   });
 }
 

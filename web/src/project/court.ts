@@ -104,7 +104,7 @@ export function placeOnWalls(project: Project, place: WallPlacement, shell = wal
   const field = fieldOf(project);
   if (!field || !shell) return project;
   const frame = pitchFrame(field);
-  const long = Math.max(1, Math.round(place.long));
+  const long = Math.max(0, Math.round(place.long));
   const short = Math.max(0, Math.round(place.short));
   const height = Math.max(1, Math.min(shell.height, place.height));
   const spread = Math.max(0.05, Math.min(1, place.spread ?? 0.55));

@@ -157,6 +157,8 @@ function paintTrack(ctx: Ctx, length: number, width: number, line: string, patte
   const lane = 1.22;
   const outer = width / 2;
   const inner = outer - lanes * lane;
+  // A tartan court that is not an oval (a tennis court, say) has no ring to paint.
+  if (inner < 1) return;
   const straight = Math.max(0, (length - 2 * outer) / 2);
   // Everything outside the lap is grass, not tartan: the track is a ring in a field.
   ctx.fillStyle = '#2f5b28';
@@ -187,6 +189,55 @@ function paintTrack(ctx: Ctx, length: number, width: number, line: string, patte
   ctx.fillStyle = '#377d30';
   lapPath(ctx, straight, inner - 0.05);
   ctx.fill();
+}
+
+/**
+ * A tennis court: the doubles court with its baselines, the singles sidelines, the service lines and
+ * the centre service line, all in the proportions of the ITF court (23,77 × 10,97 m, service line
+ * 6,40 m from the net, singles court 8,23 m wide). The lines are laid out on the lit area, so a
+ * court painted on a wider area still reads as a court.
+ */
+function paintTennis(ctx: Ctx, length: number, width: number, line: string) {
+  const halfLength = Math.min(length / 2, 23.77 / 2);
+  const halfDoubles = Math.min(width / 2, 10.97 / 2);
+  const halfSingles = (halfDoubles * 8.23) / 10.97;
+  const service = (halfLength * 6.4) / 11.885;
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 0.05;
+  // Doubles court and baselines.
+  ctx.strokeRect(-halfLength, -halfDoubles, 2 * halfLength, 2 * halfDoubles);
+  // Singles sidelines.
+  for (const y of [-halfSingles, halfSingles]) {
+    ctx.beginPath();
+    ctx.moveTo(-halfLength, y);
+    ctx.lineTo(halfLength, y);
+    ctx.stroke();
+  }
+  // Service lines either side of the net and the centre service line between them.
+  for (const x of [-service, service]) {
+    ctx.beginPath();
+    ctx.moveTo(x, -halfSingles);
+    ctx.lineTo(x, halfSingles);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(-service, 0);
+  ctx.lineTo(service, 0);
+  ctx.stroke();
+  // The net: a dashed line across the doubles court, with a post on each side.
+  ctx.setLineDash([0.3, 0.2]);
+  ctx.lineWidth = 0.08;
+  ctx.beginPath();
+  ctx.moveTo(0, -halfDoubles - 0.9);
+  ctx.lineTo(0, halfDoubles + 0.9);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = line;
+  for (const y of [-halfDoubles - 0.9, halfDoubles + 0.9]) {
+    ctx.beginPath();
+    ctx.arc(0, y, 0.06, 0, 2 * Math.PI);
+    ctx.fill();
+  }
 }
 
 /** A hall: boundary, centre line and circle, and the keys of a basketball court when it fits. */
@@ -245,7 +296,10 @@ export function paintSurfaceLines(
     }
     return;
   }
-  if (surface === 'tartan') return paintTrack(ctx, length, width, line, pattern);
+  if (surface === 'tartan') {
+    if (sport === 'tennis' || length < 60) return paintTennis(ctx, length, width, line);
+    return paintTrack(ctx, length, width, line, pattern);
+  }
   if (surface === 'ice') return paintRink(ctx, length, width, line);
   if (surface === 'parquet') return paintHall(ctx, length, width, line, sport);
   // Asphalt and concrete are left plain: the boundary of the lit area is drawn by the plan, not here.

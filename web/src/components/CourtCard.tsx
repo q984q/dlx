@@ -190,8 +190,31 @@ export default function CourtCard({ project, need, standard, apply }: Props) {
           ))}
         </optgroup>
       </select>
+      <div className="row">
+        {([
+          // A sensible number for the side, so the first click already lights the pitch: four or
+          // five on a long fence, two or three behind the goals.
+          ['all', 'По всему периметру', Math.max(2, long), Math.max(2, shortSide)],
+          ['long', 'Только по длинным', Math.max(2, long), 0],
+          ['short', 'Только за воротами', 0, Math.max(2, shortSide)],
+        ] as const).map(([id, label, l, sh]) => {
+          const on = id === 'all' ? shortSide > 0 && long > 0 : id === 'long' ? shortSide === 0 && long > 0 : long === 0;
+          return (
+            <button
+              key={id}
+              className={on ? 'primary' : undefined}
+              title={`Светильники на заборе: ${label.toLowerCase()}`}
+              onClick={() => apply((p) => placeOnWalls(p, { long: l, short: sh, height, type: type!, spread, aim }))}
+              disabled={!type}
+            >
+              {on ? '● ' : '○ '}
+              {label}
+            </button>
+          );
+        })}
+      </div>
       <div className="grid-2">
-        <NumberField label="На длинную стену" value={long} min={1} max={16} step={1} digits={0} onCommit={(v) => setShape({ ...shape, long: v, short: shortSide, height, spread, aim })} />
+        <NumberField label="На длинную стену" value={long} min={0} max={16} step={1} digits={0} onCommit={(v) => setShape({ ...shape, long: v, short: shortSide, height, spread, aim })} />
         <NumberField label="На короткую стену" value={shortSide} min={0} max={8} step={1} digits={0} onCommit={(v) => setShape({ ...shape, long, short: v, height, spread, aim })} />
         <NumberField label="Высота, м" value={height} min={1.5} max={wall.height} step={0.1} digits={2} onCommit={(v) => setShape({ ...shape, long, short: shortSide, height: v, spread, aim })} />
         <NumberField label="Дальность прицела" value={spread} min={0.1} max={1} step={0.05} digits={2} onCommit={(v) => setShape({ ...shape, long, short: shortSide, height, spread: v, aim })} />
@@ -213,7 +236,8 @@ export default function CourtCard({ project, need, standard, apply }: Props) {
       </div>
       <p className="muted small">
         Прожекторы крепятся к стене изнутри на заданной высоте; короткие стены (за воротами) можно
-        оставить без них. «Дальность прицела» — как далеко от стены падает центр пятна: 0 — у самой
+        оставить без них — кнопки выше ставят их по всему периметру, только по длинным сторонам или
+        только за воротами. Светильники на заборе заменяют мачты: на школьном дворе им стоять негде. «Дальность прицела» — как далеко от стены падает центр пятна: 0 — у самой
         стены, 1 — у противоположной. Для школьной площадки 40 × 20 м ровнее всего выходит заливка
         «на свою половину» с дальностью 0,6–0,75: свет от двух стен перекрывается в середине.
       </p>

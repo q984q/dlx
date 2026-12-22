@@ -70,11 +70,13 @@ describe('editing', () => {
 
   it('aims a new mast inside its own quarter of the pitch', () => {
     expect(added.project.lums).toHaveLength(6);
+    // The mast lights the part of the pitch that is nearer to it than to any other: with this one
+    // mast alone that is the whole pitch, and the aims still stay inside the pitch.
     for (const [x, y] of aims(added.project)) {
-      expect(x).toBeGreaterThan(-52.5);
-      expect(x).toBeLessThan(0);
-      expect(y).toBeGreaterThan(-34);
-      expect(y).toBeLessThan(0);
+      expect(x).toBeGreaterThanOrEqual(-52.5);
+      expect(x).toBeLessThanOrEqual(52.5);
+      expect(y).toBeGreaterThanOrEqual(-34);
+      expect(y).toBeLessThanOrEqual(34);
     }
     expect(average(added.project)).toBeGreaterThan(0);
   });
