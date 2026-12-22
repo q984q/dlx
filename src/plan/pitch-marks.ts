@@ -305,8 +305,11 @@ export function pitchKit(marks: PitchMarks, sport = ''): string {
           : '';
     return `${net}${extra}${marks.goal.width ? `, ворота ${ru(marks.goal.width, 1)} × ${ru(marks.goal.height, 1)} м` : ''}`;
   }
-  if (marks.goal.width >= 3 && marks.goal.width < 4) {
-    return `ворота ${ru(marks.goal.width, 1)} × ${ru(marks.goal.height, 1)} м, площадь вратаря 6 м, свободные броски 9 м пунктиром`;
+  if (sport === 'handball') {
+    return `ворота ${ru(marks.goal.width, 1)} × ${ru(marks.goal.height, 1)} м, площадь вратаря 6 м, свободные броски 9 м пунктиром, 7-метровая отметка`;
+  }
+  if (sport === 'futsal') {
+    return `ворота ${ru(marks.goal.width, 1)} × ${ru(marks.goal.height, 1)} м, штрафная из четвертей 6 м от стоек`;
   }
   if (marks.goal.width > 0) {
     return `ворота ${ru(marks.goal.width)} × ${ru(marks.goal.height)} м, штрафная 16,5 м, одиннадцатиметровая`;

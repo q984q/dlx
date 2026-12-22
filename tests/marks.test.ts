@@ -70,6 +70,8 @@ describe('разметка по видам', () => {
     expect(pitchKit(pitchMarks(23.77, 10.97, 'tennis'), 'tennis')).toContain('0,914 м по центру');
     expect(pitchKit(pitchMarks(40, 20, 'handball'), 'handball')).toContain('площадь вратаря 6 м');
     expect(pitchKit(pitchMarks(105, 68, 'football'), 'football')).toContain('ворота 7,32 × 2,44 м');
+    // У футзала ворота тоже 3 м, но разметка другая — текст не должен съезжать на гандбол.
+    expect(pitchKit(pitchMarks(40, 20, 'futsal'), 'futsal')).toContain('штрафная из четвертей 6 м');
   });
 
   it('незнакомый вид получает площадку без чужой разметки', () => {
