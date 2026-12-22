@@ -1,5 +1,5 @@
 import { aimAngles } from './angles';
-import { suggestHeight, type Layout } from './design';
+import { mastSpots, suggestHeight, type Layout } from './design';
 import type { Results } from './lighting';
 import { aimPolicy, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
 import { summarize } from './photometry';
@@ -58,6 +58,25 @@ const offsetOf = (project: Project): number => {
   return Math.max(3, Math.round(avg * 10) / 10);
 };
 
+/** Нынешняя раскладка мачт — от неё зависят советы по высоте и перестройке. */
+export const mastLayout = (project: Project): Layout => layoutOf(project);
+
+/**
+ * Высота мачт, при которой лучи ложатся на поле ровнее всего. Для классов с вертикальными
+ * плоскостями её приходится поднимать: поперёк поля свет идёт только с высоких мачт, иначе
+ * вертикальная освещённость не добирается даже при большом потоке.
+ */
+export function wishHeight(project: Project, norm?: Norm): number {
+  const layout = layoutOf(project);
+  const offset = offsetOf(project);
+  const base = suggestHeight(layout, project.pitch.l, project.pitch.w, offset);
+  if (!norm?.ev) return base;
+  const spot = mastSpots(layout, project.pitch.l, project.pitch.w, offset)[0]!;
+  const reach = layout === 'corners' || layout === 'mixed8' ? Math.hypot(...spot) : Math.abs(spot[1]);
+  const tall = Math.ceil((reach * Math.tan((40 * Math.PI) / 180)) / 5) * 5;
+  return Math.min(50, Math.max(base, tall));
+}
+
 export function advice(project: Project, norm: Norm, results: Results, criteria: Criterion[]): Advice[] {
   const out: Advice[] = [];
   const fifa = norm.grid === 'fifa';
@@ -69,8 +88,7 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
   const heights = project.masts.map((m) => m.h);
   const tallest = heights.length ? Math.max(...heights) : 0;
   const layout = layoutOf(project);
-  const offset = offsetOf(project);
-  const wantHeight = suggestHeight(layout, project.pitch.l, project.pitch.w, offset);
+  const wantHeight = wishHeight(project, norm);
   const corners = layout === 'corners';
 
   if (count === 0) {
@@ -182,13 +200,15 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       const hint = sides
         ? 'Мачты уже вдоль бровок: добавьте на них прожекторы, наклонённые поперёк поля на противоположную бровку, — вертикаль даёт именно поперечный свет.'
         : `Угловые мачты (${project.masts.length} шт.) светят вдоль поля, поперёк — только край луча. Нужны мачты вдоль бровок (6 или 8) и высота от ${rus(wantHeight)} м.`;
+      const short = worst.unit === 'лк' && worst.limit && worst.value > 0 ? worst.limit / worst.value : 0;
+      const need = short > 1.15 ? ` Поперечного света не хватает примерно в ${rus(short, 1)} раза — столько же добавится прожекторов, направленных поперёк поля.` : '';
       out.push({
         id: 'vertical',
         tone: 'fail',
         title: `Вертикальная освещённость: не выполнено ${failing.length} из ${group.length}`,
         body:
           `${worst.label}: ${rus(worst.value, worst.digits)}${unit} при норме ${rus(worst.limit ?? 0, worst.digits)}${unit}. ` +
-          `Вертикаль нужна телевидению и игре «в воздухе». ${hint}`,
+          `Вертикаль нужна телевидению и игре «в воздухе». ${hint}${need}`,
       });
     }
   }

@@ -1,13 +1,16 @@
 import { useRef, type ReactNode } from 'react';
 import { aimAngles, MAX_TILT } from '../core/angles';
-import { advice } from '../core/advice';
+import { advice, mastLayout, wishHeight } from '../core/advice';
+import { zoneOf } from '../core/zones';
 import { FIFA_GRID_ID } from '../core/lighting';
-import { CUSTOM_ID } from '../core/norms';
+import { CUSTOM_ID, normNeeds } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
 import { mastTwins } from '../core/symmetry';
 import {
   addMast,
+  bringToNorm,
+  rebuildLayout,
   deleteSelected,
   editGrid,
   gridLocked,
@@ -93,11 +96,24 @@ function Symmetry({ project, linked }: { project: Project; linked: string }) {
 function ProjectPanel({ project }: { project: Project }) {
   const { norm, results, criteria } = useOutcome()!;
   const { pitch } = project;
+  const aiming = useStore((s) => s.aiming) !== null;
   const notes = advice(project, norm, results, criteria);
+  const wish = wishHeight(project, norm);
+  const tallest = Math.max(...project.masts.map((m) => m.h));
+  const lift = tallest + 0.5 < wish;
+  const corners = mastLayout(project) === 'corners';
+  const verticalOk = !criteria.some((c) => c.group === 'Вертикальная освещённость' && c.status === 'fail');
+  const step = lift
+    ? `Мачты поднимутся с ${short(tallest, 0)} до ${short(wish, 0)} м и наведутся заново; если света не хватит — добавлю прожекторы.`
+    : 'Мачты уже на расчётной высоте: наведу заново, а если средней не хватит — добавлю прожекторы.';
   return (
     <>
       <Section title="Норма">
         <p className="note">{norm.scope}</p>
+        <dl className="needs">
+          <dt>Нужно для класса</dt>
+          <dd>{normNeeds(norm)}</dd>
+        </dl>
         {norm.id === CUSTOM_ID ? <CustomNorm project={project} /> : null}
         {norm.note && <p className="note">{norm.note}</p>}
         {norm.url && (
@@ -118,6 +134,27 @@ function ProjectPanel({ project }: { project: Project }) {
           ))}
         </ul>
         {notes.length > 3 && <p className="note">Ещё {notes.length - 3} — в отчёте, раздел «Рекомендации».</p>}
+        <button className="button is-primary" onClick={() => void bringToNorm()} disabled={aiming}>
+          <Icon name="target" />
+          {lift ? `Поднять мачты до ${short(wish, 0)} м и навести` : 'Довести до нормы'}
+        </button>
+        <p className="note">{step}</p>
+        {corners && !verticalOk && (
+          <>
+            <div className="pair">
+              <button className="button" onClick={() => void rebuildLayout('sides6')} disabled={aiming}>
+                <Icon name="target" />6 вдоль бровок
+              </button>
+              <button className="button" onClick={() => void rebuildLayout('mixed8')} disabled={aiming}>
+                <Icon name="target" />4 по углам + 4 вдоль
+              </button>
+            </div>
+            <p className="note">
+              Вертикальные плоскости ({norm.ev?.avg ? `Eв от ${short(norm.ev.avg, 0)} лк` : 'вертикаль'}) с угловых мачт не добрать: поперёк поля
+              светят только мачты вдоль бровок. Прожекторы поделятся поровну, прицелы подберёт наводка.
+            </p>
+          </>
+        )}
       </Section>
       <Section title="Поле">
         <div className="fields">
@@ -436,6 +473,10 @@ function LampPanel({ project, ids }: { project: Project; ids: string[] }) {
               <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={first.aim[1]} onChange={(v) => setAim(first.id, 1, v)} />
             </div>
             <dl className="facts">
+              <div>
+                <dt>Куда светит</dt>
+                <dd>{zoneOf(project.pitch, first.aim[0], first.aim[1])}</dd>
+              </div>
               <div>
                 <dt>От вертикали</dt>
                 <dd>

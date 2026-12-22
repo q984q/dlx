@@ -1,5 +1,6 @@
+import { mastLayout, wishHeight } from '../core/advice';
 import { autoAim } from '../core/autoaim';
-import { mastLuminaires } from '../core/design';
+import { LAYOUTS, mastLuminaires, mastSpots, suggestHeight, type Layout } from '../core/design';
 import { nameMasts, readDlx } from '../core/dlx';
 import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
@@ -20,7 +21,7 @@ import {
 } from '../core/project';
 import { summarize } from '../core/photometry';
 import { mastTwins, withTwins, type LampMove } from '../core/symmetry';
-import { lamps } from '../ui/format';
+import { masts as pluralMasts, lamps, num } from '../ui/format';
 import type { Vec3 } from '../core/vec';
 import { saveProject } from './storage';
 import { edit, endGesture, getState, outcomeOf, setState, subscribe } from './store';
@@ -433,6 +434,99 @@ export async function runAim(): Promise<void> {
 }
 
 /**
+ * Доводка установки до нормы за один щелчок. Наводка сама по себе не спасает низкую установку,
+ * поэтому сначала мачты поднимаются до расчётной высоты, потом идёт наводка; если света всё равно
+ * мало — добавляются прожекторы (свет и вертикаль растут пропорционально потоку) и наводка повторяется.
+ */
+export async function bringToNorm(): Promise<void> {
+  const start = getState().project;
+  if (!start || getState().aiming !== null) return;
+  const wish = wishHeight(start, normOf(start));
+  const tallest = Math.max(...start.masts.map((m) => m.h));
+  let worked = false;
+  if (tallest + 0.5 < wish) {
+    edit((p) => {
+      let next = p;
+      for (const m of p.masts) next = placeMast(next, m.id, m.x, m.y, wish);
+      return next;
+    }, 'lift');
+    notify(`Мачты подняты с ${num(tallest, 0)} до ${num(wish, 0)} м: с такой высоты свет ложится на поле, а не уходит мимо.`);
+    worked = true;
+    await runAim();
+  }
+  // Два прохода добавки света: первый закрывает основной недобор, второй — остаток после наводки.
+  for (let round = 0; round < 2; round++) {
+    const project = getState().project;
+    if (!project) return;
+    const { results } = outcomeOf(project);
+    const norm = normOf(project);
+    const fifa = norm.grid === 'fifa';
+    const eh = fifa ? results.fifa.eh : results.main;
+    const required = norm.eh.avg ?? 0;
+    // Добавляем свет только под недобор средней: вертикаль от потока почти не растёт —
+    // её добирают высотой мачт и поперечными лучами, а не числом прожекторов.
+    if (required === 0 || eh.avg >= required) break;
+    const factors: number[] = [required / Math.max(eh.avg, 0.01)];
+    if (factors.length === 0) break;
+    // За один проход добавляем не больше чем в 1,6 раза: иначе поле уходит в пересвет.
+    const factor = Math.min(1.6, Math.max(...factors));
+    if (factor < 1.02) break;
+    for (const m of project.masts) {
+      const own = project.luminaires.filter((l) => l.mastId === m.id).length;
+      if (own > 0) setLampCount(m.id, Math.min(200, Math.ceil(own * factor)));
+    }
+    notify(
+      `Света не хватало в ${num(factor, 2)} раза: прожекторов на мачтах стало больше. Навожу заново.`,
+    );
+    worked = true;
+    await runAim();
+    if (getState().aiming !== null) return;
+  }
+  // Пересвет после добавки: лишние прожекторы снимаем и наводим ещё раз.
+  const now = getState().project;
+  if (now) {
+    const { results } = outcomeOf(now);
+    const norm = normOf(now);
+    const avg = norm.grid === 'fifa' ? results.fifa.eh.avg : results.main.avg;
+    const required = norm.eh.avg ?? 0;
+    if (required > 0 && avg > required * 1.3) {
+      const factor = (required * 1.1) / avg;
+      for (const m of now.masts) {
+        const own = now.luminaires.filter((l) => l.mastId === m.id).length;
+        if (own > 1) setLampCount(m.id, Math.max(1, Math.round(own * factor)));
+      }
+      notify(`Поле было пересвечено (${num(avg)} лк при норме ${num(required)}): лишние прожекторы сняты, навожу заново.`);
+      worked = true;
+      await runAim();
+    }
+  }
+  if (!worked) notify('Установка уже на расчётной высоте и по свету проходит: менять нечего.', 'info', 9000);
+}
+
+/**
+ * Перестройка установки под другую раскладку: мачты ставятся заново, прожекторы делятся поровну,
+ * точки прицеливания подбирает наводка. Нужна, когда наводкой вертикальные плоскости не добрать:
+ * свет поперёк поля дают только мачты вдоль бровок.
+ */
+export async function rebuildLayout(layout: Layout): Promise<void> {
+  const { project } = getState();
+  if (!project || getState().aiming !== null) return;
+  const typeId = project.luminaires[0]?.typeId ?? project.types[0]?.id;
+  if (!typeId) return;
+  const { pitch } = project;
+  const spots = mastSpots(layout, pitch.l, pitch.w, 6);
+  const height = suggestHeight(layout, pitch.l, pitch.w, 6);
+  const perMast = Math.max(1, Math.round(project.luminaires.length / spots.length));
+  const masts: Mast[] = spots.map(([x, y]) => ({ id: newId('m'), name: '', x: pitch.cx + x, y: pitch.cy + y, h: height }));
+  nameMasts(masts);
+  const luminaires = masts.flatMap((m) => mastLuminaires(m, pitch, typeId, perMast));
+  edit((p) => ({ ...p, masts, luminaires, symmetric: masts.length > 2 }), 'relayout');
+  const name = LAYOUTS.find((l) => l.id === layout)?.name ?? layout;
+  notify(`Установка перестроена: ${name}, ${masts.length} ${pluralMasts(masts.length)} по ${num(height, 0)} м. Навожу заново и добавляю свет, если его не хватает.`);
+  await bringToNorm();
+}
+
+/**
  * Итог наведения словами проектировщика: какая схема взята за основу, сколько требований
  * класса выполнено и чего не хватает. Если вертикальные плоскости недостижимы при таком
  * числе мачт, это говорится прямо: наводкой их не исправить.
@@ -448,7 +542,14 @@ function aimReport(project: Project, scheme: string): string {
     parts.push(`не хватает: ${failed.slice(0, 3).map((c) => c.short).join(', ')}${failed.length > 3 ? '…' : ''}`);
   }
   const vertical = failed.some((c) => c.group === 'Вертикальная освещённость');
-  if (vertical) parts.push('вертикальные плоскости наводкой не добрать — нужны мачты вдоль бровок');
+  if (vertical) {
+    const layout = mastLayout(project);
+    parts.push(
+      layout === 'corners'
+        ? 'вертикальные плоскости наводкой не добрать — нужны мачты вдоль бровок'
+        : 'вертикали мало: поднимите мачты или добавьте прожекторы, наклонённые поперёк поля',
+    );
+  }
   // Луч круче предела политики: мачта низкая, иначе до дальнего угла не достать.
   const tilt = (aimPolicy(normOf(project)).tilt * Math.PI) / 180;
   const steep = project.luminaires.some((l) => {

@@ -26,6 +26,16 @@ interface Lamp {
   scale: number;
 }
 
+/** Что рисуем, кроме самого поля: решётчатые мачты и ограду. */
+export interface RigDetail {
+  /** Решётчатые мачты вместо трубчатых. */
+  lattice: boolean;
+  /** Ограда по периметру участка. */
+  fence: boolean;
+}
+
+export const DEFAULT_DETAIL: RigDetail = { lattice: false, fence: true };
+
 /** Мачты, прожекторы, лучи и ореолы. Собирается заново при каждой правке: деталей мало. */
 export class Rig {
   readonly group = new THREE.Group();
@@ -34,7 +44,7 @@ export class Rig {
   private readonly glow = glowTexture();
   private readonly picking: THREE.Object3D[] = [];
 
-  rebuild(project: Project, picked: ReadonlySet<string>, rays: boolean): void {
+  rebuild(project: Project, picked: ReadonlySet<string>, rays: boolean, detail: RigDetail = DEFAULT_DETAIL): void {
     this.clear();
     const types = new Map(project.types.map((t) => [t.id, t]));
     // Мачты светлее неба: иначе тёмные стойки пропадают на фоне и кажется, что рамы висят в воздухе.
@@ -50,8 +60,16 @@ export class Rig {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.55, radius, mast.h, 10), poles);
       pole.position.set(mast.x, mast.h / 2, -mast.y);
       pole.userData.mastId = mast.id;
+      // У решётчатой мачты труба остаётся невидимой опорой: по ней удобно попадать мышью.
+      pole.visible = !detail.lattice;
       this.group.add(pole);
       this.picking.push(pole);
+      if (detail.lattice) {
+        const mesh = latticeMast(mast);
+        mesh.userData.mastId = mast.id;
+        this.group.add(mesh);
+        this.picking.push(mesh);
+      }
 
       // Прожекторы разложены рядами на раме, чтобы их было видно по отдельности. В расчёте они стоят там, где заданы.
       const sample = types.get(own[0]?.typeId ?? '');
@@ -146,6 +164,7 @@ export class Rig {
     if (rays && rayPoints.length) this.group.add(lines(rayPoints, '#ffffff', 0.13));
     if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
     this.group.add(goals(project));
+    if (detail.fence) this.group.add(fence(project));
   }
 
   /** Поворачивает ореолы к камере; яркость — по силе света прожектора в её сторону. */
@@ -237,6 +256,125 @@ function goals({ pitch }: Project): THREE.Group {
   group.position.set(pitch.cx, 0, -pitch.cy);
   if (!along) group.rotation.y = Math.PI / 2;
   return group;
+}
+
+
+/**
+ * Решётчатая мачта: четыре пояса, кольца жёсткости и раскосы. Рисуется линиями — на ночном фоне
+ * так читается силуэт, а не сплошная труба, и это стоит копейки по сравнению с сотнями цилиндров.
+ */
+function latticeMast(mast: { x: number; y: number; h: number }): THREE.LineSegments {
+  const width = Math.min(2.2, Math.max(0.6, mast.h * 0.055));
+  const half = width / 2;
+  const bays = Math.max(3, Math.round(mast.h / 1.6));
+  const step = mast.h / bays;
+  const points: number[] = [];
+  const push = (a: [number, number, number], b: [number, number, number]) => points.push(...a, ...b);
+  const corner = (i: number, z: number): [number, number, number] => {
+    const sx = i === 0 || i === 3 ? -half : half;
+    const sy = i < 2 ? -half : half;
+    return [mast.x + sx, z, -mast.y + sy];
+  };
+  // Пояса.
+  for (let i = 0; i < 4; i++) push(corner(i, 0), corner(i, mast.h));
+  // Кольца и раскосы по каждой грани.
+  for (let b = 0; b <= bays; b++) {
+    const z = b * step;
+    for (let i = 0; i < 4; i++) push(corner(i, z), corner((i + 1) % 4, z));
+    if (b === bays) break;
+    const next = z + step;
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      push(corner(i, z), corner(j, next));
+      push(corner(j, z), corner(i, next));
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#8b98a5', transparent: true, opacity: 0.95 }));
+}
+
+/** Ограда по периметру участка: столбы, три нитки и полупрозрачная сетка. */
+function fence({ pitch }: Project): THREE.Group {
+  const group = new THREE.Group();
+  const margin = 3;
+  const halfL = pitch.l / 2 + margin;
+  const halfW = pitch.w / 2 + margin;
+  const height = 2.4;
+  const left = pitch.cx - halfL;
+  const right = pitch.cx + halfL;
+  const near = pitch.cy - halfW;
+  const far = pitch.cy + halfW;
+  // Столбы ставятся через 3 м по всему периметру.
+  const spots: [number, number][] = [];
+  const step = 3;
+  for (let x = left; x <= right + 0.01; x += step) spots.push([x, near], [x, far]);
+  for (let y = near; y <= far + 0.01; y += step) spots.push([left, y], [right, y]);
+  const post = new THREE.BoxGeometry(0.09, height, 0.09);
+  const posts = new THREE.InstancedMesh(post, new THREE.MeshBasicMaterial({ color: '#59636e' }), spots.length);
+  const matrix = new THREE.Matrix4();
+  spots.forEach(([x, y], i) => {
+    matrix.makeTranslation(x, height / 2, -y);
+    posts.setMatrixAt(i, matrix);
+  });
+  group.add(posts);
+  const lines: number[] = [];
+  for (const y of [0.35, 1.25, height - 0.06]) {
+    lines.push(left, y, -near, right, y, -near, right, y, -near, right, y, -far, right, y, -far, left, y, -far, left, y, -far, left, y, -near);
+  }
+  const rails = new THREE.BufferGeometry();
+  rails.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+  group.add(new THREE.LineSegments(rails, new THREE.LineBasicMaterial({ color: '#6c7884', transparent: true, opacity: 0.9 })));
+  // Сетка: четыре полосы с ячеистой текстурой. Ночью она почти прозрачная, днём читается.
+  const net = new THREE.MeshBasicMaterial({
+    map: netTexture(),
+    color: '#b9c4cd',
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const along = new THREE.PlaneGeometry(halfL * 2, height);
+  const across = new THREE.PlaneGeometry(halfW * 2, height);
+  const add = (geo: THREE.PlaneGeometry, x: number, y: number, rotY: number) => {
+    const mesh = new THREE.Mesh(geo, net);
+    mesh.position.set(x, height / 2, -y);
+    mesh.rotation.y = rotY;
+    group.add(mesh);
+  };
+  add(along, pitch.cx, near, 0);
+  add(along, pitch.cx, far, 0);
+  add(across, left, pitch.cy, Math.PI / 2);
+  add(across, right, pitch.cy, Math.PI / 2);
+  return group;
+}
+
+/** Ячеистая текстура сетки-рабицы: одна на все ограды, пересоздавать её незачем. */
+let net: THREE.Texture | null = null;
+const netTexture = (): THREE.Texture => (net ??= makeNetTexture());
+
+function makeNetTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.strokeStyle = 'rgb(255 255 255 / 0.9)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 64; i += 16) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 64);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(64, i);
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(24, 2);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 function glowTexture(): THREE.CanvasTexture {

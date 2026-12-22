@@ -14,7 +14,7 @@ import { Icon } from '../ui/Icon';
 import { verdict } from '../ui/Scoreboard';
 import { toggleFullscreen } from '../ui/TopBar';
 import { Ground } from './ground';
-import { lookFrom, Rig, world } from './rig';
+import { DEFAULT_DETAIL, lookFrom, Rig, world, type RigDetail } from './rig';
 
 interface Stage {
   renderer: THREE.WebGLRenderer;
@@ -38,6 +38,7 @@ export default function SceneView() {
   const snapshot = useStore((s) => s.snapshot);
   const [chart, setChart] = useState(false);
   const [rays, setRays] = useState(false);
+  const [detail, setDetail] = useState<RigDetail>(DEFAULT_DETAIL);
   const outcome = useOutcome()!;
   const map = useMap(project, outcome.shown.z);
   const host = useRef<HTMLDivElement>(null);
@@ -176,9 +177,9 @@ export default function SceneView() {
     const picked = new Set(
       selection.kind === 'lamps' ? selection.ids : selection.kind === 'mast' ? project.luminaires.filter((l) => l.mastId === selection.id).map((l) => l.id) : [],
     );
-    s.rig.rebuild(project, picked, rays);
+    s.rig.rebuild(project, picked, rays, detail);
     s.draw();
-  }, [project, selection, rays]);
+  }, [project, selection, rays, detail]);
 
   const go = (to: Spot, animate = true) => {
     const s = stage.current;
@@ -274,6 +275,24 @@ export default function SceneView() {
           {!present && (
             <button aria-pressed={rays} onClick={() => setRays(!rays)}>
               Лучи
+            </button>
+          )}
+          {!present && (
+            <button
+              aria-pressed={detail.lattice}
+              onClick={() => setDetail({ ...detail, lattice: !detail.lattice })}
+              title="Решётчатые мачты вместо трубчатых: четыре пояса, кольца и раскосы"
+            >
+              Решётка
+            </button>
+          )}
+          {!present && (
+            <button
+              aria-pressed={detail.fence}
+              onClick={() => setDetail({ ...detail, fence: !detail.fence })}
+              title="Ограда по периметру участка: столбы, нитки и сетка"
+            >
+              Ограда
             </button>
           )}
         </div>

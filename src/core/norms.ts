@@ -254,6 +254,20 @@ export const aimPolicy = (n: Norm): AimPolicy => n.aim ?? DEFAULT_AIM;
 export const normTitle = (n: Norm): string =>
   n.id === CUSTOM_ID ? n.family : `${n.family}, ${n.name[0]!.toLowerCase()}${n.name.slice(1)}`;
 
+/** Требования класса одной строкой: «Eср ≥ 1400 лк · Eмин/Eср ≥ 0,7 · Eв ≥ 1200 лк · GR ≤ 50». */
+export function normNeeds(n: Norm): string {
+  const fmt = (v: number, digits: number) =>
+    digits === 0 ? String(Math.round(v)) : v.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',');
+  const parts: string[] = [];
+  if (n.eh.avg) parts.push(`Eср ≥ ${fmt(n.eh.avg, 0)} лк`);
+  if (n.eh.min) parts.push(`Eмин ≥ ${fmt(n.eh.min, 0)} лк`);
+  if (n.eh.u2) parts.push(`Eмин/Eср ≥ ${fmt(n.eh.u2, 2)}`);
+  if (n.eh.u1) parts.push(`Eмин/Eмакс ≥ ${fmt(n.eh.u1, 2)}`);
+  if (n.ev?.avg) parts.push(`Eв ≥ ${fmt(n.ev.avg, 0)} лк`);
+  if (n.gr) parts.push(`GR ≤ ${fmt(n.gr, 0)}`);
+  return parts.join(' · ');
+}
+
 /** Самый строгий класс, до которого проект дотягивается по средней освещённости. */
 export function suggestNorm(project: Project, r: Results): string {
   const big = Math.max(project.pitch.l, project.pitch.w) >= 90;

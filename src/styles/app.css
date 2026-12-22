@@ -1300,3 +1300,34 @@ a {
 .advice-compact li.is-ok {
   border-left-color: var(--good);
 }
+
+.needs {
+  margin: 8px 0 4px;
+  padding: 8px 10px;
+  background: var(--raised);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.needs dt {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+}
+.needs dd {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pair .button {
+  justify-content: center;
+  padding-inline: 8px;
+  font-size: 12px;
+}
