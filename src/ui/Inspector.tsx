@@ -9,6 +9,7 @@ import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project
 import { FENCE_SIDES, fenceOf } from '../core/fence';
 import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
+import { TOOL_GROUPS, toolsAll, toolsOff } from '../core/tools';
 import { calibratedScale, fitUnderlay, scaleAbout, underlayDistance, underlayWidth } from '../core/underlay';
 import { readPlanImage } from '../plan/underlay-file';
 import { mastTwins } from '../core/symmetry';
@@ -37,6 +38,8 @@ import {
   setFence,
   setSpillZone,
   setStands,
+  toggleTool,
+  enableAllTools,
   setSymmetric,
   setUnderlay,
   saveVariant,
@@ -111,6 +114,7 @@ function Symmetry({ project, linked }: { project: Project; linked: string }) {
 
 function ProjectPanel({ project }: { project: Project }) {
   const { norm, results, criteria } = useOutcome()!;
+  const tools = useStore((s) => s.tools);
   const { pitch } = project;
   const aiming = useStore((s) => s.aiming) !== null;
   const notes = advice(project, norm, results, criteria);
@@ -127,6 +131,7 @@ function ProjectPanel({ project }: { project: Project }) {
       : 'Мачты уже на расчётной высоте: программа подберёт прицелы, доберёт или снимет свет и сама переберёт раскладки, если вертикаль не выходит.';
   return (
     <>
+      <ToolsSection />
       <Section title="Норма">
         <p className="note">{norm.scope}</p>
         <dl className="needs">
@@ -192,25 +197,6 @@ function ProjectPanel({ project }: { project: Project }) {
           />
         </div>
         <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
-        <label className="row">
-          <span>Засветка за участком</span>
-          <select
-            className="select"
-            aria-label="Зона окружения по CIE 150"
-            value={spillZoneOf(project)}
-            onChange={(e) => setSpillZone(e.currentTarget.value as SpillZone)}
-          >
-            {SPILL_ZONE_IDS.map((id) => (
-              <option key={id} value={id}>
-                {id}: до {SPILL_ZONES[id].limit} лк — {SPILL_ZONES[id].where}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="note">
-          Свет, уходящий за границу участка, проверяется по CIE 150: E1 — 2 лк, E2 — 5, E3 — 10, E4 — 25 лк. Считается горизонтальная
-          освещённость на земле в полосах 5, 10, 20 и 30 м от границы.
-        </p>
         <label className="check">
           <input type="checkbox" checked={!!project.heightLocked} onChange={(e) => setHeightLocked(e.currentTarget.checked)} />
           <span>
@@ -219,13 +205,83 @@ function ProjectPanel({ project }: { project: Project }) {
           </span>
         </label>
       </Section>
-      <BarrierSection project={project} />
-      <VariantsSection project={project} />
-      <UnderlaySection project={project} />
-      <GridSection project={project} />
-      <MastList project={project} />
-      <TypeList project={project} />
+      {tools.spill && (
+        <Section title="Засветка за участком">
+          <label className="row">
+            <span>Зона окружения</span>
+            <select
+              className="select"
+              aria-label="Зона окружения по CIE 150"
+              value={spillZoneOf(project)}
+              onChange={(e) => setSpillZone(e.currentTarget.value as SpillZone)}
+            >
+              {SPILL_ZONE_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {id}: до {SPILL_ZONES[id].limit} лк — {SPILL_ZONES[id].where}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="note">
+            Свет, уходящий за границу участка, проверяется по CIE 150: E1 — 2 лк, E2 — 5, E3 — 10, E4 — 25 лк. Считается горизонтальная
+            освещённость на земле в полосах 5, 10, 20 и 30 м от границы.
+          </p>
+        </Section>
+      )}
+      {(tools.stands || tools.fence) && <BarrierSection project={project} />}
+      {tools.variants && <VariantsSection project={project} />}
+      {tools.underlay && <UnderlaySection project={project} />}
+      {tools.grid && <GridSection project={project} />}
+      {tools.masts && <MastList project={project} />}
+      {tools.types && <TypeList project={project} />}
     </>
+  );
+}
+
+/**
+ * Панель инструментов: разделы свойств по категориям. Выключенный инструмент убирает свой
+ * раздел из панели, но ничего не стирает — настройки остаются в проекте.
+ */
+function ToolsSection() {
+  const tools = useStore((s) => s.tools);
+  const off = toolsOff(tools);
+  const hidden = TOOL_GROUPS.flatMap((g) => g.tools)
+    .filter((tool) => !tools[tool.id])
+    .map((tool) => tool.name);
+  return (
+    <Section
+      title="Инструменты"
+      action={
+        <button className="button is-small" onClick={() => enableAllTools()} disabled={toolsAll(tools)}>
+          Включить всё
+        </button>
+      }
+    >
+      <p className="note">
+        {off === 0
+          ? 'Все инструменты включены. Выключите ненужные — их разделы уйдут из панели, настройки останутся в проекте.'
+          : `Выключено (${off}): ${hidden.join(', ')}. Разделы скрыты, но настройки в проекте сохранены — включайте обратно здесь же.`}
+      </p>
+      <div className="tools">
+        {TOOL_GROUPS.map((group) => (
+          <div className="tools-group" key={group.id}>
+            <span>{group.name}</span>
+            <div className="chips is-presets" role="group" aria-label={group.name}>
+              {group.tools.map((tool) => (
+                <button
+                  key={tool.id}
+                  aria-pressed={tools[tool.id]}
+                  title={tool.hint}
+                  onClick={() => toggleTool(tool.id)}
+                >
+                  {tool.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Section>
   );
 }
 
@@ -234,6 +290,7 @@ function ProjectPanel({ project }: { project: Project }) {
  * Трибуны дают тень всегда, ограда — только если отмечена глухой.
  */
 function BarrierSection({ project }: { project: Project }) {
+  const tools = useStore((s) => s.tools);
   const fence = fenceOf(project);
   const stands = project.stands;
   const sideCount = FENCE_SIDES.filter((x) => fence.sides[x.id]).length;
@@ -241,138 +298,139 @@ function BarrierSection({ project }: { project: Project }) {
   const depth = stands ? standDepth(stands) : 0;
   const setRise = (rise: number) => stands && setStands({ ...stands, rise: Math.round(rise * 1000) / 1000 });
   const oddRise = stands ? stands.rise > 0.8 || stands.rise < 0.2 : false;
+  const title = tools.stands && tools.fence ? 'Трибуны и ограда' : tools.stands ? 'Трибуны' : 'Ограда';
   return (
-    <Section title="Трибуны и ограда">
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={!!stands}
-          onChange={(e) => setStands(e.currentTarget.checked ? { ...STANDS_DEFAULT } : undefined)}
-        />
-        <span>
-          Трибуны вдоль бровок
-          <small>Затеняют поле и проверяются при расстановке опор: опора не должна стоять в трибуне.</small>
-        </span>
-      </label>
-      {stands && (
+    <Section title={title}>
+      {tools.stands && (
         <>
-          <div className="fields">
-            <NumberField
-              label="Рядов"
-              min={2}
-              max={40}
-              digits={0}
-              value={stands.rows}
-              onChange={(rows) => setStands({ ...stands, rows: Math.round(rows) })}
-            />
-            <NumberField
-              label="Отступ"
-              unit="м"
-              min={5}
-              max={40}
-              step={0.5}
-              value={stands.gap}
-              onChange={(gap) => setStands({ ...stands, gap })}
-            />
-            {/* Высота и подъём — одно и то же: высота = ряды × подъём. Меняйте любое поле. */}
-            <NumberField
-              label="Высота трибуны"
-              unit="м"
-              min={0.5}
-              max={40}
-              step={0.1}
-              value={height}
-              onChange={(h) => setRise(h / stands.rows)}
-            />
-            <NumberField
-              label="Подъём ряда"
-              unit="м"
-              min={0.15}
-              max={1.2}
-              step={0.05}
-              value={stands.rise}
-              onChange={setRise}
-            />
-            <NumberField
-              label="Глубина ряда"
-              unit="м"
-              min={0.5}
-              max={1.4}
-              step={0.05}
-              value={stands.tread}
-              onChange={(tread) => setStands({ ...stands, tread })}
-            />
-          </div>
           <label className="check">
             <input
               type="checkbox"
-              checked={!!stands.behindGoals}
-              onChange={(e) => setStands({ ...stands, behindGoals: e.currentTarget.checked })}
+              checked={!!stands}
+              onChange={(e) => setStands(e.currentTarget.checked ? { ...STANDS_DEFAULT } : undefined)}
             />
             <span>
-              Ещё две трибуны за воротами
-              <small>Та же высота и глубина, отступ — от лицевой линии. Тень от них тоже входит в расчёт.</small>
+              Трибуны вдоль бровок
+              <small>Затеняют поле и проверяются при расстановке опор: опора не должна стоять в трибуне.</small>
             </span>
           </label>
-          <p className={`note${oddRise ? ' is-warning' : ''}`}>
-            {plural(stands.rows, 'ряд', 'ряда', 'рядов')} по {short(stands.tread, 2)} м: высота{' '}
-            {short(height, 2)} м, глубина {short(depth, 1)} м, первый ряд в {short(stands.gap, 1)} м от бровки.
-            {oddRise
-              ? ' Подъём ряда выше 0,8 м или ниже 0,2 м — так не строят: для такой высоты обычно берут другое число рядов.'
-              : ''}
-          </p>
+          {stands && (
+            <>
+              <div className="fields">
+                <NumberField
+                  label="Рядов"
+                  min={2}
+                  max={40}
+                  digits={0}
+                  value={stands.rows}
+                  onChange={(rows) => setStands({ ...stands, rows: Math.round(rows) })}
+                />
+                <NumberField
+                  label="Отступ"
+                  unit="м"
+                  min={5}
+                  max={40}
+                  step={0.5}
+                  value={stands.gap}
+                  onChange={(gap) => setStands({ ...stands, gap })}
+                />
+                {/* Высота и подъём — одно и то же: высота = ряды × подъём. Меняйте любое поле. */}
+                <NumberField
+                  label="Высота трибуны"
+                  unit="м"
+                  min={0.5}
+                  max={40}
+                  step={0.1}
+                  value={height}
+                  onChange={(h) => setRise(h / stands.rows)}
+                />
+                <NumberField label="Подъём ряда" unit="м" min={0.15} max={1.2} step={0.05} value={stands.rise} onChange={setRise} />
+                <NumberField
+                  label="Глубина ряда"
+                  unit="м"
+                  min={0.5}
+                  max={1.4}
+                  step={0.05}
+                  value={stands.tread}
+                  onChange={(tread) => setStands({ ...stands, tread })}
+                />
+              </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!stands.behindGoals}
+                  onChange={(e) => setStands({ ...stands, behindGoals: e.currentTarget.checked })}
+                />
+                <span>
+                  Ещё две трибуны за воротами
+                  <small>Та же высота и глубина, отступ — от лицевой линии. Тень от них тоже входит в расчёт.</small>
+                </span>
+              </label>
+              <p className={`note${oddRise ? ' is-warning' : ''}`}>
+                {plural(stands.rows, 'ряд', 'ряда', 'рядов')} по {short(stands.tread, 2)} м: высота {short(height, 2)} м, глубина{' '}
+                {short(depth, 1)} м, первый ряд в {short(stands.gap, 1)} м от бровки.
+                {oddRise
+                  ? ' Подъём ряда выше 0,8 м или ниже 0,2 м — так не строят: для такой высоты обычно берут другое число рядов.'
+                  : ''}
+              </p>
+            </>
+          )}
         </>
       )}
-      <label className="check">
-        <input type="checkbox" checked={fence.enabled} onChange={(e) => setFence({ enabled: e.currentTarget.checked })} />
-        <span>
-          Ограда по периметру
-          <small>
-            Высота {short(fence.height, 1)} м, отступ {short(fence.offset, 1)} м, сторон: {sideCount}.{' '}
-            {fence.opaque ? 'Глухой забор: тень входит в расчёт.' : 'Сетка свет не держит.'}
-          </small>
-        </span>
-      </label>
-      {fence.enabled && (
+      {tools.fence && (
         <>
-          <div className="fields">
-            <NumberField
-              label="Высота"
-              unit="м"
-              min={0.8}
-              max={6}
-              step={0.1}
-              value={fence.height}
-              onChange={(height) => setFence({ height })}
-            />
-            <NumberField
-              label="Отступ"
-              unit="м"
-              min={1}
-              max={20}
-              step={0.5}
-              value={fence.offset}
-              onChange={(offset) => setFence({ offset })}
-            />
-          </div>
-          <div className="chips" role="group" aria-label="С каких сторон ограда">
-            {FENCE_SIDES.map((side) => (
-              <button
-                key={side.id}
-                aria-pressed={fence.sides[side.id]}
-                onClick={() => setFence({ sides: { ...fence.sides, [side.id]: !fence.sides[side.id] } })}
-              >
-                {side.name}
-              </button>
-            ))}
-          </div>
           <label className="check">
-            <input type="checkbox" checked={fence.opaque} onChange={(e) => setFence({ opaque: e.currentTarget.checked })} />
+            <input type="checkbox" checked={fence.enabled} onChange={(e) => setFence({ enabled: e.currentTarget.checked })} />
             <span>
-              Глухой забор вместо сетки
-              <small>Профлист или бетон держит свет: забор становится препятствием, и тень от него входит в расчёт.</small>
+              Ограда по периметру
+              <small>
+                Высота {short(fence.height, 1)} м, отступ {short(fence.offset, 1)} м, сторон: {sideCount}.{' '}
+                {fence.opaque ? 'Глухой забор: тень входит в расчёт.' : 'Сетка свет не держит.'}
+              </small>
             </span>
           </label>
+          {fence.enabled && (
+            <>
+              <div className="fields">
+                <NumberField
+                  label="Высота"
+                  unit="м"
+                  min={0.8}
+                  max={6}
+                  step={0.1}
+                  value={fence.height}
+                  onChange={(height) => setFence({ height })}
+                />
+                <NumberField
+                  label="Отступ"
+                  unit="м"
+                  min={1}
+                  max={20}
+                  step={0.5}
+                  value={fence.offset}
+                  onChange={(offset) => setFence({ offset })}
+                />
+              </div>
+              <div className="chips" role="group" aria-label="С каких сторон ограда">
+                {FENCE_SIDES.map((side) => (
+                  <button
+                    key={side.id}
+                    aria-pressed={fence.sides[side.id]}
+                    onClick={() => setFence({ sides: { ...fence.sides, [side.id]: !fence.sides[side.id] } })}
+                  >
+                    {side.name}
+                  </button>
+                ))}
+              </div>
+              <label className="check">
+                <input type="checkbox" checked={fence.opaque} onChange={(e) => setFence({ opaque: e.currentTarget.checked })} />
+                <span>
+                  Глухой забор вместо сетки
+                  <small>Профлист или бетон держит свет: забор становится препятствием, и тень от него входит в расчёт.</small>
+                </span>
+              </label>
+            </>
+          )}
         </>
       )}
     </Section>

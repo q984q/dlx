@@ -3,6 +3,7 @@ import { Solver, FIFA_GRID_ID, fifaGrid, type Results } from '../core/lighting';
 import { check, normOf, type Criterion, type Norm } from '../core/norms';
 import { activeGrid, type CalcGrid, type Project, luminaireFlux, typeOf } from '../core/project';
 import { emptySpill } from '../core/spill';
+import { TOOLS_ALL_ON, toolsOf, type Tools } from '../core/tools';
 
 export type View = 'plan' | 'scene' | 'report';
 export type Selection = { kind: 'none' } | { kind: 'mast'; id: string } | { kind: 'lamps'; ids: string[] };
@@ -39,7 +40,31 @@ export interface State {
   underlayTool: 'off' | 'move' | 'calibrate';
   /** Точки калибровки подложки на плане, м: их ставят щелчками. */
   calib: [number, number][];
+  /** Какие инструменты включены: выключенный убирает свой раздел из панели свойств. */
+  tools: Tools;
   notice: { text: string; tone: 'info' | 'error' } | null;
+}
+
+/** Набор инструментов помнят по браузеру, а не по проекту: это привычка, а не данные объекта. */
+const TOOLS_KEY = 'svetopole.tools';
+
+function readTools(): Tools {
+  try {
+    if (typeof localStorage === 'undefined') return { ...TOOLS_ALL_ON };
+    const raw = localStorage.getItem(TOOLS_KEY);
+    return toolsOf(raw ? JSON.parse(raw) : null);
+  } catch {
+    return { ...TOOLS_ALL_ON };
+  }
+}
+
+export function setTools(tools: Tools): void {
+  setState({ tools });
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(TOOLS_KEY, JSON.stringify(tools));
+  } catch {
+    // Приватный режим и переполненное хранилище не повод ломать панель.
+  }
 }
 
 let state: State = {
@@ -58,8 +83,10 @@ let state: State = {
   client: false,
   underlayTool: 'off',
   calib: [],
+  tools: readTools(),
   notice: null,
 };
+
 
 const listeners = new Set<() => void>();
 

@@ -10,6 +10,7 @@ import type { SpillZone } from '../core/spill';
 import { fenceOf, type Fence } from '../core/fence';
 import { alternateLayouts, betterFix } from '../core/fixplan';
 import { MIN_MAST_HEIGHT } from '../core/rules';
+import { TOOLS_ALL_ON, type ToolId } from '../core/tools';
 import { variantOf, withVariant } from '../core/variants';
 import {
   typeOf,
@@ -29,7 +30,7 @@ import { mastTwins, withTwins, type LampMove } from '../core/symmetry';
 import { masts as pluralMasts, lamps, num } from '../ui/format';
 import type { Vec3 } from '../core/vec';
 import { saveProject } from './storage';
-import { edit, endGesture, getState, outcomeOf, setState, subscribe } from './store';
+import { edit, endGesture, getState, outcomeOf, setState, setTools, subscribe } from './store';
 
 /* ---------- открытие и сохранение ---------- */
 
@@ -199,6 +200,15 @@ export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...
 /** Ограда по периметру: высота, отступ, стороны и глухой забор. */
 export const setFence = (patch: Partial<Fence>): void =>
   edit((p) => ({ ...p, fence: { ...fenceOf(p), ...patch, sides: { ...fenceOf(p).sides, ...patch.sides } } }), `fence-${Object.keys(patch).join()}`);
+
+/** Включает и выключает инструмент: выключенный убирает свой раздел из панели свойств. */
+export const toggleTool = (id: ToolId): void => {
+  const { tools } = getState();
+  setTools({ ...tools, [id]: !tools[id] });
+};
+
+/** Включает все инструменты разом. */
+export const enableAllTools = (): void => setTools({ ...TOOLS_ALL_ON });
 
 /** Высота плоскостей вертикальной освещённости: 1 м по FIFA и EN 12193, 1,5 м — если так задано проектом. */
 export const setEvZ = (evZ: number): void => edit((p) => ({ ...p, evZ }));
