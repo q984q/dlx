@@ -8,7 +8,7 @@
 
 - **Готовый файл.** Скачайте `svetopole.html` и откройте в браузере. Нужен браузер с WebGL 2 — Chrome, Edge, Firefox или Safari последних версий.
 - **Из исходников.** `npm install && npm run dev`, затем `http://localhost:5173`.
-- **Свой сервер.** `npm run build` кладёт `dist/site/index.html` — тот же единственный файл, его можно выложить на любой хостинг.
+- **Свой сервер.** `npm run build` кладёт `docs/index.html` — тот же единственный файл, его можно выложить на любой хостинг. Эта же папка отдаётся через GitHub Pages.
 
 ## Показать клиенту
 
@@ -90,7 +90,7 @@
 ```
 npm install
 npm run dev        # сервер разработки
-npm run build      # dist/site/index.html — сайт одним файлом
+npm run build      # docs/index.html — сайт одним файлом (его отдаёт GitHub Pages)
 npm run build:file # один файл svetopole.html в корне: открывается с диска
 npm test           # тесты расчёта, импорта и норм
 npm run typecheck  # проверка типов

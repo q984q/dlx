@@ -59,8 +59,9 @@ export default defineConfig(({ mode }) => {
     base: './',
     // Обе сборки — одним файлом: страницу можно отдать клиенту как есть и открыть с диска.
     plugins: [react(), examples(), clientTemplate(), viteSingleFile(), ...(standalone ? [standaloneFile()] : [])],
-    server: { host: true, allowedHosts: true, watch: { ignored: ['**/dist/**', '**/svetopole.html'] } },
+    server: { host: true, allowedHosts: true, watch: { ignored: ['**/dist/**', '**/docs/**', '**/svetopole.html'] } },
     preview: { host: true, allowedHosts: true },
-    build: { outDir: standalone ? 'dist/standalone' : 'dist/site', chunkSizeWarningLimit: 4000 },
+    // Сайт собирается в docs: эту папку отдаёт GitHub Pages, отдельная выкладка не нужна.
+    build: { outDir: standalone ? 'dist/standalone' : 'docs', chunkSizeWarningLimit: 4000 },
   };
 });
