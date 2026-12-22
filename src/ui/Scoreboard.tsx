@@ -67,7 +67,7 @@ export function Scoreboard() {
   return (
     <section className="scoreboard" aria-label={`Показатели: ${normTitle(outcome.norm)}`}>
       <div className="score-norm">
-        <NormSelect label="Норма" value={project.normId} onChange={setNorm} />
+        <NormSelect label="Норма" value={project.normId} onChange={setNorm} sport={project.sport} />
         <button className={`verdict ${ok ? 'is-pass' : 'is-fail'}`} onClick={() => setState({ view: 'report' })} title="Все показатели — в отчёте">
           <Icon name={ok ? 'check' : 'cross'} size={16} />
           {text}

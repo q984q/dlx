@@ -11,6 +11,7 @@ import type { MapField } from './map-field';
 import { bandColors, css, isLight, THEMES, type Theme, type ThemeName } from './palette';
 import { imageFor } from './underlay-image';
 import { pitchMarks } from './pitch-marks';
+import { sportOf } from '../core/sports';
 
 export interface Camera {
   /** Точка мира в центре холста, м. */
@@ -305,16 +306,18 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
-  const marks = pitchMarks(length, width);
+  const sport = sportOf(p);
+  const football = sport.id === 'football' || sport.id === 'futsal';
+  const marks = pitchMarks(length, width, football);
   const [cx, cy] = S(pitch.cx, pitch.cy);
   const k = camera.scale;
   ctx.save();
   ctx.translate(cx, cy);
   if (!along) ctx.rotate(-Math.PI / 2);
   if (turf) {
-    const step = length / marks.stripes;
+    const step = marks.stripes > 0 ? length / marks.stripes : length;
     ctx.globalAlpha = veiled ? 0.45 : 1;
-    for (let i = 0; i < marks.stripes; i++) {
+    for (let i = 0; i < Math.max(1, marks.stripes); i++) {
       ctx.fillStyle = i % 2 ? theme.turfStripe : theme.turf;
       ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
     }
@@ -341,9 +344,9 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
     ctx.arc(x * k, -y * k, Math.max(1.4, 0.13 * k), 0, 7);
     ctx.fill();
   }
-  // Ворота за линией.
+  // Ворота за линией — только у футбола.
   ctx.lineWidth = w;
-  for (const s of [-1, 1]) {
+  for (const s of marks.goal.width > 0 ? [-1, 1] : []) {
     const { width: gw, depth } = marks.goal;
     ctx.strokeRect(((s * length) / 2 + (s < 0 ? -depth : 0)) * k, (-gw / 2) * k, depth * k, gw * k);
   }

@@ -69,6 +69,7 @@ export function createProject(input: DesignInput, library: Photometry[]): Projec
   const margin = Math.max(3, Math.min(8, input.w * 0.1));
   return {
     version: 1,
+    sport: 'football',
     info: { name: input.name, object: '', customer: '', author: '' },
     pitch,
     ground: { ...pitch, l: input.l + margin * 2, w: input.w + margin * 2 },

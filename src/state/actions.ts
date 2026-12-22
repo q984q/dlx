@@ -5,6 +5,7 @@ import { nameMasts, readDlx } from '../core/dlx';
 import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
+import { applySport } from '../core/sports';
 import type { Photometry } from '../core/photometry';
 import type { SpillZone } from '../core/spill';
 import { fenceOf, type Fence } from '../core/fence';
@@ -267,6 +268,9 @@ const same = (a: Rect, b: Rect) =>
   Math.abs(a.cx - b.cx) < 0.3 && Math.abs(a.cy - b.cy) < 0.3 && Math.abs(a.l - b.l) < 0.3 && Math.abs(a.w - b.w) < 0.3;
 
 /** Меняет размеры поля; сетка по всему полю и территория следуют за ним. */
+/** Смена вида объекта: площадка получает размеры вида, сетка — свои точки, норма — класс вида. */
+export const setSport = (id: string): void => edit((p) => applySport(p, id), 'sport');
+
 export function setPitch(l: number, w: number): void {
   edit((p) => {
     const pitch = { ...p.pitch, l, w };

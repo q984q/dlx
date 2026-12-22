@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EYE_HEIGHT, type Observer } from '../core/lighting';
 import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
+import { sportOf } from '../core/sports';
 import { DEG, frameFromAim } from '../core/vec';
 import { Legend } from '../plan/Legend';
 import { onUnderlayImage } from '../plan/underlay-image';
@@ -170,7 +171,14 @@ export default function SceneView() {
   useEffect(() => {
     const s = stage.current;
     if (!s) return;
-    s.ground.update(project.ground, project.pitch, map, results.fifa.eh.avg, project.maintenance, chart, project.underlay);
+    s.ground.update(
+      { ground: project.ground, pitch: project.pitch, underlay: project.underlay },
+      map,
+      results.fifa.eh.avg,
+      project.maintenance,
+      chart,
+      sportOf(project).place === 'hall',
+    );
     s.draw();
   }, [project, map, results, chart]);
 

@@ -3,10 +3,11 @@ import { aimAngles, MAX_TILT } from '../core/angles';
 import { advice, mastLayout, wishHeight } from '../core/advice';
 import { zoneOf } from '../core/zones';
 import { FIFA_GRID_ID } from '../core/lighting';
-import { CUSTOM_ID, NORM_FAMILIES, normNeeds, normTitle } from '../core/norms';
+import { CUSTOM_ID, normFamilies, normNeeds, normTitle } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
 import { FENCE_SIDES, fenceOf } from '../core/fence';
+import { gridFor, SPORTS, sportsOf, sportOf } from '../core/sports';
 import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
 import { groupOn, TOOL_GROUPS, TOOL_IDS, toolsAll, toolsOff } from '../core/tools';
@@ -38,6 +39,7 @@ import {
   setFence,
   setCoords,
   setNorm,
+  setSport,
   setSpillZone,
   setStands,
   toggleTool,
@@ -134,6 +136,7 @@ function ProjectPanel({ project }: { project: Project }) {
   const tools = useStore((s) => s.tools);
   const { pitch } = project;
   const aiming = useStore((s) => s.aiming) !== null;
+  const sport = sportOf(project);
   const notes = advice(project, norm, results, criteria);
   const wish = wishHeight(project, norm);
   const tallest = Math.max(...project.masts.map((m) => m.h));
@@ -185,7 +188,14 @@ function ProjectPanel({ project }: { project: Project }) {
           </>
         )}
       </Section>
-      <Section title="Поле">
+      <Section id="field" title={sport.place === 'hall' ? 'Площадка и зал' : 'Поле и площадка'}>
+        <SportPicker value={sport.id} onChange={setSport} />
+        <p className="note">
+          {sport.place === 'hall' ? 'Зал: ' : 'Открытая площадка: '}
+          по линиям {short(sport.pa.l, 2)} × {short(sport.pa.w, 2)} м
+          {sport.ta ? `, с зоной безопасности ${short(sport.ta.l, 2)} × ${short(sport.ta.w, 2)} м` : ''}
+          . Сетка расчёта — {gridFor(sport).nx} × {gridFor(sport).ny} точек. Мачты при смене вида остаются на месте.
+        </p>
         <div className="fields">
           <NumberField label="Длина" unit="м" min={10} max={200} step={1} value={pitch.l} onChange={(v) => setPitch(v, pitch.w)} />
           <NumberField label="Ширина" unit="м" min={5} max={150} step={1} value={pitch.w} onChange={(v) => setPitch(pitch.l, v)} />
@@ -207,7 +217,7 @@ function ProjectPanel({ project }: { project: Project }) {
           </span>
         </label>
       </Section>
-      {tools.spill && (
+      {tools.spill && sport.place === 'outdoor' && (
         <Section title="Засветка за участком">
           <label className="row">
             <span>Зона окружения</span>
@@ -312,6 +322,7 @@ function ToolsSection() {
 function NormSection({ project }: { project: Project }) {
   const outcome = useOutcome()!;
   const { norm } = outcome;
+  const sport = sportOf(project);
   const [pick, setPick] = useState(false);
   const [allNeeds, setAllNeeds] = useState(false);
   const tiles = tilesOf(outcome).filter((t) => t.limit !== '');
@@ -333,7 +344,7 @@ function NormSection({ project }: { project: Project }) {
         <strong>{normTitle(norm)}</strong>
         <span>{norm.scope}</span>
       </div>
-      {pick && <NormPicker value={norm.id} onChange={setNorm} />}
+      {pick && <NormPicker sport={sport.id} value={norm.id} onChange={setNorm} />}
       <ul className="needs-list" aria-label="Требования класса и текущие значения">
         {shown.map((t) => (
           <li key={t.id} className={`is-${t.status}`} title={`${t.hint}: ${STATUS_TEXT[t.status]}`}>
@@ -374,11 +385,39 @@ function NormSection({ project }: { project: Project }) {
   );
 }
 
+/** Выбор вида объекта кнопками: открытые площадки и залы, с размерами на подсказке. */
+function SportPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  return (
+    <div className="sport-picker">
+      {(['outdoor', 'hall'] as const).map((place) => (
+        <div className="sport-group" key={place}>
+          <span className="sport-group-name">{place === 'hall' ? 'Залы' : 'Открытые площадки'}</span>
+          <div className="chips is-presets" role="group" aria-label={place === 'hall' ? 'Залы' : 'Открытые площадки'}>
+            {sportsOf(place).map((s) => (
+              <button
+                key={s.id}
+                aria-pressed={s.id === value}
+                title={`${s.pa.l} × ${s.pa.w} м. ${s.source}`}
+                onClick={() => onChange(s.id)}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <span className="sport-total">
+        Всего видов: {SPORTS.length}. Требования новых видов — EN 12193:2018 по публичным выдержкам: сверьте с официальным текстом нормы.
+      </span>
+    </div>
+  );
+}
+
 /** Выбор класса кнопками: семейство, класс и требуемая средняя освещённость — всё на виду. */
-function NormPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+function NormPicker({ sport, value, onChange }: { sport: string; value: string; onChange: (id: string) => void }) {
   return (
     <div className="norm-grid">
-      {NORM_FAMILIES.map(({ family, norms }) => (
+      {normFamilies(sport).map(({ family, norms }) => (
         <div className="norm-family" key={family}>
           <span className="norm-family-name">{family}</span>
           <div className="chips is-presets" role="group" aria-label={family}>

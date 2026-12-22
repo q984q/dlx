@@ -5,6 +5,7 @@ import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim, type Vec3 } from '../core/vec';
 import { pitchMarks } from '../plan/pitch-marks';
+import { sportOf } from '../core/sports';
 
 /** Проект считает z вверх, а three.js — y вверх. */
 export const world = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -p[1]);
@@ -235,11 +236,15 @@ function lines(points: number[], color: string, opacity: number): THREE.LineSegm
   return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: false }));
 }
 
-function goals({ pitch }: Project): THREE.Group {
+function goals(project: Project): THREE.Group {
+  const { pitch } = project;
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
-  const { goal } = pitchMarks(length, along ? pitch.w : pitch.l);
+  const sport = sportOf(project);
+  const football = sport.id === 'football' || sport.id === 'futsal';
+  const { goal } = pitchMarks(length, along ? pitch.w : pitch.l, football);
   const group = new THREE.Group();
+  if (goal.width === 0) return group;
   const material = new THREE.MeshBasicMaterial({ color: '#e9ede8' });
   const bar = (from: THREE.Vector3, to: THREE.Vector3) => {
     const d = new THREE.Vector3().subVectors(to, from);

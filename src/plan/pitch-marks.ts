@@ -9,7 +9,38 @@ export interface PitchMarks {
   stripes: number;
 }
 
-export function pitchMarks(length: number, width: number): PitchMarks {
+/**
+ * Разметка площадки без футбольных линий: граница, средняя линия и точка центра.
+ * Для баскетбола, волейбола, гандбола и тенниса подробная разметка вида — следующий шаг;
+ * здесь важно не рисовать чужому виду штрафную и ворота.
+ */
+function courtMarks(length: number, width: number): PitchMarks {
+  const L = length / 2;
+  const W = width / 2;
+  return {
+    lines: [
+      [
+        [-L, -W],
+        [L, -W],
+        [L, W],
+        [-L, W],
+        [-L, -W],
+      ],
+      [
+        [0, -W],
+        [0, W],
+      ],
+    ],
+    arcs: [],
+    spots: [[0, 0]],
+    goal: { width: 0, depth: 0, height: 0 },
+    stripes: 0,
+  };
+}
+
+/** Разметка поля или площадки: штрихи стрижки и ворота — только у футбола и футзала. */
+export function pitchMarks(length: number, width: number, football = true): PitchMarks {
+  if (!football) return courtMarks(length, width);
   const L = length / 2;
   const W = width / 2;
   const lines: [number, number][][] = [

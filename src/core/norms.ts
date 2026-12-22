@@ -1,5 +1,6 @@
 import type { Results, Stats } from './lighting';
 import type { Limits, Project } from './project';
+import { SPORTS, SPORT_DEFAULT, type Sport } from './sports';
 
 /** Требования одного класса или категории. */
 export interface Norm {
@@ -23,6 +24,8 @@ export interface Norm {
   note?: string;
   /** Как наводить прожекторы под этот класс; незаданное берётся из политики семейства. */
   aim?: AimPolicy;
+  /** Вид объекта, к которому относится норма; у футбола не задаётся — это умолчание. */
+  sport?: string;
 }
 
 /**
@@ -116,7 +119,7 @@ const SP = {
   url: 'https://protect.gost.ru/sp/details/4680c31f-49e5-40fd-b3df-9aa5eb7be8b5',
 };
 
-export const NORMS: readonly Norm[] = [
+const FOOTBALL_NORMS: readonly Norm[] = [
   {
     ...KFF,
     id: 'kff-2',
@@ -228,6 +231,29 @@ export const NORMS: readonly Norm[] = [
   { ...SP, id: 'sp-1', name: 'Класс I', scope: 'Всероссийские и международные', eh: { avg: 500, u2: 0.7 } },
 ];
 
+/**
+ * Классы видов спорта, у которых в базе нет своей федерации: три класса EN 12193 по площадке.
+ * Вертикальные плоскости и перепады стандарт для них не задаёт, поэтому в политике наведения
+ * их вес нулевой: оптимизатор гонится только за горизонталью и равномерностью.
+ */
+const sportNorms = (sport: Sport): Norm[] =>
+  sport.classes.map((c) => ({
+    id: `${sport.id}-${c.id}`,
+    family: sport.family,
+    name: c.name,
+    scope: c.scope,
+    sport: sport.id,
+    grid: 'project' as const,
+    eh: { avg: c.eh, u2: c.u2 },
+    ...(c.gr ? { gr: c.gr } : {}),
+    source: sport.source,
+    url: '',
+    ...(sport.note ? { note: sport.note } : {}),
+    aim: { ...DEFAULT_AIM, ev: 0, maur: 0, gr: c.gr ? 2.5 : 0.8 },
+  }));
+
+export const NORMS: readonly Norm[] = [...FOOTBALL_NORMS, ...SPORTS.flatMap(sportNorms)];
+
 /** Классы, собранные по семействам: так их выбирают кнопками, а не выпадающим списком. */
 export interface NormFamily {
   family: string;
@@ -238,6 +264,18 @@ export const NORM_FAMILIES: readonly NormFamily[] = [...new Set(NORMS.map((n) =>
   family,
   norms: NORMS.filter((n) => n.family === family),
 }));
+
+/** Нормы одного вида объекта: футбол — пять семейств, остальные виды — своя таблица классов. */
+export const normsFor = (sport?: string): Norm[] => NORMS.filter((n) => (n.sport ?? SPORT_DEFAULT) === (sport ?? SPORT_DEFAULT));
+
+/** Семейства норм одного вида — для выбора класса кнопками. */
+export function normFamilies(sport?: string): NormFamily[] {
+  const list = normsFor(sport);
+  return [...new Set(list.map((n) => n.family))].map((family) => ({
+    family,
+    norms: list.filter((n) => n.family === family),
+  }));
+}
 
 export const CUSTOM_ID = 'custom';
 

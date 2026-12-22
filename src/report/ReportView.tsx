@@ -16,6 +16,7 @@ import type { MapField } from '../plan/map-field';
 import { bandColors, css } from '../plan/palette';
 import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle, setInfo, setNorm } from '../state/actions';
+import { sportOf } from '../core/sports';
 import { useOutcome, useStore, type Outcome } from '../state/store';
 import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
@@ -32,6 +33,7 @@ export default function ReportView() {
   const { norm, criteria, results } = outcome;
   const { ok, text } = verdict(criteria);
   const title = projectTitle(project, origin);
+  const sport = sportOf(project);
   const shadedPoints = results.shade ? Array.from(results.shade).filter((v) => v > 0.5).length : 0;
   const fence = fenceOf(project);
   const shadedBy = project.stands && fence.enabled && fence.opaque ? 'В тени конструкций' : project.stands ? 'В тени трибуны' : 'В тени забора';
@@ -62,7 +64,9 @@ export default function ReportView() {
       <article className="sheet">
         <header className="sheet-head">
           <h1>{title}</h1>
-          <p>Светотехнический расчёт, {date(Date.now())}</p>
+          <p>
+            Светотехнический расчёт, {date(Date.now())} · {sport.name}
+          </p>
           <div className="sheet-info">
             <InfoField name="object" label="Объект" value={project.info.object} />
             <InfoField name="customer" label="Заказчик" value={project.info.customer} />
@@ -89,6 +93,12 @@ export default function ReportView() {
 
         <Block title="Рекомендации">
           <Advice items={advice(project, norm, results, criteria)} />
+          {sport.id !== 'football' && sport.id !== 'futsal' && (
+            <p className="sheet-note">
+              Советы и раскладки написаны для футбольного поля: размеры площадки и требования класса взяты для вида «{sport.name}», но схемы
+              расстановки и тексты подсказок пока футбольные.
+            </p>
+          )}
         </Block>
 
         <Block title="План освещённости">
@@ -97,7 +107,7 @@ export default function ReportView() {
 
         <Block title="Установка">
           <dl className="sheet-facts">
-            <Fact label="Поле" value={`${short(project.pitch.l)} × ${short(project.pitch.w)} м`} />
+            <Fact label="Площадка" value={`${sport.name}: ${short(project.pitch.l)} × ${short(project.pitch.w)} м`} />
             <Fact label="Мачты" value={`${masts(project.masts.length)}, высота ${heights(project)} м`} />
             <Fact label="Прожекторы" value={num(project.luminaires.length)} />
             <Fact label="Мощность" value={`${num(results.power / 1000, 1)} кВт`} />

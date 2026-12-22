@@ -1,7 +1,5 @@
-import { CUSTOM_ID, NORMS, normNeeds } from '../core/norms';
+import { CUSTOM_ID, normFamilies, normNeeds } from '../core/norms';
 import { num } from './format';
-
-const FAMILIES = [...new Set(NORMS.map((n) => n.family))];
 
 interface Props {
   value: string;
@@ -10,10 +8,13 @@ interface Props {
   id?: string;
   /** Показать ли пункт со своими требованиями. */
   withCustom?: boolean;
+  /** Вид объекта: у каждого вида своя таблица классов. */
+  sport?: string;
 }
 
-export function NormSelect({ value, onChange, label, id, withCustom = true }: Props) {
-  const norm = NORMS.find((n) => n.id === value);
+export function NormSelect({ value, onChange, label, id, withCustom = true, sport }: Props) {
+  const families = normFamilies(sport);
+  const norm = families.flatMap((f) => f.norms).find((n) => n.id === value);
   return (
     <select
       id={id}
@@ -23,9 +24,9 @@ export function NormSelect({ value, onChange, label, id, withCustom = true }: Pr
       value={value}
       onChange={(e) => onChange(e.currentTarget.value)}
     >
-      {FAMILIES.map((family) => (
+      {families.map(({ family, norms }) => (
         <optgroup key={family} label={family}>
-          {NORMS.filter((n) => n.family === family).map((n) => (
+          {norms.map((n) => (
             <option key={n.id} value={n.id}>
               {`${family}, ${n.name[0]!.toLowerCase()}${n.name.slice(1)} — ${num(n.eh.avg ?? 0)} лк`}
             </option>

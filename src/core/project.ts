@@ -72,6 +72,8 @@ export interface ProjectInfo {
 export interface Project {
   version: 1;
   info: ProjectInfo;
+  /** Вид объекта: футбол (по умолчанию), футзал, баскетбол, волейбол, гандбол, теннис. */
+  sport?: string;
   /** Размеченное поле. */
   pitch: Rect;
   /** Освещаемая территория вокруг поля. */

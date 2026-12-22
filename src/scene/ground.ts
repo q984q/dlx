@@ -71,14 +71,23 @@ export class Ground {
     this.group.add(this.apron, this.mesh);
   }
 
-  update(ground: Rect, pitch: Rect, map: MapField, average: number, maintenance: number, falseColor: boolean, underlay?: Underlay): void {
+  update(
+    project: { ground: Rect; pitch: Rect; underlay?: Underlay },
+    map: MapField,
+    average: number,
+    maintenance: number,
+    falseColor: boolean,
+    court = false,
+  ): void {
+    const { ground, pitch } = project;
+    const underlay = project.underlay;
     const u = this.mesh.material.uniforms;
     this.last = { ground, pitch, underlay };
     this.apron.scale.set(ground.l * 5, ground.w * 5, 1);
     this.apron.position.set(ground.cx, -0.05, -ground.cy);
     const shown = underlay?.visible ? underlay : undefined;
-    const key = JSON.stringify([ground, pitch, shown && underlayKey(shown)]);
-    if (key !== this.surfaceKey) this.paintSurface(ground, pitch, shown);
+    const key = JSON.stringify([ground, pitch, court, shown && underlayKey(shown)]);
+    if (key !== this.surfaceKey) this.paintSurface(ground, pitch, court, shown);
     this.updateLux(map, maintenance);
     u.lux!.value = this.luxTexture;
     // Экспозиция подобрана по среднему уровню поля: и 80, и 2500 лк видно одинаково хорошо.
@@ -111,17 +120,17 @@ export class Ground {
   refresh(): void {
     const last = this.last;
     if (!last) return;
-    this.paintSurface(last.ground, last.pitch, last.underlay?.visible ? last.underlay : undefined);
+    this.paintSurface(last.ground, last.pitch, false, last.underlay?.visible ? last.underlay : undefined);
   }
 
-  private paintSurface(ground: Rect, pitch: Rect, underlay?: Underlay): void {
+  private paintSurface(ground: Rect, pitch: Rect, court: boolean, underlay?: Underlay): void {
     const u = this.mesh.material.uniforms;
-    this.surfaceKey = JSON.stringify([ground, pitch, underlay && underlayKey(underlay)]);
+    this.surfaceKey = JSON.stringify([ground, pitch, court, underlay && underlayKey(underlay)]);
     this.mesh.geometry.dispose();
     this.mesh.geometry = new THREE.PlaneGeometry(ground.l, ground.w);
     this.mesh.position.set(ground.cx, 0, -ground.cy);
     (u.albedo!.value as THREE.Texture | null)?.dispose();
-    u.albedo!.value = paintSurface(ground, pitch, underlay);
+    u.albedo!.value = paintSurface(ground, pitch, court, underlay);
   }
 
   dispose(): void {
@@ -140,7 +149,7 @@ function underlayKey(u: Underlay): string {
 }
 
 /** Газон с полосами стрижки и белой разметкой. */
-function paintSurface(ground: Rect, pitch: Rect, underlay?: Underlay): THREE.CanvasTexture {
+function paintSurface(ground: Rect, pitch: Rect, court = false, underlay?: Underlay): THREE.CanvasTexture {
   const k = Math.min(16, 2048 / Math.max(ground.l, ground.w));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(ground.l * k);
@@ -149,14 +158,18 @@ function paintSurface(ground: Rect, pitch: Rect, underlay?: Underlay): THREE.Can
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
-  const marks = pitchMarks(length, width);
-  const grass = (light: number) => `rgb(${Math.round(44 * light)} ${Math.round(92 * light)} ${Math.round(42 * light)})`;
+  const marks = pitchMarks(length, width, !court);
+  // Газон — зелёный с полосами стрижки; пол в зале — тёплое дерево без полос.
+  const grass = (light: number) =>
+    court
+      ? `rgb(${Math.round(158 * light)} ${Math.round(116 * light)} ${Math.round(74 * light)})`
+      : `rgb(${Math.round(44 * light)} ${Math.round(92 * light)} ${Math.round(42 * light)})`;
   ctx.fillStyle = grass(0.72);
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.translate((pitch.cx - ground.cx + ground.l / 2) * k, (ground.cy - pitch.cy + ground.w / 2) * k);
   if (!along) ctx.rotate(-Math.PI / 2);
   ctx.scale(k, k);
-  const step = length / marks.stripes;
+  const step = marks.stripes > 0 ? length / marks.stripes : length;
   for (let i = 0; i < marks.stripes; i++) {
     ctx.fillStyle = grass(i % 2 ? 1 : 0.86);
     ctx.fillRect(-length / 2 + i * step, -width / 2, step + 0.02, width);
