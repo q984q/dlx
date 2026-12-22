@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { createProject, LAYOUTS, mastSpots, suggestDesign, suggestHeight, type DesignInput, type Layout } from '../core/design';
 import { NORMS } from '../core/norms';
+import { defaultNormOf, findSport } from '../core/sports';
 import type { Photometry } from '../core/photometry';
 import { DEG } from '../core/vec';
 import library from '../library/luminaires.json';
@@ -9,10 +10,12 @@ import { setState } from '../state/store';
 import { num } from './format';
 import { Icon } from './Icon';
 import { NormSelect } from './NormSelect';
+import { SportPicker } from './SportPicker';
 import { NumberField } from './NumberField';
 import { Thumb } from './Thumb';
 
 const LIBRARY = library as unknown as Photometry[];
+/** Футбольные размеры сверх стандартного: их выбирают чаще всего. */
 const PRESETS = [
   { id: 'big', name: 'Футбол 11 × 11', l: 105, w: 68, offset: 12 },
   { id: 'eight', name: 'Футбол 8 × 8', l: 60, w: 40, offset: 4 },
@@ -20,11 +23,16 @@ const PRESETS = [
 ];
 const AUTO = 'auto';
 
+/** Отступ опор по умолчанию: у большого поля дальше, у площадки в зале — вплотную к стене. */
+const offsetFor = (l: number, hall: boolean): number => (hall ? 2 : l >= 90 ? 12 : l >= 45 ? 5 : 3);
+
 export function NewProject() {
   const [name, setName] = useState('');
-  const [size, setSize] = useState({ l: 105, w: 68 });
+  const [sportId, setSportId] = useState('football');
+  const sport = findSport(sportId);
+  const [size, setSize] = useState({ l: sport.pa.l, w: sport.pa.w });
   const [layout, setLayout] = useState<Layout>('sides4');
-  const [offset, setOffset] = useState(12);
+  const [offset, setOffset] = useState(offsetFor(sport.pa.l, sport.place === 'hall'));
   const [height, setHeight] = useState<number | null>(null);
   const [normId, setNormId] = useState('en-1');
   const [maintenance, setMaintenance] = useState(0.8);
@@ -34,7 +42,7 @@ export function NewProject() {
   const cancelled = useRef(false);
 
   const h = height ?? suggestHeight(layout, size.l, size.w, offset);
-  const base = { ...size, layout, offset, height: h, normId, maintenance };
+  const base = { ...size, sport: sportId, layout, offset, height: h, normId, maintenance };
   const draft = useMemo(() => createProject({ ...base, name, type: LIBRARY[0]!, perMast: 1 }, []), [size, layout, offset, h]);
   const elevation = Math.atan2(h, Math.min(...mastSpots(layout, size.l, size.w, offset).map(([x, y]) => (layout === 'corners' ? Math.hypot(x, y) : Math.abs(y))))) / DEG;
 
@@ -86,7 +94,23 @@ export function NewProject() {
         </div>
 
         <fieldset>
-          <legend>Поле</legend>
+          <legend>Вид объекта</legend>
+          <SportPicker
+            value={sportId}
+            onChange={(id) => {
+              const next = findSport(id);
+              setSportId(id);
+              setSize({ l: next.pa.l, w: next.pa.w });
+              setOffset(offsetFor(next.pa.l, next.place === 'hall'));
+              setHeight(null);
+              setNormId(defaultNormOf(next));
+            }}
+          />
+        </fieldset>
+
+        <fieldset>
+          <legend>{sport.place === 'hall' ? 'Площадка' : 'Поле'}</legend>
+          {sport.id === 'football' && (
           <div className="chips">
             {PRESETS.map((p) => (
               <button
@@ -102,10 +126,15 @@ export function NewProject() {
               </button>
             ))}
           </div>
+          )}
           <div className="fields">
             <NumberField label="Длина" unit="м" min={15} max={130} value={size.l} onChange={(l) => setSize({ ...size, l })} />
             <NumberField label="Ширина" unit="м" min={8} max={95} value={size.w} onChange={(w) => setSize({ ...size, w })} />
           </div>
+          <p className="note">
+            По линиям {sport.pa.l} × {sport.pa.w} м
+            {sport.ta ? `, с зоной безопасности ${sport.ta.l} × ${sport.ta.w} м` : ''}. Сетка расчёта — по виду.
+          </p>
         </fieldset>
 
         <fieldset>
@@ -120,18 +149,26 @@ export function NewProject() {
             ))}
           </div>
           <div className="fields">
-            <NumberField label="Отступ от поля" unit="м" min={0.5} max={60} value={offset} onChange={setOffset} />
+            <NumberField label="Отступ от площадки" unit="м" min={0.5} max={60} value={offset} onChange={setOffset} />
             <NumberField label="Высота" unit="м" min={4} max={60} value={h} onChange={setHeight} onClear={() => setHeight(null)} />
           </div>
           <p className={`note${elevation < 24.5 ? ' is-warning' : ''}`}>
-            Из центра поля прожекторы видны под углом {num(elevation)}° к горизонту.
-            {elevation < 24.5 ? ' УЕФА советует от 25°: ниже будет слепить.' : elevation > 45.5 ? ' УЕФА советует до 45°: выше тени становятся резкими.' : ' УЕФА советует от 25° до 45°.'}
+            Из центра площадки прожекторы видны под углом {num(elevation)}° к горизонту.
+            {sport.place === 'hall'
+              ? ' В зале высоту ограничивают фермы: выше них прожекторы не повесить.'
+              : sport.id === 'football'
+                ? elevation < 24.5
+                  ? ' УЕФА советует от 25°: ниже будет слепить.'
+                  : elevation > 45.5
+                    ? ' УЕФА советует до 45°: выше тени становятся резкими.'
+                    : ' УЕФА советует от 25° до 45°.'
+                : ' Совет УЕФА про 25–45° относится к футболу; здесь смотрите на GR: чем ниже мачты, тем сильнее слепящее действие.'}
           </p>
         </fieldset>
 
         <fieldset>
           <legend>Норма и прожекторы</legend>
-          <NormSelectField value={normId} onChange={setNormId} />
+          <NormSelectField sport={sportId} value={normId} onChange={setNormId} />
           <div className="field">
             <label htmlFor="new-type">Прожектор</label>
             <select id="new-type" className="select" value={typeId} onChange={(e) => setTypeId(e.currentTarget.value)}>
@@ -167,12 +204,12 @@ export function NewProject() {
   );
 }
 
-function NormSelectField({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+function NormSelectField({ sport, value, onChange }: { sport: string; value: string; onChange: (id: string) => void }) {
   const norm = NORMS.find((n) => n.id === value);
   return (
     <div className="field">
       <label htmlFor="new-norm">Норма</label>
-      <NormSelect id="new-norm" value={value} onChange={onChange} withCustom={false} />
+      <NormSelect id="new-norm" value={value} onChange={onChange} withCustom={false} sport={sport} />
       {norm && (
         <span className="note">
           {norm.scope}. Средняя от {num(norm.eh.avg ?? 0)} лк{norm.ev ? `, вертикальная от ${num(norm.ev.avg ?? 0)} лк` : ''}.

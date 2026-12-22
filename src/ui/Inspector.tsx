@@ -7,7 +7,7 @@ import { CUSTOM_ID, normFamilies, normNeeds, normTitle } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
 import { FENCE_SIDES, fenceOf } from '../core/fence';
-import { gridFor, SPORTS, sportsOf, sportOf } from '../core/sports';
+import { gridFor, sportOf } from '../core/sports';
 import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
 import { groupOn, TOOL_GROUPS, TOOL_IDS, toolsAll, toolsOff } from '../core/tools';
@@ -58,6 +58,7 @@ import { BeamChart } from './BeamChart';
 import { lamps, masts, num, plural, short } from './format';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
+import { SportPicker } from './SportPicker';
 import { STATUS_TEXT, tilesOf } from './Scoreboard';
 import { useCollapsed } from './sections';
 
@@ -382,34 +383,6 @@ function NormSection({ project }: { project: Project }) {
         </p>
       )}
     </Section>
-  );
-}
-
-/** Выбор вида объекта кнопками: открытые площадки и залы, с размерами на подсказке. */
-function SportPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  return (
-    <div className="sport-picker">
-      {(['outdoor', 'hall'] as const).map((place) => (
-        <div className="sport-group" key={place}>
-          <span className="sport-group-name">{place === 'hall' ? 'Залы' : 'Открытые площадки'}</span>
-          <div className="chips is-presets" role="group" aria-label={place === 'hall' ? 'Залы' : 'Открытые площадки'}>
-            {sportsOf(place).map((s) => (
-              <button
-                key={s.id}
-                aria-pressed={s.id === value}
-                title={`${s.pa.l} × ${s.pa.w} м. ${s.source}`}
-                onClick={() => onChange(s.id)}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-      <span className="sport-total">
-        Всего видов: {SPORTS.length}. Требования новых видов — EN 12193:2018 по публичным выдержкам: сверьте с официальным текстом нормы.
-      </span>
-    </div>
   );
 }
 

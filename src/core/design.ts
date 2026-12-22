@@ -3,6 +3,7 @@ import { accumulate, emitterOf, HORIZONTAL, Solver } from './lighting';
 import { check, type Norm } from './norms';
 import { gridPoints, luminaireFlux, newId, rectBounds, type CalcGrid, type Luminaire, type Mast, type Project, type Rect } from './project';
 import { defaultGrid, nameMasts } from './dlx';
+import { findSport, gridFor } from './sports';
 import { summarize, type Photometry } from './photometry';
 import type { Vec3 } from './vec';
 
@@ -10,9 +11,9 @@ export type Layout = 'corners' | 'sides4' | 'sides6' | 'sides8' | 'mixed8';
 
 export const LAYOUTS: { id: Layout; name: string; masts: number }[] = [
   { id: 'corners', name: '4 по углам', masts: 4 },
-  { id: 'sides4', name: '4 вдоль поля', masts: 4 },
-  { id: 'sides6', name: '6 вдоль поля', masts: 6 },
-  { id: 'sides8', name: '8 вдоль поля', masts: 8 },
+  { id: 'sides4', name: '4 вдоль', masts: 4 },
+  { id: 'sides6', name: '6 вдоль', masts: 6 },
+  { id: 'sides8', name: '8 вдоль', masts: 8 },
   { id: 'mixed8', name: '4 по углам и 4 вдоль', masts: 8 },
 ];
 
@@ -47,6 +48,8 @@ export function suggestHeight(layout: Layout, l: number, w: number, offset: numb
 
 export interface DesignInput {
   name: string;
+  /** Вид объекта: футбол по умолчанию. */
+  sport?: string;
   l: number;
   w: number;
   layout: Layout;
@@ -60,19 +63,27 @@ export interface DesignInput {
 }
 
 export function createProject(input: DesignInput, library: Photometry[]): Project {
+  const sport = findSport(input.sport);
   const pitch: Rect = { cx: 0, cy: 0, l: input.l, w: input.w };
   const spots = mastSpots(input.layout, input.l, input.w, input.offset);
   const masts: Mast[] = spots.map(([x, y]) => ({ id: newId('m'), name: '', x: cm(x), y: cm(y), h: input.height }));
   nameMasts(masts);
   const luminaires = masts.flatMap((m) => mastLuminaires(m, pitch, input.type.id, input.perMast));
-  const grid = defaultGrid(pitch);
+  // Сетка расчёта — по виду: у залов своя плотность точек, у футбола остаётся стандартная.
+  const counts = gridFor(sport);
+  const grid = { ...defaultGrid(pitch), nx: counts.nx, ny: counts.ny };
   const margin = Math.max(3, Math.min(8, input.w * 0.1));
+  // В зале освещаемая территория — пол зала: площадка с зоной безопасности, а не участок.
+  const hall = sport.place === 'hall';
+  const ground: Rect = hall
+    ? { ...pitch, l: sport.ta?.l ?? input.l + 2, w: sport.ta?.w ?? input.w + 2 }
+    : { ...pitch, l: input.l + margin * 2, w: input.w + margin * 2 };
   return {
     version: 1,
-    sport: 'football',
+    sport: sport.id,
     info: { name: input.name, object: '', customer: '', author: '' },
     pitch,
-    ground: { ...pitch, l: input.l + margin * 2, w: input.w + margin * 2 },
+    ground,
     maintenance: input.maintenance,
     types: [input.type, ...library.filter((t) => t.id !== input.type.id)],
     masts,

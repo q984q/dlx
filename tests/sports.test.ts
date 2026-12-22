@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applySport, defaultNormOf, gridFor, SPORTS, sportOf, sportsOf } from '../src/core/sports';
+import { applySport, defaultNormOf, findSport, gridFor, SPORTS, sportOf, sportsOf } from '../src/core/sports';
+import { createProject } from '../src/core/design';
 import { normFamilies, normsFor, normOf, check } from '../src/core/norms';
 import { activeGrid } from '../src/core/project';
 import { FILES, load } from './files';
@@ -117,5 +118,61 @@ describe('виды объектов', () => {
     expect(sportsOf('hall').every((s) => s.place === 'hall')).toBe(true);
     expect(sportsOf('outdoor').every((s) => s.place === 'outdoor')).toBe(true);
     expect(sportsOf('hall').length + sportsOf('outdoor').length).toBe(SPORTS.length);
+  });
+});
+
+describe('новый проект по виду объекта', () => {
+  const type = load(FILES.taraz).types[0]!;
+
+  const make = (sport: string) =>
+    createProject(
+      {
+        name: 'Зал',
+        sport,
+        l: findSport(sport).pa.l,
+        w: findSport(sport).pa.w,
+        layout: 'corners',
+        offset: 2,
+        height: 9,
+        type,
+        perMast: 4,
+        normId: defaultNormOf(findSport(sport)),
+        maintenance: 0.8,
+      },
+      [type],
+    );
+
+  it('футбол по умолчанию остаётся футболом 105 × 68', () => {
+    const project = make('football');
+    expect(project.sport).toBe('football');
+    expect(project.pitch).toMatchObject({ l: 105, w: 68 });
+    expect(project.ground.l).toBeGreaterThan(project.pitch.l);
+    expect(project.normId).toBe('en-2');
+  });
+
+  it('зал получает площадку вида, сетку по виду и пол зала вместо участка', () => {
+    const project = make('basketball');
+    expect(project.sport).toBe('basketball');
+    expect(project.pitch).toMatchObject({ l: 28, w: 15 });
+    // Пол зала — площадка с зоной безопасности, а не поле с газоном вокруг.
+    expect(project.ground).toMatchObject({ l: 32, w: 19 });
+    const grid = activeGrid(project);
+    expect(grid.nx).toBe(gridFor(findSport('basketball')).nx);
+    expect(grid.ny).toBe(gridFor(findSport('basketball')).ny);
+    expect(grid.z).toBe(0);
+  });
+
+  it('норма нового проекта берётся из таблицы вида', () => {
+    const project = make('volleyball');
+    expect(project.normId).toBe('volleyball-ii');
+    expect(normOf(project).eh.avg).toBe(500);
+    expect(normOf(project).sport).toBe('volleyball');
+  });
+
+  it('открытая площадка сохраняет участок вокруг площадки', () => {
+    const project = make('tennis');
+    expect(project.sport).toBe('tennis');
+    expect(project.ground.l).toBeGreaterThan(project.pitch.l);
+    expect(project.pitch.w).toBeCloseTo(10.97, 2);
   });
 });
