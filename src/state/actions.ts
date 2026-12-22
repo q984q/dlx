@@ -188,6 +188,9 @@ export const setMaintenance = (maintenance: number): void => edit((p) => ({ ...p
 export const setGrid = (gridId: string): void => edit((p) => ({ ...p, gridId }));
 export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, symmetric }));
 
+/** Установка уже построена: высоту и места мачт не трогаем, доводим только светом. */
+export const setHeightLocked = (heightLocked: boolean): void => edit((p) => ({ ...p, heightLocked }));
+
 const same = (a: Rect, b: Rect) =>
   Math.abs(a.cx - b.cx) < 0.3 && Math.abs(a.cy - b.cy) < 0.3 && Math.abs(a.l - b.l) < 0.3 && Math.abs(a.w - b.w) < 0.3;
 
@@ -443,8 +446,10 @@ export async function bringToNorm(): Promise<void> {
   if (!start || getState().aiming !== null) return;
   const wish = wishHeight(start, normOf(start));
   const tallest = Math.max(...start.masts.map((m) => m.h));
+  const locked = !!start.heightLocked;
   let worked = false;
-  if (tallest + 0.5 < wish) {
+  let aimed = false;
+  if (!locked && tallest + 0.5 < wish) {
     edit((p) => {
       let next = p;
       for (const m of p.masts) next = placeMast(next, m.id, m.x, m.y, wish);
@@ -452,6 +457,7 @@ export async function bringToNorm(): Promise<void> {
     }, 'lift');
     notify(`Мачты подняты с ${num(tallest, 0)} до ${num(wish, 0)} м: с такой высоты свет ложится на поле, а не уходит мимо.`);
     worked = true;
+    aimed = true;
     await runAim();
   }
   // Два прохода добавки света: первый закрывает основной недобор, второй — остаток после наводки.
@@ -479,9 +485,21 @@ export async function bringToNorm(): Promise<void> {
       `Света не хватало в ${num(factor, 2)} раза: прожекторов на мачтах стало больше. Навожу заново.`,
     );
     worked = true;
+    aimed = true;
     await runAim();
     if (getState().aiming !== null) return;
   }
+  // Даже если света хватает, ровность и слепящее действие лечатся наводкой — она бесплатна.
+  const check = getState().project;
+  if (check && !aimed) {
+    const { criteria } = outcomeOf(check);
+    const aimable = criteria.some((c) => c.status === 'fail' && (c.id === 'u2' || c.id === 'u1' || c.id === 'gr' || c.id === 'maur' || c.group === 'Вертикальная освещённость'));
+    if (aimable) {
+      await runAim();
+      if (getState().aiming !== null) return;
+    }
+  }
+
   // Пересвет после добавки: лишние прожекторы снимаем и наводим ещё раз.
   const now = getState().project;
   if (now) {
@@ -500,7 +518,34 @@ export async function bringToNorm(): Promise<void> {
       await runAim();
     }
   }
-  if (!worked) notify('Установка уже на расчётной высоте и по свету проходит: менять нечего.', 'info', 9000);
+  if (!worked) {
+    notify(
+      locked
+        ? 'Свет трогать не нужно: по средней всё в норме. Мачты зафиксированы, дальше — только прицелы.'
+        : 'Установка уже на расчётной высоте и по свету проходит: менять нечего.',
+      'info',
+      9000,
+    );
+  }
+  // Построенную установку поднять нельзя: если вертикаль или GR не сходятся, говорим прямо, что остаётся.
+  const finish = getState().project;
+  if (finish && locked) {
+    const { criteria } = outcomeOf(finish);
+    const fails = criteria.filter((c) => c.status === 'fail');
+    const vertical = fails.some((c) => c.group === 'Вертикальная освещённость');
+    const glare = fails.some((c) => c.group === 'Слепящее действие');
+    if (vertical || glare) {
+      const hints: string[] = [];
+      if (glare) hints.push('слепящее действие убирают наклоном лучей ближе к полю');
+      if (vertical) hints.push('вертикаль добирают прожекторами, наклонёнными поперёк поля');
+      notify(
+        `Мачты ${num(Math.max(...finish.masts.map((m) => m.h)), 0)} м не поднять: ${hints.join('; ')}. ` +
+          'Если и это не выходит, честный путь — согласовать класс, который установка держит по факту: он показан в отчёте, блок «Классы и требования».',
+        'info',
+        16000,
+      );
+    }
+  }
 }
 
 /**
@@ -558,6 +603,10 @@ function aimReport(project: Project, scheme: string): string {
     return Math.hypot(l.aim[0] - mast.x, l.aim[1] - mast.y) > mast.h * Math.tan(tilt) * 1.02;
   });
   if (steep) parts.push('лучи круче предела наклона: при такой высоте мачт иначе не перекрыть поле, слепящее действие будет выше нормы');
+  // У КФФ предел GR в регламенте не задан, но игровое поле не должно слепить: сверяем с 50 по УЕФА.
+  if (!normOf(project).gr && outcomeOf(project).results.gr > 50) {
+    parts.push(`GR ${num(outcomeOf(project).results.gr)} выше 50: регламент КФФ слепящее действие не ограничивает, но по руководству УЕФА для игровых полей предел 50`);
+  }
   return `${parts.join(', ')}.`;
 }
 

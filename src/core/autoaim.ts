@@ -108,8 +108,11 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     }
   }
   const n = points.length / 3;
+  // Слепящее действие считаем всегда, когда политика его учитывает: у КФФ предел в регламенте
+  // не задан, но игровое поле всё равно не должно слепить — берём предел УЕФА 50.
+  const glareLimit = norm.gr ?? (policy.gr > 0 ? 50 : undefined);
   const goal = new Goal({
-    norm,
+    norm: norm.gr ? norm : { ...norm, gr: glareLimit },
     policy,
     n,
     // Перепады считаются только по полной сетке: на прореженной соседние точки далеко друг от друга.
@@ -135,8 +138,7 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     for (let i = 0; i < cnx; i++) nodes.push([(i / (cnx - 1) - 0.5) * pitch.l, (j / (cny - 1) - 0.5) * pitch.w]);
   }
 
-  // Слепящее действие считаем, только если оно есть в норме; на больших полях — пореже.
-  const wantGlare = !!norm.gr && policy.gr > 0;
+  const wantGlare = !!glareLimit && policy.gr > 0;
   const views: Views | null = wantGlare ? fifaViews(pitch, variables.length * nodes.length > 15000 ? 4 : 2) : null;
 
   const tilt = (policy.tilt * Math.PI) / 180;

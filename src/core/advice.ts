@@ -1,7 +1,7 @@
 import { aimAngles } from './angles';
 import { mastSpots, suggestHeight, type Layout } from './design';
 import type { Results } from './lighting';
-import { aimPolicy, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
+import { aimPolicy, check, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
 import { summarize } from './photometry';
 import { typeOf, type Project } from './project';
 import { zoneOf } from './zones';
@@ -89,6 +89,8 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
   const tallest = heights.length ? Math.max(...heights) : 0;
   const layout = layoutOf(project);
   const wantHeight = wishHeight(project, norm);
+  // Установка построена: высоту и места мачт не трогаем, свет добираем прицелами и лампами.
+  const locked = !!project.heightLocked;
   const corners = layout === 'corners';
 
   if (count === 0) {
@@ -100,6 +102,28 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
         body: 'Добавьте прожекторы на мачты в свойствах проекта или нажмите «Подобрать» — иначе считать нечего и все точки поля будут тёмными.',
       },
     ];
+  }
+
+  if (locked) {
+    const reach = criteria.filter((c) => c.status !== 'info');
+    const passed = reach.filter((c) => c.status !== 'fail').length;
+    // Честный класс — самый строгий из тех, что установка проходит целиком, а не «по средней».
+    const best = [...NORMS]
+      .sort((a, b) => (b.eh.avg ?? 0) - (a.eh.avg ?? 0))
+      .find((n) => check(n, results).every((c) => c.status !== 'fail'));
+    out.push({
+      id: 'locked',
+      tone: passed === reach.length ? 'ok' : 'warn',
+      title: 'Высота мачт зафиксирована — подъёма в советах не будет',
+      body:
+        `Мачты остаются ${rus(tallest)} м, как на объекте. Ровность и слепящее действие доводим прицелами, нехватку света — ` +
+        `более мощными лампами или добавкой прожекторов на эти же мачты.` +
+        (best
+          ? best.id === norm.id
+            ? ' Такой свет полностью проходит выбранный класс — менять нечего.'
+            : ` Целиком по факту проходит класс «${normTitle(best)}»: если ТЗ требует большего, нужна реконструкция, иначе честно согласовать этот класс.`
+          : ' Целиком не проходит ни один класс — начинать стоит с прицелов и кривых силы света.'),
+    });
   }
 
   const blind = project.luminaires.filter((l) => {
@@ -139,8 +163,10 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       title: `Не хватает средней: ${rus(eh.avg)} из ${rus(required)} лк`,
       body:
         `Нужно примерно в ${rus(factor, 2)} раза больше света: добавить ${extra} ${lamps(extra)} к нынешним ${count} ` +
-        `или поставить лампы мощнее. Если мачты ниже ${rus(wantHeight)} м, часть света уходит мимо поля — подняв их, ` +
-        `вы получите ту же среднюю меньшим числом прожекторов.`,
+        `или поставить лампы мощнее. ` +
+        (locked
+          ? `Мачты остаются ${rus(tallest)} м: при этой высоте каждый лишний прожектор добавляет и слепящего действия, поэтому после добавки проверьте GR.`
+          : `Если мачты ниже ${rus(wantHeight)} м, часть света уходит мимо поля — подняв их, вы получите ту же среднюю меньшим числом прожекторов.`),
     });
   } else if (required > 0 && eh.avg > required * 1.6) {
     const spare = Math.floor(count * (1 - (required * 1.05) / eh.avg));
@@ -167,8 +193,8 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       body:
         `${parts.join(', ')}. Проверьте прицелы: прожекторы мачты должны делить поле на зоны, а не собираться в пятно. ` +
         'Кнопка «Навести автоматически» подбирает схему наведения из библиотеки и уточняет точки. ' +
-        (tallest >= wantHeight
-          ? `Мачты ${rus(tallest)} м — высоты хватает, дело в прицелах: разведите лучи по зонам, тогда пятна сойдутся.`
+        (locked || tallest >= wantHeight
+          ? `Мачты ${rus(tallest)} м — дело в прицелах: разведите лучи по зонам, тогда пятна сойдутся.`
           : corners
             ? `При ${project.masts.length} мачтах по углам ровнее всего получается с высоты от ${rus(wantHeight)} м.`
             : `С нынешних ${rus(tallest)} м свет ложится пятнами — на ${rus(wantHeight)} м поле выходит ровнее.`),
@@ -178,14 +204,19 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
   if (norm.gr !== undefined && results.gr > norm.gr) {
     const steep = project.luminaires.filter((l) => aimAngles(l).tilt > aimPolicy(norm).tilt).length;
     const reasons: string[] = [];
-    if (tallest < wantHeight) reasons.push(`мачты ${rus(tallest)} м ниже рекомендуемых ${rus(wantHeight)} м — лучи идут почти в горизонт`);
+    if (locked) reasons.push(`мачты по факту ${rus(tallest)} м: снижают GR только наклон лучей круче к полю и отказ от прожекторов, светящих в сторону игроков`);
+    else if (tallest < wantHeight) reasons.push(`мачты ${rus(tallest)} м ниже рекомендуемых ${rus(wantHeight)} м — лучи идут почти в горизонт`);
     if (steep > 0) reasons.push(`${steep} ${lamps(steep)} ${steep === 1 ? 'наклонён' : 'наклонены'} круче ${rus(aimPolicy(norm).tilt)}° от вертикали`);
     if (reasons.length === 0) reasons.push('лучи направлены в сторону, откуда смотрят игроки и зрители');
     out.push({
       id: 'glare',
       tone: 'fail',
       title: `Слепящее действие: GR ${rus(results.gr)} при пределе ${rus(norm.gr)}`,
-      body: `Показатель считается по CIE 112 для глаз на высоте 1,75 м. Причины: ${reasons.join('; ')}. Подъём мачт и наклон лучей круче к полю снижают GR сильнее всего.`,
+      body:
+        `Показатель считается по CIE 112 для глаз на высоте 1,75 м. Причины: ${reasons.join('; ')}. ` +
+        (locked
+          ? 'Поднимать мачты нельзя, поэтому сначала переведите лучи ближе к полю: при той же высоте это главный способ убрать слепящее действие.'
+          : 'Подъём мачт и наклон лучей круче к полю снижают GR сильнее всего.'),
     });
   }
 
@@ -197,7 +228,9 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
       const worst = [...failing].sort((a, b) => Number(b.unit === 'лк') - Number(a.unit === 'лк') || ratio(a) - ratio(b))[0]!;
       const unit = worst.unit ? ` ${worst.unit}` : '';
       const sides = layout === 'sides4' || layout === 'sides6' || layout === 'sides8';
-      const hint = sides
+      const hint = locked
+        ? 'Мачты остаются как есть: вертикаль добирают прожекторы на этих же мачтах, наклонённые поперёк поля на противоположную бровку, — либо согласовывают класс, который установка держит по факту.'
+        : sides
         ? 'Мачты уже вдоль бровок: добавьте на них прожекторы, наклонённые поперёк поля на противоположную бровку, — вертикаль даёт именно поперечный свет.'
         : `Угловые мачты (${project.masts.length} шт.) светят вдоль поля, поперёк — только край луча. Нужны мачты вдоль бровок (6 или 8) и высота от ${rus(wantHeight)} м.`;
       const short = worst.unit === 'лк' && worst.limit && worst.value > 0 ? worst.limit / worst.value : 0;

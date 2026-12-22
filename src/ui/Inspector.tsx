@@ -26,6 +26,7 @@ import {
   setLampType,
   setMaintenance,
   setPitch,
+  setHeightLocked,
   setSymmetric,
 } from '../state/actions';
 import { setState, useOutcome, useStore } from '../state/store';
@@ -100,12 +101,15 @@ function ProjectPanel({ project }: { project: Project }) {
   const notes = advice(project, norm, results, criteria);
   const wish = wishHeight(project, norm);
   const tallest = Math.max(...project.masts.map((m) => m.h));
-  const lift = tallest + 0.5 < wish;
+  const locked = !!project.heightLocked;
+  const lift = !locked && tallest + 0.5 < wish;
   const corners = mastLayout(project) === 'corners';
   const verticalOk = !criteria.some((c) => c.group === 'Вертикальная освещённость' && c.status === 'fail');
   const step = lift
     ? `Мачты поднимутся с ${short(tallest, 0)} до ${short(wish, 0)} м и наведутся заново; если света не хватит — добавлю прожекторы.`
-    : 'Мачты уже на расчётной высоте: наведу заново, а если средней не хватит — добавлю прожекторы.';
+    : locked
+      ? `Мачты остаются ${short(tallest, 0)} м: наведу заново, а если средней не хватит — добавлю прожекторы и сниму лишние при пересвете.`
+      : 'Мачты уже на расчётной высоте: наведу заново, а если средней не хватит — добавлю прожекторы.';
   return (
     <>
       <Section title="Норма">
@@ -136,10 +140,10 @@ function ProjectPanel({ project }: { project: Project }) {
         {notes.length > 3 && <p className="note">Ещё {notes.length - 3} — в отчёте, раздел «Рекомендации».</p>}
         <button className="button is-primary" onClick={() => void bringToNorm()} disabled={aiming}>
           <Icon name="target" />
-          {lift ? `Поднять мачты до ${short(wish, 0)} м и навести` : 'Довести до нормы'}
+          {locked ? 'Довести светом, без подъёма мачт' : lift ? `Поднять мачты до ${short(wish, 0)} м и навести` : 'Довести до нормы'}
         </button>
         <p className="note">{step}</p>
-        {corners && !verticalOk && (
+        {corners && !verticalOk && !locked && (
           <>
             <div className="pair">
               <button className="button" onClick={() => void rebuildLayout('sides6')} disabled={aiming}>
@@ -170,6 +174,13 @@ function ProjectPanel({ project }: { project: Project }) {
           />
         </div>
         <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
+        <label className="check">
+          <input type="checkbox" checked={!!project.heightLocked} onChange={(e) => setHeightLocked(e.currentTarget.checked)} />
+          <span>
+            Установка уже построена, высота мачт зафиксирована
+            <small>Советы и доводка перестанут предлагать подъём и перестановку мачт: останутся прицелы, число и тип прожекторов.</small>
+          </span>
+        </label>
       </Section>
       <GridSection project={project} />
       <MastList project={project} />
