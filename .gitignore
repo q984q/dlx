@@ -1,0 +1,23 @@
+# Node
+node_modules/
+web/node_modules/
+
+# Build output
+dist/
+web/dist/
+
+# Test and lint artefacts
+coverage/
+test-results/
+playwright-report/
+web/test-results/
+web/playwright-report/
+.blob-report/
+
+# Third-party model sets, downloaded by web/scripts/models.mjs: tens of megabytes, and the script
+# writes the credit file next to them. Delete this line if a deployment has to ship them.
+web/public/models/sets/
+
+# Editor and OS
+.DS_Store
+*.log

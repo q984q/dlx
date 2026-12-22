@@ -1,0 +1,574 @@
+/** Draws the plan view; shared by the interactive view and the printed report. */
+import { standRect } from '../calc/occlusion';
+import { aimPoint } from '../calc/orientation';
+import type { Area, Building, Grid, Room, Shell, Stand, Vec3 } from '../model';
+import { pitchFrame } from '../project/frame';
+import type { Mast } from '../project/edit';
+import { color, formatLux, heatCanvas, isoLevels, short } from './colormap';
+import { isoSegments } from './isolines';
+import { pitchMarkings } from './markings';
+
+export interface View {
+  /** World point at the canvas centre and pixels per metre. */
+  cx: number;
+  cy: number;
+  scale: number;
+}
+
+export interface PlanScene {
+  field?: Area;
+  raster?: { grid: Grid; nx: number; ny: number; values: Float64Array };
+  grid?: { grid: Grid; values: ArrayLike<number> };
+  masts: Mast[];
+  stands?: Stand[];
+  /** Blocks that shade the pitch, as boxes on the ground. */
+  buildings?: Building[];
+  /** A room: the plan shows its walls and dimensions instead of the pitch markings. */
+  room?: Room;
+  /** A tent or dome from the drawing: its footprint is drawn around the pitch. */
+  shell?: Shell;
+  /** Lines of an imported drawing, x1 y1 x2 y2 in world metres. */
+  underlay?: number[];
+  /** Name tags of the masts; on by default. */
+  labels?: boolean;
+  /** Height of the plane the aim points lie on. */
+  ground: number;
+  selectedMast?: number;
+  selectedLum?: number;
+  scaleMax: number;
+  show: { heat: boolean; isolines: boolean; values: boolean; aims: boolean; shadows?: boolean };
+  /** Share of the direct light each cell loses to solids, row-major over the grid. */
+  shadow?: { grid: Grid; nx: number; ny: number; values: ArrayLike<number> };
+  /** White surroundings for the printed report. */
+  paper?: boolean;
+  legend?: boolean;
+}
+
+/** Where the share of lost light starts to be painted: a stand that takes a tenth is not a problem. */
+export const SHADOW_EDGE = 0.15;
+
+/** Pixels per grid cell in the shadow picture: fine enough for a thin hatch. */
+const SHADOW_SCALE = 8;
+
+/**
+ * Where solids cut the direct light: a dark wash with a light hatch, so that the cut zone reads
+ * both on the bright patches and on the dark ones. The share of lost light sets its strength.
+ */
+export function shadowCanvas(values: ArrayLike<number>, nx: number, ny: number): HTMLCanvasElement {
+  const mask = document.createElement('canvas');
+  mask.width = nx;
+  mask.height = ny;
+  const mctx = mask.getContext('2d')!;
+  const image = mctx.createImageData(nx, ny);
+  for (let k = 0; k < nx * ny; k++) {
+    const share = Math.min(1, Math.max(0, (values[k] - SHADOW_EDGE / 3) / (0.45 - SHADOW_EDGE / 3)));
+    image.data[k * 4] = 3;
+    image.data[k * 4 + 1] = 6;
+    image.data[k * 4 + 2] = 12;
+    image.data[k * 4 + 3] = Math.round(share * 200);
+  }
+  mctx.putImageData(image, 0, 0);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = nx * SHADOW_SCALE;
+  canvas.height = ny * SHADOW_SCALE;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(mask, 0, 0, canvas.width, canvas.height);
+
+  // Diagonal hatch, sized in cells so that it does not depend on the zoom of the plan.
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 4 * SHADOW_SCALE;
+  const tctx = tile.getContext('2d')!;
+  tctx.strokeStyle = 'rgba(226,240,255,0.42)';
+  tctx.lineWidth = SHADOW_SCALE * 0.45;
+  tctx.beginPath();
+  tctx.moveTo(0, tile.height);
+  tctx.lineTo(tile.width, 0);
+  tctx.stroke();
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = ctx.createPattern(tile, 'repeat')!;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/** Walls, the dimension chain and the working plane of a room. */
+function drawRoom(ctx: CanvasRenderingContext2D, room: Room, paper: boolean) {
+  const ink = paper ? '#3a4254' : 'rgba(220,232,255,0.85)';
+  const faint = paper ? 'rgba(58,66,84,0.55)' : 'rgba(180,200,240,0.5)';
+  const c = ctx.canvas;
+  // Frame is drawn by the caller; here only the labels, inside the picture.
+  const text = (s: string, x: number, y: number) => {
+    ctx.font = "600 11px 'Inter Variable', system-ui, sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const width = ctx.measureText(s).width + 10;
+    ctx.fillStyle = paper ? 'rgba(255,255,255,0.9)' : 'rgba(10,14,22,0.8)';
+    ctx.fillRect(x - width / 2, y - 8, width, 16);
+    ctx.fillStyle = ink;
+    ctx.fillText(s, x, y);
+  };
+  void faint;
+  void c;
+  text(`${room.length} × ${room.width} м`, c.width / 2, 18);
+  text(`h ${room.height} м · РП ${room.plane} м`, c.width / 2, 38);
+}
+
+export const toScreen = (v: View, w: number, h: number, x: number, y: number): [number, number] => [
+  w / 2 + (x - v.cx) * v.scale,
+  h / 2 - (y - v.cy) * v.scale,
+];
+
+export const toWorld = (v: View, w: number, h: number, px: number, py: number): [number, number] => [
+  v.cx + (px - w / 2) / v.scale,
+  v.cy - (py - h / 2) / v.scale,
+];
+
+/** Position of local (u, v) metres inside a rectangle. */
+const inArea = (a: Area, u: number, v: number): [number, number] => [
+  a.center[0] + a.ax[0] * u + a.ay[0] * v,
+  a.center[1] + a.ax[1] * u + a.ay[1] * v,
+];
+
+/** Corners of each stand's footprint in world coordinates. */
+export function standCorners(field: Area, stands: Stand[]): [number, number][][] {
+  const frame = pitchFrame(field);
+  return stands.map((s) => {
+    const [u0, v0, u1, v1] = standRect(frame, s);
+    return [frame.world(u0, v0), frame.world(u1, v0), frame.world(u1, v1), frame.world(u0, v1)];
+  });
+}
+
+export function fitView(scene: Pick<PlanScene, 'field' | 'grid' | 'masts' | 'stands' | 'shell'>, w: number, h: number, pad = 36): View {
+  const points: [number, number][] = scene.masts.map((m) => [m.x, m.y]);
+  if (scene.shell) {
+    const { center, length, width } = scene.shell;
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) points.push([center[0] + (i * length) / 2, center[1] + (j * width) / 2]);
+  }
+  if (scene.field && scene.stands) points.push(...standCorners(scene.field, scene.stands).flat());
+  // Without masts, leave room around the pitch to put some.
+  const reach = scene.masts.length ? 1 : 1.25;
+  for (const a of [scene.field, scene.grid?.grid]) {
+    if (!a) continue;
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      points.push(inArea(a, (reach * i * a.width) / 2, (reach * j * a.height) / 2));
+    }
+  }
+  if (!points.length) return { cx: 0, cy: 0, scale: 5 };
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const legend = pad < 36 ? 0 : 56;
+  const scale = Math.max(0.1, Math.min((w - 2 * pad - legend) / Math.max(1, x1 - x0), (h - 2 * pad) / Math.max(1, y1 - y0)));
+  return { cx: (x0 + x1) / 2 + legend / 2 / scale, cy: (y0 + y1) / 2, scale };
+}
+
+/** Footprint of a tent or dome, its dimensions, and the height of the shell. */
+function drawShell(
+  ctx: CanvasRenderingContext2D,
+  shell: Shell,
+  screen: (x: number, y: number) => [number, number],
+  paper: boolean,
+  w: number,
+  _h: number,
+) {
+  const [cx, cy] = shell.center;
+  const wall = shell.roof === 'open' || shell.roof === 'flat';
+  const ring = (inset: number): [number, number][] =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) =>
+      screen(cx + (i * (shell.length - 2 * inset)) / 2, cy + (j * (shell.width - 2 * inset)) / 2),
+    );
+  const outline = (points: [number, number][]) => {
+    ctx.beginPath();
+    points.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  };
+  const outer = ring(0);
+  const inner = ring(wall ? 0.3 : 0);
+  if (wall) {
+    // A real wall has a thickness: fill the band between its two faces.
+    outline(outer);
+    outline(inner);
+    ctx.fillStyle = paper ? 'rgba(120,128,146,0.35)' : 'rgba(150,170,200,0.22)';
+    ctx.fill('evenodd');
+    outline(inner);
+  } else {
+    outline(outer);
+    ctx.setLineDash([10, 6]);
+  }
+  ctx.lineWidth = wall ? 1.4 : 1.5;
+  ctx.strokeStyle = paper ? '#7c8496' : 'rgba(178,198,228,0.85)';
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (wall) {
+    outline(outer);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = paper ? '#4d5566' : 'rgba(205,222,248,0.95)';
+    ctx.stroke();
+  }
+  const text = `${shell.name}: ${short(shell.length)} × ${short(shell.width)} м, h ${short(shell.height)} м${
+    shell.glazing ? `, окна ${Math.round(shell.glazing * 100)} %` : ''
+  }${shell.roof === 'open' ? ', верх открыт' : ''}`;
+  ctx.font = '12px system-ui, sans-serif';
+  const width = ctx.measureText(text).width + 12;
+  // Above the wall, where neither the wall itself nor the luminaires can cover the text.
+  const left = Math.max(6, Math.min(Math.min(outer[0][0], outer[3][0]), w - width - 6));
+  const bottom = Math.max(18, Math.min(outer[2][1], outer[3][1]) - 4);
+  ctx.fillStyle = paper ? 'rgba(255,255,255,0.86)' : 'rgba(10,16,28,0.78)';
+  ctx.fillRect(left, bottom - 18, width, 18);
+  ctx.fillStyle = paper ? '#4c5470' : 'rgba(205,220,245,0.95)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, left + 6, bottom - 9);
+}
+
+/** Strokes the pitch markings of `f` with the current styles. */
+export function drawMarkings(ctx: CanvasRenderingContext2D, f: Area, screen: (x: number, y: number) => [number, number]) {
+  const long = f.width >= f.height;
+  const at = (u: number, v: number) => screen(...(long ? inArea(f, u, v) : inArea(f, v, u)));
+  const path = (points: [number, number][], close = false) => {
+    ctx.beginPath();
+    points.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    if (close) ctx.closePath();
+    ctx.stroke();
+  };
+  for (const s of pitchMarkings(Math.max(f.width, f.height), Math.min(f.width, f.height))) {
+    if (s.kind === 'dot') {
+      ctx.beginPath();
+      ctx.arc(...at(s.x, s.y), 2, 0, 2 * Math.PI);
+      ctx.fill();
+    } else if (s.kind === 'line') {
+      path(s.points.map(([u, v]) => at(u, v)), s.close);
+    } else {
+      path(
+        Array.from({ length: 41 }, (_, k) => {
+          const a = s.from + ((s.to - s.from) * k) / 40;
+          return at(s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a));
+        }),
+      );
+    }
+  }
+}
+
+export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, view: View, scene: PlanScene) {
+  const screen = (x: number, y: number) => toScreen(view, w, h, x, y);
+  const path = (points: [number, number][], close = false) => {
+    ctx.beginPath();
+    points.forEach(([x, y], k) => {
+      const [px, py] = screen(x, y);
+      if (k) ctx.lineTo(px, py);
+      else ctx.moveTo(px, py);
+    });
+    if (close) ctx.closePath();
+  };
+  const corners = (a: Area) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => inArea(a, (i * a.width) / 2, (j * a.height) / 2));
+
+  ctx.fillStyle = scene.paper ? '#ffffff' : '#0a101c';
+  ctx.fillRect(0, 0, w, h);
+
+  if (scene.field) {
+    path(corners(scene.field), true);
+    ctx.fillStyle = scene.room ? (scene.paper ? '#f2f3f5' : '#161d2b') : '#1d4a2c';
+    ctx.fill();
+  }
+
+  if (scene.buildings?.length) {
+    for (const b of scene.buildings) {
+      if (b.h <= 0.01) continue;
+      const cos = Math.cos(b.angle);
+      const sin = Math.sin(b.angle);
+      const pts: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+        const [u, v] = [(i * b.w) / 2, (j * b.d) / 2];
+        return screen(b.x + u * cos - v * sin, b.y + u * sin + v * cos);
+      });
+      path(pts, true);
+      ctx.fillStyle = scene.paper ? '#e2e5ea' : '#232c3d';
+      ctx.fill();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = scene.paper ? '#8b93a3' : 'rgba(160,178,210,0.6)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  if (scene.field && scene.stands?.length) {
+    standCorners(scene.field, scene.stands).forEach((c, k) => {
+      const stand = scene.stands![k];
+      path(c, true);
+      ctx.fillStyle = scene.paper ? '#dfe3ea' : stand.roof === undefined ? '#27324a' : '#323e5c';
+      ctx.fill();
+      // Rows of seats, along the longer edges.
+      const along = stand.side === 'north' || stand.side === 'south';
+      const [a, b, d] = along ? [c[0], c[1], c[3]] : [c[0], c[3], c[1]];
+      const rows = Math.min(stand.rows, Math.floor((Math.hypot(d[0] - a[0], d[1] - a[1]) * view.scale) / 3));
+      ctx.strokeStyle = scene.paper ? '#9aa3b5' : 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 0.8;
+      for (let r = 1; r < rows; r++) {
+        const t = r / rows;
+        const dx = (d[0] - a[0]) * t;
+        const dy = (d[1] - a[1]) * t;
+        path([[a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy]]);
+        ctx.stroke();
+      }
+    });
+  }
+
+  if (scene.shadow && scene.show.shadows && scene.shadow.values.length) {
+    const { grid, nx, ny, values } = scene.shadow;
+    const [ox, oy] = screen(...inArea(grid, -grid.width / 2, -grid.height / 2));
+    const du = (grid.width / nx) * view.scale;
+    const dv = (grid.height / ny) * view.scale;
+    ctx.save();
+    ctx.transform(grid.ax[0] * du, -grid.ax[1] * du, grid.ay[0] * dv, -grid.ay[1] * dv, ox, oy);
+    ctx.imageSmoothingEnabled = true;
+    // Cells, not pixels: the picture is rendered finer than the grid for the hatch.
+    ctx.drawImage(shadowCanvas(values, nx, ny), 0, 0, nx, ny);
+    ctx.restore();
+    // The edge of the shadow, so that it reads on the bright patches as well as on the dark ones.
+    const at = (i: number, j: number) =>
+      screen(...inArea(grid, -grid.width / 2 + ((i + 0.5) * grid.width) / nx, -grid.height / 2 + ((j + 0.5) * grid.height) / ny));
+    const edge = isoSegments(values, nx, ny, SHADOW_EDGE);
+    if (edge.length) {
+      ctx.beginPath();
+      for (const [i0, j0, i1, j1] of edge) {
+        ctx.moveTo(...at(i0, j0));
+        ctx.lineTo(...at(i1, j1));
+      }
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(158,209,255,0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  const raster = scene.raster;
+  if (raster && scene.show.heat) {
+    const { grid, nx, ny } = raster;
+    const [ox, oy] = screen(...inArea(grid, -grid.width / 2, -grid.height / 2));
+    const du = (grid.width / nx) * view.scale;
+    const dv = (grid.height / ny) * view.scale;
+    ctx.save();
+    ctx.transform(grid.ax[0] * du, -grid.ax[1] * du, grid.ay[0] * dv, -grid.ay[1] * dv, ox, oy);
+    ctx.globalAlpha = 0.9;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(heatCanvas(raster.values, nx, ny, scene.scaleMax), 0, 0);
+    ctx.restore();
+  }
+
+  if (scene.field && !scene.room) {
+    ctx.strokeStyle = ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 1.2;
+    drawMarkings(ctx, scene.field, screen);
+  }
+
+  if (scene.room) drawRoom(ctx, scene.room, scene.paper === true);
+
+  if (scene.underlay?.length) {
+    ctx.beginPath();
+    for (let k = 0; k < scene.underlay.length; k += 4) {
+      ctx.moveTo(...screen(scene.underlay[k], scene.underlay[k + 1]));
+      ctx.lineTo(...screen(scene.underlay[k + 2], scene.underlay[k + 3]));
+    }
+    ctx.strokeStyle = scene.paper ? 'rgba(60,70,95,0.55)' : 'rgba(180,200,240,0.4)';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+  }
+
+  if (raster && scene.show.isolines) {
+    const { grid, nx, ny, values } = raster;
+    // Raster sample k sits at the centre of cell k.
+    const sample = (i: number, j: number) =>
+      screen(...inArea(grid, -grid.width / 2 + ((i + 0.5) * grid.width) / nx, -grid.height / 2 + ((j + 0.5) * grid.height) / ny));
+    ctx.font = "600 11px 'Inter Variable', system-ui, sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // One number per level, and none on top of another: a small canvas used to show a pile of tags.
+    const placed: [number, number, number, number][] = [];
+    const cramped = w < 460;
+    for (const level of isoLevels(scene.scaleMax)) {
+      const segments = isoSegments(values, nx, ny, level);
+      if (!segments.length) continue;
+      ctx.beginPath();
+      for (const [i0, j0, i1, j1] of segments) {
+        ctx.moveTo(...sample(i0, j0));
+        ctx.lineTo(...sample(i1, j1));
+      }
+      ctx.strokeStyle = scene.show.heat ? 'rgba(0,0,0,0.75)' : color(level / scene.scaleMax);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      if (scene.show.values) continue; // the labels would collide with the point values
+      const text = String(level);
+      const width = ctx.measureText(text).width + 8;
+      // The middle of the contour first, then anywhere along it that is still free.
+      const start = Math.floor(segments.length / 2);
+      let spot: [number, number] | null = null;
+      for (let k = 0; k < segments.length; k++) {
+        const [i0, j0] = segments[(start + k) % segments.length];
+        const [px, py] = sample(i0, j0);
+        if (px < width || px > w - width || py < 10 || py > h - 10) continue;
+        const clash = placed.some(([x, y, pw, ph]) => px - width / 2 < x + pw + 3 && x < px + width / 2 + 3 && py - 8 < y + ph + 3 && y < py + 8 + 3);
+        if (!clash) {
+          spot = [px, py];
+          break;
+        }
+      }
+      // On a narrow screen the levels share the space: only the first three get a number.
+      if (!spot || (cramped && placed.length >= 3)) continue;
+      const [px, py] = spot;
+      placed.push([px - width / 2, py - 8, width, 16]);
+      ctx.fillStyle = 'rgba(10,14,22,0.82)';
+      ctx.fillRect(px - width / 2, py - 8, width, 16);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(text, px, py);
+    }
+  }
+
+  if (scene.grid) {
+    const { grid, values } = scene.grid;
+    path(corners(grid), true);
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (scene.show.values) {
+      const cell = Math.min(grid.width / grid.nx, grid.height / grid.ny) * view.scale;
+      const labels = cell >= 22;
+      ctx.font = `${Math.max(9, Math.min(12, cell / 3.2))}px 'Inter Variable', system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      for (let j = 0; j < grid.ny; j++) {
+        for (let i = 0; i < grid.nx; i++) {
+          const [px, py] = screen(
+            ...inArea(grid, -grid.width / 2 + ((i + 0.5) * grid.width) / grid.nx, -grid.height / 2 + ((j + 0.5) * grid.height) / grid.ny),
+          );
+          if (labels) {
+            const text = Math.round(values[j * grid.nx + i]).toString();
+            ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+            ctx.strokeText(text, px, py);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(text, px, py);
+          } else {
+            ctx.fillStyle = 'rgba(255,255,255,0.55)';
+            ctx.fillRect(px - 1, py - 1, 2, 2);
+          }
+        }
+      }
+    }
+  }
+
+  // On top of the false colours, or the label of the shell would be buried under them.
+  if (scene.shell) drawShell(ctx, scene.shell, screen, scene.paper === true, w, h);
+
+  const aimed = scene.masts.filter((m) => scene.show.aims || m.id === scene.selectedMast);
+  for (const mast of aimed) {
+    for (const lum of mast.lums) {
+      const target = aimPoint(lum.pos, lum.rot, scene.ground);
+      if (!target) continue;
+      const active = lum.id === scene.selectedLum;
+      path([[lum.pos[0], lum.pos[1]], [target[0], target[1]]]);
+      ctx.strokeStyle = active ? '#ffd84d' : mast.id === scene.selectedMast ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = active ? 2 : 1;
+      ctx.stroke();
+      drawCross(ctx, ...screen(target[0], target[1]), active);
+    }
+  }
+
+  ctx.font = "600 12px 'Inter Variable', system-ui, sans-serif";
+  ctx.textBaseline = 'middle';
+  // Labels are put where they do not cover each other: two masts standing side by side used to
+  // print their tags on top of one another and neither could be read.
+  const tags: [number, number, number, number][] = [];
+  for (const mast of scene.masts) {
+    const [px, py] = screen(mast.x, mast.y);
+    const active = mast.id === scene.selectedMast;
+    ctx.beginPath();
+    ctx.arc(px, py, active ? 10 : 8, 0, 2 * Math.PI);
+    ctx.fillStyle = active ? '#ffd84d' : '#e8edf5';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#0e1521';
+    ctx.stroke();
+    if (scene.labels === false) continue;
+    // In a room the lamps are not masts: they are ceiling luminaires, and the label says so.
+    const text = `${scene.room ? 'С' : 'М'}${mast.id + 1} · ${mast.lums.length} шт · ${short(mast.z - scene.ground)} м`;
+    const width = ctx.measureText(text).width + 10;
+    // Right of the mast first, then left, then above and below: the tag steps aside when taken.
+    const spots: [number, number][] = [
+      [px > w / 2 ? px - width - 12 : px + 12, py - 10],
+      [px > w / 2 ? px + 12 : px - width - 12, py - 10],
+      [px - width / 2, py - 30],
+      [px - width / 2, py + 10],
+    ];
+    const clash = ([x, y]: [number, number], pad = 2) =>
+      tags.some(([tx, ty, tw, th]) => x - pad < tx + tw && tx < x + width + pad && y - pad < ty + th && ty < y + 20 + pad);
+    // The selected mast always keeps its tag; the others give way.
+    const spot = active ? spots[0] : spots.find((s) => !clash(s));
+    if (!spot) continue;
+    const [left, top] = spot;
+    tags.push([left, top, width, 20]);
+    ctx.fillStyle = 'rgba(10,14,22,0.8)';
+    ctx.fillRect(left, top, width, 20);
+    ctx.fillStyle = active ? '#ffd84d' : '#fff';
+    ctx.textAlign = 'left';
+    ctx.fillText(text, left + 5, top + 10);
+  }
+
+  if (scene.legend !== false) drawLegend(ctx, w, h, scene.scaleMax);
+}
+
+function drawCross(ctx: CanvasRenderingContext2D, x: number, y: number, active: boolean) {
+  const r = active ? 7 : 5;
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - r);
+  ctx.lineTo(x + r, y + r);
+  ctx.moveTo(x + r, y - r);
+  ctx.lineTo(x - r, y + r);
+  ctx.lineWidth = active ? 5 : 4;
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.stroke();
+  ctx.lineWidth = active ? 2.5 : 1.8;
+  ctx.strokeStyle = active ? '#ffd84d' : '#fff';
+  ctx.stroke();
+}
+
+function drawLegend(ctx: CanvasRenderingContext2D, w: number, h: number, scaleMax: number) {
+  const barHeight = Math.min(260, h - 60);
+  if (barHeight < 80) return;
+  const x = w - 46;
+  const top = (h - barHeight) / 2;
+  ctx.fillStyle = 'rgba(10,14,22,0.82)';
+  ctx.fillRect(x - 8, top - 26, 52, barHeight + 38);
+  for (let k = 0; k < barHeight; k++) {
+    ctx.fillStyle = color(1 - k / barHeight);
+    ctx.fillRect(x, top + k, 10, 1.5);
+  }
+  ctx.fillStyle = '#fff';
+  ctx.font = "11px 'Inter Variable', system-ui, sans-serif";
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('лк', x, top - 14);
+  for (let k = 0; k <= 4; k++) {
+    ctx.fillText(formatLux((scaleMax * (4 - k)) / 4).replace(/,0+$/, ''), x + 13, top + (barHeight * k) / 4);
+  }
+}
+
+/** Index of the luminaire or mast under the cursor, aim crosses first. */
+export function hitTest(scene: PlanScene, view: View, w: number, h: number, px: number, py: number) {
+  const near = (p: Vec3 | [number, number], radius: number) => {
+    const [x, y] = toScreen(view, w, h, p[0], p[1]);
+    return Math.hypot(x - px, y - py) <= radius;
+  };
+  const aimed = scene.masts.filter((m) => scene.show.aims || m.id === scene.selectedMast);
+  const crosses = aimed.flatMap((m) => m.lums).sort((a, b) => Number(b.id === scene.selectedLum) - Number(a.id === scene.selectedLum));
+  for (const lum of crosses) {
+    const target = aimPoint(lum.pos, lum.rot, scene.ground);
+    if (target && near(target, 9)) return { kind: 'aim' as const, lum: lum.id, mast: lum.poleId };
+  }
+  for (const mast of scene.masts) if (near([mast.x, mast.y], 13)) return { kind: 'mast' as const, mast: mast.id };
+  return null;
+}

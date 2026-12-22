@@ -1,0 +1,49 @@
+{
+  "note": "Готовые модели, которые уже лежат в программе. Условия использования и указание авторства — в CREDITS.md рядом с файлами; они попадают в отчёт вместе с моделью.",
+  "sets": [
+    {
+      "title": "Город вокруг площадки",
+      "licence": "CC0",
+      "credit": "Kenney (https://kenney.nl), CC0",
+      "models": [
+        {
+          "file": "kenney-building-small-c.glb",
+          "name": "Здание, два этажа",
+          "scale": 12,
+          "size": "12 × 21 × 12 м"
+        },
+        {
+          "file": "kenney-building-small-a.glb",
+          "name": "Здание, один этаж",
+          "scale": 12,
+          "size": "12 × 11,4 × 12 м"
+        },
+        {
+          "file": "kenney-grass-trees-tall.glb",
+          "name": "Деревья, высокие",
+          "scale": 10,
+          "size": "10,7 × 7,6 × 10,1 м"
+        },
+        {
+          "file": "kenney-grass-trees.glb",
+          "name": "Кусты и деревья",
+          "scale": 8,
+          "size": "8 × 5,1 × 8 м"
+        },
+        {
+          "file": "kenney-road-straight.glb",
+          "name": "Проезд",
+          "scale": 10,
+          "size": "10 × 0,5 × 10 м"
+        },
+        {
+          "file": "kenney-pavement.glb",
+          "name": "Площадка",
+          "scale": 10,
+          "size": "10 × 0,6 × 10 м"
+        }
+      ],
+      "id": "kenney"
+    }
+  ]
+}

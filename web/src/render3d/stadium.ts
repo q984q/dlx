@@ -1,0 +1,1278 @@
+/**
+ * The pitch at night in 3D. The brightness of the ground is the calculated illuminance (a light
+ * map built by the same code as the numbers), so dark corners and hot spots are where the project
+ * puts them. Poles, headframes and beams are schematic.
+ */
+import * as THREE from 'three';
+import { beamAngle } from '../calc/beam';
+import { createEvaluator, gridPoints } from '../calc/illuminance';
+import { alongTouchline, blockerFor, CANOPY_THICKNESS, sideSign, standDepth, standTop } from '../calc/occlusion';
+import { aimPoint } from '../calc/orientation';
+import type { Area, Building, Decor, Grid, Project, Shell, Stand } from '../model';
+import { groundHeight, masts as mastsOf, type Mast } from '../project/edit';
+import { pitchFrame } from '../project/frame';
+import { short } from '../render/colormap';
+import { shellTopAt } from '../dlx/acis';
+import { standCorners } from '../render/drawPlan';
+import { type Land, glowTexture, grainTexture, labelSprite, paintGround, paintRoom, rampTexture, random, runOff, skyTexture } from './textures';
+import { isSurface, type SurfaceKind, surfaceOf } from './surfaces';
+
+/** Where the walking person stands and looks. */
+export interface PersonView {
+  x: number;
+  y: number;
+  /** View direction in plan, degrees from +X towards +Y. */
+  azimuth: number;
+  /** Above the horizon, degrees. */
+  pitch: number;
+  ground?: number;
+  /** Stature of the figure, m: a child on the pitch is not an adult. */
+  height?: number;
+}
+
+export interface StadiumView {
+  mode: 'photo' | 'lux';
+  scaleMax: number;
+  beams: boolean;
+  aims: boolean;
+  labels: boolean;
+  selectedMast?: number;
+  selectedLum?: number;
+  /** Calculation surface that the false colours cover. */
+  grid?: Grid;
+  /**
+   * In a room: show the floor under the light instead of the working plane. Walking inside needs
+   * it, because the plane would cut the person at 0,8 m.
+   */
+  floorSurface?: boolean;
+}
+
+export type CameraPreset = 'overview' | 'stand' | 'player' | 'top';
+
+/** `labels`: keep room for the name tags; the rest are free margins as fractions of half the picture. */
+export interface Framing {
+  labels?: boolean;
+  side?: number;
+  top?: number;
+  bottom?: number;
+}
+
+const vertexShader = /* glsl */ `
+  varying vec2 vUv;
+  varying vec2 vWorld;
+  #include <fog_pars_vertex>
+  void main() {
+    vUv = uv;
+    vWorld = (modelMatrix * vec4(position, 1.0)).xy;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const fragmentShader = /* glsl */ `
+  uniform sampler2D albedo;
+  uniform sampler2D light;
+  uniform sampler2D ramp;
+  uniform sampler2D grain;
+  uniform float exposure;
+  uniform float scaleMax;
+  uniform float falseColour;
+  uniform vec2 gridCentre;
+  uniform vec2 gridAx;
+  uniform vec2 gridAy;
+  uniform vec2 gridHalf;
+  varying vec2 vUv;
+  varying vec2 vWorld;
+  #include <fog_pars_fragment>
+  void main() {
+    vec3 surface = texture2D(albedo, vUv).rgb;
+    float lux = texture2D(light, vUv).r;
+    // Grain and faint patches on the grass only; lines and paving stay even.
+    if (surface.g > surface.r * 1.5) {
+      surface *= 0.74 + 0.36 * texture2D(grain, vWorld / 9.0).r + 0.16 * texture2D(grain, vWorld / 70.0).g;
+    }
+    // Camera-like response: night-sky fill plus the calculated light with a soft shoulder.
+    float e = lux * exposure;
+    vec3 lit = surface * (vec3(0.05, 0.07, 0.12) + vec3(1.0, 0.965, 0.91) * e * 1.55);
+    vec3 colour = lit * (1.0 + lit / 3.0) / (1.0 + lit);
+    if (falseColour > 0.5) {
+      vec2 d = vWorld - gridCentre;
+      if (abs(dot(d, gridAx)) <= gridHalf.x && abs(dot(d, gridAy)) <= gridHalf.y) {
+        vec3 heat = texture2D(ramp, vec2(clamp(lux / scaleMax, 0.0, 1.0), 0.5)).rgb;
+        float line = smoothstep(0.55, 0.8, surface.r);
+        colour = mix(heat, vec3(0.85), line * 0.55);
+      } else {
+        colour *= 0.3;
+      }
+    }
+    gl_FragColor = vec4(colour, 1.0);
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+interface Glow {
+  sprite: THREE.Sprite;
+  aim: THREE.Vector3;
+  halo?: boolean;
+}
+
+interface Ground {
+  key: string;
+  /** The surface the ground was painted with, so a texture that arrives late can repaint it. */
+  painting: { field: Area; land: Land; surface: SurfaceKind; sport?: string; room?: boolean };
+  land: Land;
+  nx: number;
+  ny: number;
+  evaluate: ReturnType<typeof createEvaluator>;
+  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+}
+
+export class Stadium {
+  readonly scene = new THREE.Scene();
+  private ground?: Ground;
+  private readonly objects = new THREE.Group();
+  private glows: Glow[] = [];
+  /** Walls of an enclosed court, each with its own materials so the near one can be faded. */
+  private faces: WallFace[] = [];
+  private person?: THREE.Group;
+  private shadow?: THREE.Group;
+  private decor?: THREE.Group;
+  /** Phase of the walk cycle and how wide the legs swing, so the figure does not slide. */
+  private walkPhase = 0;
+  private walkSwing = 0;
+  private walkFrom = { x: 0, y: 0 };
+  /** 1 / lux of a well-exposed surface. */
+  private exposure = 0;
+  private lit?: Project;
+  private readonly ramp = rampTexture();
+  private readonly glow = glowTexture();
+  private readonly grain = grainTexture();
+  private readonly shared: { dispose: () => void }[];
+
+  /**
+   * With `memory` the exposure is chosen once and kept there, so that edits show as brighter or
+   * darker; without it every change of the light is exposed anew.
+   */
+  constructor(private readonly memory?: { current: number }) {
+    const sky = skyTexture();
+    this.scene.background = sky;
+    this.scene.fog = new THREE.Fog('#131c33', 200, 900);
+    this.scene.add(this.objects);
+    const hemisphere = new THREE.HemisphereLight('#9db2dc', '#15181f', 1.6);
+    hemisphere.position.set(0, 0, 1);
+    const key = new THREE.DirectionalLight('#dfe8ff', 1.1);
+    key.position.set(-1, -2, 2);
+    this.scene.add(hemisphere, key);
+
+    const stars = new Float32Array(900 * 3);
+    const next = random(11);
+    for (let k = 0; k < 900; k++) {
+      const azimuth = next() * 2 * Math.PI;
+      const elevation = Math.asin(0.06 + next() * 0.94);
+      stars.set(
+        [1800 * Math.cos(elevation) * Math.cos(azimuth), 1800 * Math.cos(elevation) * Math.sin(azimuth), 1800 * Math.sin(elevation)],
+        3 * k,
+      );
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(stars, 3));
+    const starMaterial = new THREE.PointsMaterial({ color: '#cdd9ff', size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0.55, fog: false });
+    this.scene.add(new THREE.Points(starGeometry, starMaterial));
+    this.shared = [sky, this.ramp, this.glow, this.grain, starGeometry, starMaterial];
+  }
+
+  static field(project: Project): Area | undefined {
+    return project.field ?? project.grids[0];
+  }
+
+  update(project: Project, view: StadiumView) {
+    const field = Stadium.field(project);
+    if (!field) return;
+    const floor = groundHeight(project);
+    // In a room the calculation surface is the working plane, not the floor: the picture must show
+    // the same surface the norm and the report talk about. While walking, the floor takes over.
+    const level = project.room && !view.floorSurface ? project.room.plane : floor;
+    const masts = mastsOf(project);
+    this.updateGround(project, field, masts, level, floor);
+    this.updateUniforms(view, field);
+    this.build(project, field, masts, floor, view);
+  }
+
+  private updateGround(project: Project, field: Area, masts: Mast[], level: number, floor = level) {
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [
+      field.center[0] + (field.ax[0] * i * field.width + field.ay[0] * j * field.height) / 2,
+      field.center[1] + (field.ax[1] * i * field.width + field.ay[1] * j * field.height) / 2,
+    ]);
+    const seats = project.stands?.length ? standCorners(field, project.stands).flat() : [];
+    const xs = [...corners.map((c) => c[0]), ...masts.map((m) => m.x), ...seats.map((c) => c[0])];
+    const ys = [...corners.map((c) => c[1]), ...masts.map((m) => m.y), ...seats.map((c) => c[1])];
+    // A room needs no apron of grass around it — two metres is enough to see the walls.
+    const margin = project.room ? 2 : Math.max(14, Math.max(field.width, field.height) * 0.22);
+    const down = (v: number) => Math.floor(v / 10) * 10;
+    const up = (v: number) => Math.ceil(v / 10) * 10;
+    const x0 = down(Math.min(...xs) - margin);
+    const y0 = down(Math.min(...ys) - margin);
+    const land: Land = { x0, y0, width: up(Math.max(...xs) + margin) - x0, height: up(Math.max(...ys) + margin) - y0 };
+    // Coarser for very many lamps, to keep the first calculation short.
+    const cells = project.lums.length > 250 ? 150 : 200;
+    const surface = isSurface(project.surface) ? project.surface : 'grass';
+    const key = JSON.stringify([land, field.center, field.width, field.height, level, cells, project.stands ?? [], !!project.room, surface, project.sport]);
+
+    if (this.ground?.key !== key) {
+      this.disposeGround();
+      const step = Math.max(land.width, land.height) / cells;
+      const nx = Math.ceil(land.width / step);
+      const ny = Math.ceil(land.height / step);
+      const area: Area = {
+        name: '',
+        center: [land.x0 + land.width / 2, land.y0 + land.height / 2, level],
+        ax: [1, 0, 0],
+        ay: [0, 1, 0],
+        width: land.width,
+        height: land.height,
+      };
+      const material = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        fog: true,
+
+        uniforms: {
+          ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+          albedo: { value: project.room ? paintRoom(field, land, project.room && surface !== 'grass' ? surface : undefined, project.sport) : paintGround(field, land, surface, project.sport) },
+          light: { value: null },
+          ramp: { value: this.ramp },
+          grain: { value: this.grain },
+          exposure: { value: 0 },
+          scaleMax: { value: 1 },
+          falseColour: { value: 0 },
+          gridCentre: { value: new THREE.Vector2() },
+          gridAx: { value: new THREE.Vector2(1, 0) },
+          gridAy: { value: new THREE.Vector2(0, 1) },
+          gridHalf: { value: new THREE.Vector2() },
+        },
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(land.width, land.height), material);
+      mesh.position.set(area.center[0], area.center[1], level);
+      this.scene.add(mesh);
+      const apron = new THREE.Mesh(
+        new THREE.CircleGeometry(Math.max(land.width, land.height) * 7, 64),
+        new THREE.MeshBasicMaterial({ color: '#070a10' }),
+      );
+      apron.position.set(area.center[0], area.center[1], floor - 0.3);
+      apron.name = 'apron';
+      this.scene.add(apron);
+      const evaluate = createEvaluator(gridPoints(area, nx, ny, level), [0, 0, 1], blockerFor(field, project.stands, project.buildings));
+      this.ground = { key, land, nx, ny, mesh, evaluate, painting: { field, land, surface, sport: project.sport, room: !!project.room } };
+      this.lit = undefined;
+    }
+
+    if (this.lit !== project) {
+      const { evaluate, nx, ny, mesh } = this.ground!;
+      const values = evaluate(project.lums, project.types, project.maintenance);
+      const half = new Uint16Array(values.length);
+      for (let k = 0; k < values.length; k++) half[k] = THREE.DataUtils.toHalfFloat(Math.min(values[k], 60000));
+      const texture = new THREE.DataTexture(half, nx, ny, THREE.RedFormat, THREE.HalfFloatType);
+      texture.magFilter = texture.minFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      (mesh.material.uniforms.light.value as THREE.DataTexture | null)?.dispose();
+      mesh.material.uniforms.light.value = texture;
+      this.exposure = this.memory?.current || this.autoExposure(values, field);
+      if (this.memory) this.memory.current = this.exposure;
+      this.lit = project;
+    }
+  }
+
+  /**
+   * Meters on the grass, but adapts only partly (as the eye does): a pitch lit to 20 lx still looks
+   * dimmer than one lit to 2000 lx.
+   */
+  private autoExposure(values: Float64Array, field: Area): number {
+    const { land, nx, ny } = this.ground!;
+    let sum = 0;
+    let count = 0;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const dx = land.x0 + ((i + 0.5) * land.width) / nx - field.center[0];
+        const dy = land.y0 + ((j + 0.5) * land.height) / ny - field.center[1];
+        if (Math.abs(dx * field.ax[0] + dy * field.ax[1]) > field.width / 2) continue;
+        if (Math.abs(dx * field.ay[0] + dy * field.ay[1]) > field.height / 2) continue;
+        sum += values[j * nx + i];
+        count++;
+      }
+    }
+    if (!count || !sum) return 0;
+    const average = sum / count;
+    return Math.min(1.2, Math.max(0.5, (average / 500) ** 0.2)) / average;
+  }
+
+  private updateUniforms(view: StadiumView, field: Area) {
+    const u = this.ground!.mesh.material.uniforms;
+    const area = view.grid ?? field;
+    u.exposure.value = this.exposure;
+    u.scaleMax.value = view.scaleMax;
+    u.falseColour.value = view.mode === 'lux' ? 1 : 0;
+    u.gridCentre.value.set(area.center[0], area.center[1]);
+    u.gridAx.value.set(area.ax[0], area.ax[1]);
+    u.gridAy.value.set(area.ay[0], area.ay[1]);
+    u.gridHalf.value.set(area.width / 2, area.height / 2);
+  }
+
+  private build(project: Project, field: Area, masts: Mast[], level: number, view: StadiumView) {
+    disposeChildren(this.objects, this.glow);
+    this.glows = [];
+    this.faces = [];
+    if (project.room) {
+      this.buildRoom(project, level, view);
+      return;
+    }
+    const group = this.objects;
+    const steel = new THREE.MeshLambertMaterial({ color: '#8d98ab' });
+    const body = new THREE.MeshLambertMaterial({ color: '#3b4354' });
+    const face = new THREE.MeshBasicMaterial({ color: '#fff8e2', fog: false });
+    const hot = new THREE.MeshBasicMaterial({ color: '#ff7a3d', fog: false });
+    const lamp = new THREE.BoxGeometry(0.6, 0.52, 0.24);
+    const types = new Map(project.types.map((t) => [t.id, t]));
+    const spread = new Map(project.types.map((t) => [t.id, Math.max(4, Math.min(35, (beamAngle(t.photometry, 0) + beamAngle(t.photometry, 90)) / 4))]));
+    const rays: number[] = [];
+
+    for (const mast of masts) {
+      const height = mast.z - level;
+      if (project.shell && !project.shell.profile.length) {
+        // Fixed to a wall: a short bracket, no pole on the pitch.
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.12), steel);
+        bracket.rotation.z = Math.atan2(field.center[1] - mast.y, field.center[0] - mast.x);
+        bracket.position.set(mast.x, mast.y, mast.z);
+        group.add(bracket);
+      } else if (project.shell) {
+        // Under a tent the floodlights hang from the shell, not from a pole standing on the grass.
+        const top = shellTopAt(project.shell, mast.x, mast.y);
+        if (top > mast.z + 0.05) {
+          const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, top - mast.z, 6), steel);
+          cable.rotation.x = Math.PI / 2;
+          cable.position.set(mast.x, mast.y, (top + mast.z) / 2);
+          group.add(cable);
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.06), steel);
+          plate.position.set(mast.x, mast.y, top - 0.03);
+          group.add(plate);
+        }
+      } else {
+        const thick = Math.max(0.55, Math.min(1.5, height / 26));
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.17 * thick, 0.42 * thick, height + 0.3, 14), steel);
+        pole.rotation.x = Math.PI / 2;
+        pole.position.set(mast.x, mast.y, level + (height + 0.3) / 2);
+        group.add(pole);
+      }
+
+      // All luminaires of a mast share one mounting point in the project; lay them out on a
+      // headframe facing the pitch.
+      const toPitch = new THREE.Vector3(field.center[0] - mast.x, field.center[1] - mast.y, 0).normalize();
+      if (!toPitch.lengthSq()) toPitch.set(0, 1, 0);
+      const side = new THREE.Vector3(-toPitch.y, toPitch.x, 0);
+      const count = mast.lums.length;
+      const perRow = count > 40 ? Math.min(12, Math.ceil(Math.sqrt(1.8 * count))) : Math.max(1, Math.min(8, count));
+      const rows = Math.ceil(mast.lums.length / perRow);
+      for (let row = 0; row < rows; row++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(perRow * 0.74 + 0.3, 0.14, 0.14), steel);
+        bar.rotation.z = Math.atan2(side.y, side.x);
+        bar.position.set(mast.x, mast.y, mast.z - row * 0.7);
+        group.add(bar);
+      }
+
+      const facing = new THREE.Vector3();
+      const stride = Math.max(1, Math.ceil(mast.lums.length / 9));
+      mast.lums.forEach((lum, k) => {
+        const type = types.get(lum.typeId);
+        const selected = lum.id === view.selectedLum || (view.selectedLum === undefined && mast.id === view.selectedMast);
+        const [r0, r1, r2] = lum.rot.map((r) => new THREE.Vector3(...r));
+        const aim = r2.clone().negate();
+        facing.add(aim);
+        const row = Math.floor(k / perRow);
+        const inRow = row === rows - 1 ? mast.lums.length - perRow * (rows - 1) : perRow;
+        const position = new THREE.Vector3(...lum.pos)
+          .addScaledVector(side, ((k % perRow) - (inRow - 1) / 2) * 0.74)
+          .addScaledVector(toPitch, 0.3);
+        position.z -= row * 0.7;
+
+        const box = new THREE.Mesh(lamp, [body, body, body, body, body, selected ? hot : face]);
+        box.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r0, r1, r2));
+        box.position.copy(position);
+        group.add(box);
+
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: this.glow,
+            color: selected ? '#ffab76' : '#fff3d0',
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        sprite.position.copy(position).addScaledVector(aim, 0.2);
+        group.add(sprite);
+        this.glows.push({ sprite, aim });
+
+        const target = aimPoint(lum.pos, lum.rot, level + 0.05);
+        if (!target) return;
+        const end = new THREE.Vector3(...target);
+        if (view.aims || selected) rays.push(...position.toArray(), ...target);
+        if (view.beams && view.mode === 'photo' && (k % stride === 0 || lum.id === view.selectedLum)) {
+          group.add(beam(position, end, type ? spread.get(type.id)! : 12, selected ? '#ff8a4a' : '#bcd0ff', selected ? 0.16 : 0.05));
+        }
+      });
+
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: this.glow, color: '#ffe9b8', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }),
+      );
+      halo.position.set(mast.x, mast.y, mast.z - ((rows - 1) * 0.7) / 2).addScaledVector(toPitch, 1);
+      group.add(halo);
+      this.glows.push({ sprite: halo, aim: facing.normalize(), halo: true });
+
+      if (view.labels) {
+        const label = labelSprite(`М${mast.id + 1} · ${mast.lums.length} шт · ${short(height)} м`, mast.id === view.selectedMast);
+        label.position.set(mast.x, mast.y, mast.z + 2.6);
+        group.add(label);
+      }
+      if (mast.id === view.selectedMast) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 40), new THREE.MeshBasicMaterial({ color: '#ffd166' }));
+        ring.position.set(mast.x, mast.y, level + 0.06);
+        group.add(ring);
+      }
+    }
+
+    if (rays.length) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(rays, 3));
+      group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.28 })));
+    }
+    if (!project.room) group.add(goals(field, level));
+    if (project.stands?.length) group.add(grandstands(field, project.stands, level));
+    if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
+    const solid = project.buildings?.filter((b) => b.h > 0.01) ?? [];
+    if (solid.length) group.add(buildingBlocks(solid, level));
+    if (project.shell) group.add(domeShell(project.shell, level, this.faces));
+  }
+
+  /**
+   * A room is not a pitch. Four see-through walls, a ceiling, and luminaires hanging exactly where
+   * the calculation puts them: on site a metre of this model is a metre of the real room.
+   */
+  private buildRoom(project: Project, level: number, view: StadiumView) {
+    const room = project.room!;
+    const surface = isSurface(project.surface) && project.surface !== 'grass' ? project.surface : undefined;
+    const group = this.objects;
+    const types = new Map(project.types.map((t) => [t.id, t]));
+    const steel = new THREE.MeshLambertMaterial({ color: '#9aa5b8' });
+    const body = new THREE.MeshLambertMaterial({ color: '#3b4354' });
+    const face = new THREE.MeshBasicMaterial({ color: '#fff8e2', fog: false });
+    const hot = new THREE.MeshBasicMaterial({ color: '#ff7a3d', fog: false });
+    const lamp = new THREE.BoxGeometry(0.45, 0.45, 0.14);
+    const spread = new Map(
+      project.types.map((t) => [t.id, Math.max(20, Math.min(120, beamAngle(t.photometry, 0) + beamAngle(t.photometry, 90)))]),
+    );
+    const rays: number[] = [];
+
+    // Walls and ceiling are see-through, otherwise the room could only be looked at from outside.
+    const wall = new THREE.MeshLambertMaterial({ color: '#46536b', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+    const thickness = 0.15;
+    const sides: [number, number, number, number][] = [
+      [room.length + thickness, thickness, 0, -room.width / 2],
+      [room.length + thickness, thickness, 0, room.width / 2],
+      [thickness, room.width + thickness, -room.length / 2, 0],
+      [thickness, room.width + thickness, room.length / 2, 0],
+    ];
+    for (const [sx, sy, x, y] of sides) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, room.height), wall);
+      mesh.position.set(x, y, level + room.height / 2);
+      group.add(mesh);
+    }
+    // The floor itself, visible only while the calculation surface hangs above it on the working
+    // plane. A hall with the plane on the floor (ice, parquet) shows the lit floor instead: the
+    // painted surface would otherwise be covered by a flat slab.
+    if (room.plane > 0.001) {
+      const floorSlab = new THREE.Mesh(
+        new THREE.PlaneGeometry(room.length, room.width),
+        new THREE.MeshLambertMaterial({ color: surface ? surfaceOf(surface).base : '#3b4149' }),
+      );
+      floorSlab.position.set(0, 0, level + 0.004);
+      floorSlab.name = 'room-floor';
+      group.add(floorSlab);
+    }
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(room.length, room.width),
+      new THREE.MeshLambertMaterial({ color: '#59657c', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    ceiling.position.set(0, 0, level + room.height);
+    group.add(ceiling);
+
+    // The working plane: the floor is what the light falls on, this is what the norm checks.
+    const plane = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(room.length, room.width)),
+      new THREE.LineBasicMaterial({ color: '#9fd8ff', transparent: true, opacity: 0.75 }),
+    );
+    plane.position.set(0, 0, level + room.plane + 0.006);
+    group.add(plane);
+
+    for (const lum of project.lums) {
+      const type = types.get(lum.typeId);
+      const selected = lum.id === view.selectedLum || lum.poleId === view.selectedMast;
+      const [r0, r1, r2] = lum.rot.map((r) => new THREE.Vector3(...r));
+      const aim = r2.clone().negate();
+      const position = new THREE.Vector3(...lum.pos);
+      const box = new THREE.Mesh(lamp, [body, body, body, body, body, selected ? hot : face]);
+      box.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r0, r1, r2));
+      box.position.copy(position);
+      group.add(box);
+
+      // A pendant rod up to the ceiling: that is how a room luminaire is actually mounted.
+      const drop = level + room.height - position.z;
+      if (drop > 0.06) {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 6), steel);
+        rod.rotation.x = Math.PI / 2;
+        rod.position.set(position.x, position.y, position.z + drop / 2);
+        group.add(rod);
+      }
+
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: this.glow, color: selected ? '#ffab76' : '#fff3d0', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }),
+      );
+      sprite.position.copy(position).addScaledVector(aim, 0.12);
+      group.add(sprite);
+      this.glows.push({ sprite, aim });
+
+      const target = aimPoint(lum.pos, lum.rot, level + 0.02);
+      if (!target) continue;
+      const end = new THREE.Vector3(...target);
+      if (view.aims || selected) rays.push(...position.toArray(), ...target);
+      if (view.beams && view.mode === 'photo' && type) {
+        group.add(beam(position, end, spread.get(type.id) ?? 60, selected ? '#ff8a4a' : '#bcd0ff', selected ? 0.16 : 0.07));
+      }
+    }
+
+    if (rays.length) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(rays, 3));
+      group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.3 })));
+    }
+    if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
+  }
+
+  /**
+   * A person on the pitch: the eye height is 1.6 m, the figure is a simple stand-in built from
+   * boxes with a hi-vis vest, so that it reads at night from any distance.
+   */
+  setPerson(viewer: PersonView | null, firstPerson = false) {
+    if (!viewer) {
+      if (this.person) this.person.visible = false;
+      return;
+    }
+    this.person ??= personFigure();
+    if (!this.person.parent) this.scene.add(this.person);
+    this.person.visible = !firstPerson;
+    this.person.position.set(viewer.x, viewer.y, viewer.ground ?? 0);
+    // The figure is modelled 1.75 m tall; a child is scaled down with the eye height.
+    this.person.scale.setScalar(viewer.height ? viewer.height / 1.75 : 1);
+    // The figure is modelled facing +X; azimuth is measured from +X towards +Y.
+    this.person.rotation.z = (viewer.azimuth * Math.PI) / 180;
+    // Legs and arms swing with the distance covered, so walking looks like walking.
+    const moved = Math.hypot(viewer.x - this.walkFrom.x, viewer.y - this.walkFrom.y);
+    this.walkFrom = { x: viewer.x, y: viewer.y };
+    this.walkPhase += moved * 4.4;
+    this.walkSwing = moved > 0.004 ? 0.45 : Math.max(0, this.walkSwing - 0.06);
+    const limbs = this.person.userData.limbs as { legL: THREE.Object3D; legR: THREE.Object3D; armL: THREE.Object3D; armR: THREE.Object3D } | undefined;
+    if (limbs) {
+      const swing = Math.sin(this.walkPhase) * this.walkSwing;
+      limbs.legL.rotation.y = swing;
+      limbs.legR.rotation.y = -swing;
+      limbs.armL.rotation.y = -swing * 0.6;
+      limbs.armR.rotation.y = swing * 0.6;
+    }
+  }
+
+  /**
+   * Ready-made models (glTF) standing on the site: a grandstand, a floodlight tower, a screen.
+   * They are decoration with real metres: the numbers come from the photometry of the floodlights,
+   * and a model only enters the calculation as a shadow when the object is also given as a building.
+   */
+  setDecor(items: { decor: Decor; object: THREE.Object3D }[]) {
+    const group = (this.decor ??= new THREE.Group());
+    group.name = 'decor';
+    if (!group.parent) this.scene.add(group);
+    // Copies share geometry and materials with the cached source model, so they are just dropped.
+    for (const child of [...group.children]) group.remove(child);
+    for (const { decor, object } of items) {
+      const pivot = new THREE.Group();
+      // glTF is Y-up with metres; the scene is Z-up, so the model is stood on its feet first.
+      object.rotation.x = Math.PI / 2;
+      object.position.set(0, 0, 0);
+      pivot.add(object);
+      pivot.position.set(decor.x, decor.y, decor.level ?? 0);
+      pivot.rotation.z = (decor.angle * Math.PI) / 180;
+      pivot.scale.setScalar(decor.scale || 1);
+      group.add(pivot);
+    }
+  }
+
+  /**
+   * The shadow of the person on the ground: one outline per lamp that lights them, so the picture
+   * shows where the light comes from — a long shadow under a low floodlight, a pool under one
+   * straight overhead.
+   */
+  setShadow(shadows: { points: [number, number][]; strength: number }[] | null, ground = 0) {
+    const group = (this.shadow ??= new THREE.Group());
+    if (!group.parent) this.scene.add(group);
+    disposeChildren(group, this.glow);
+    if (!shadows) return;
+    shadows.forEach((s, k) => {
+      if (s.points.length < 3) return;
+      const shape = new THREE.Shape(s.points.map(([x, y]) => new THREE.Vector2(x, y)));
+      const mesh = new THREE.Mesh(
+        new THREE.ShapeGeometry(shape),
+        new THREE.MeshBasicMaterial({
+          color: '#04070d',
+          transparent: true,
+          opacity: Math.min(0.6, 0.14 + 0.5 * s.strength),
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          fog: false,
+        }),
+      );
+      mesh.position.z = ground + 0.012 + k * 0.002;
+      group.add(mesh);
+    });
+  }
+
+  /**
+   * Walls between the camera and the pitch would hide the field, so they go see-through while the
+   * far ones stay solid. Called on every camera move.
+   */
+  follow(camera: THREE.Camera) {
+    for (const face of this.faces) {
+      const outside =
+        (camera.position.x - face.at.x) * face.out.x +
+          (camera.position.y - face.at.y) * face.out.y +
+          (camera.position.z - face.at.z) * face.out.z >
+        0;
+      if (outside === face.near) continue;
+      face.near = outside;
+      // Panels and glass of a near wall go away almost entirely, its frame stays as an outline.
+      face.materials.forEach((material, k) => {
+        // Panels and glass go almost invisible, the frame of the wall stays as an outline.
+        const frame = k === 1;
+        material.transparent = outside;
+        material.opacity = outside ? (frame ? 0.35 : 0.06) : 1;
+        material.depthWrite = !outside;
+        material.needsUpdate = true;
+      });
+    }
+  }
+
+  /** Lamps glare more the closer the camera is to their beam. */
+  glare(camera: THREE.Camera) {
+    const toCamera = new THREE.Vector3();
+    for (const { sprite, aim, halo } of this.glows) {
+      toCamera.subVectors(camera.position, sprite.position).normalize();
+      const f = Math.max(0, aim.dot(toCamera));
+      sprite.material.opacity = halo ? 0.1 + 0.3 * f ** 4 : 0.16 + 0.7 * f ** 3;
+      sprite.scale.setScalar(halo ? 9 + 16 * f ** 6 : 1.3 + 2.8 * f ** 8);
+    }
+  }
+
+  /** Points the camera so that the preset's subject fits the picture. */
+  frame(camera: THREE.PerspectiveCamera, target: THREE.Vector3, preset: CameraPreset, project: Project, framing: Framing = {}) {
+    // The default top margin leaves room for the toolbar of the interactive view.
+    const { labels = true, side = 0.04, top = 0.17, bottom = 0.08 } = framing;
+    const field = Stadium.field(project);
+    if (!field) return;
+    const long = field.width >= field.height;
+    const ax = new THREE.Vector3(...(long ? field.ax : field.ay));
+    const ay = new THREE.Vector3(...(long ? field.ay : field.ax));
+    const length = Math.max(field.width, field.height);
+    const width = Math.min(field.width, field.height);
+    const masts = mastsOf(project);
+    const level = groundHeight(project);
+    if (project.room) {
+      // A room is shown as a room: fit its eight corners into the picture, no pitch margins.
+      const room = project.room;
+      target.set(level * 0 + 0, 0, level + room.height * 0.42);
+      const anchors = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([i, j]) => [
+        { p: new THREE.Vector3((i * room.length) / 2, (j * room.width) / 2, level) },
+        { p: new THREE.Vector3((i * room.length) / 2, (j * room.width) / 2, level + room.height) },
+      ]);
+      if (preset === 'player') {
+        camera.fov = 68;
+        camera.position.set(-room.length * 0.35, -room.width * 0.3, level + 1.7);
+        target.set(room.length * 0.3, room.width * 0.18, level + 1.2);
+      } else if (preset === 'top') {
+        // Straight down over the floor: the rink or the court must fit the picture whole. The tiny
+        // tilt keeps the view matrix from degenerating when the camera looks along its own up axis.
+        camera.fov = 34;
+        target.set(0, 0, level);
+        fit(camera, target, new THREE.Vector3(0, -0.01, 1).normalize(), anchors, { side, top, bottom });
+      } else {
+        camera.fov = 38;
+        const from = new THREE.Vector3(-room.length * 0.5, -(room.width * 0.8 + room.height * 0.9), room.height * 0.9);
+        fit(camera, target, from, anchors, { side, top, bottom });
+      }
+      camera.updateProjectionMatrix();
+      camera.lookAt(target);
+      return;
+    }
+    const mastHeight = masts.length ? Math.max(...masts.map((m) => m.z - level)) : length * 0.2;
+    const centre = new THREE.Vector3(field.center[0], field.center[1], level);
+    const place = (u: number, v: number, z: number) =>
+      centre.clone().addScaledVector(ax, u).addScaledVector(ay, v).setZ(level + z);
+    const reach = runOff(length);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({ p: place(i * (length / 2 + reach), j * (width / 2 + reach), 0) }));
+    // Half the width of a name tag (see labelSprite), relative to half the width of the picture.
+    const tag = () => (labels ? 0.067 / (Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) : side);
+    const tops = (which: Mast[]) => which.map((m) => ({ p: new THREE.Vector3(m.x, m.y, m.z + 3), mx: Math.max(side, tag()) }));
+    const stands = project.stands ?? [];
+    // Ready-made models stand where the project puts them, so the picture has to reach them too.
+    const decorPoints = (project.decor ?? []).flatMap((d) => [
+      { p: new THREE.Vector3(d.x, d.y, level + (d.level ?? 0)) },
+      { p: new THREE.Vector3(d.x, d.y, level + (d.level ?? 0) + 12 * (d.scale || 1)) },
+    ]);
+    const standPoints = stands.length
+      ? standCorners(field, stands).flatMap((c, k) => c.map(([x, y]) => ({ p: new THREE.Vector3(x, y, level + (stands[k].roof ?? standTop(stands[k]))) })))
+      : [];
+
+    if (preset === 'overview') {
+      // From the middle of a long side, so that no mast stands in front of the pitch.
+      camera.fov = 40;
+      const from = place(-length * 0.16, -(width * 1.34 + mastHeight), length * 0.5 + mastHeight);
+      target.copy(place(0, 0, mastHeight * 0.14));
+      const bases = masts.map((m) => ({ p: new THREE.Vector3(m.x, m.y, level) }));
+      fit(camera, target, from.sub(target), [...corners, ...bases, ...tops(masts), ...standPoints, ...decorPoints], { side, top, bottom });
+    } else if (preset === 'stand') {
+      // A seat in the stand on the near side, under its canopy; without one, a spot behind the line.
+      const near = stands.find((s, k) => {
+        const c = standCorners(field, [stands[k]])[0];
+        return alongTouchline(s) && (c[0][0] - centre.x) * ay.x + (c[0][1] - centre.y) * ay.y < 0;
+      });
+      const seat = near
+        ? { u: -length * 0.08, v: -(width / 2 + near.distance + 0.7 * standDepth(near)), z: near.front + 0.7 * near.rows * near.rise + 1.2 }
+        : { u: -length * 0.08, v: -(width / 2 + length * 0.22), z: length * 0.14 };
+      camera.position.copy(place(seat.u, seat.v, seat.z));
+      // Turn towards the middle of the masts across the pitch.
+      const far = masts
+        .map((m) => ({ m, u: (m.x - centre.x) * ax.x + (m.y - centre.y) * ax.y, v: (m.x - centre.x) * ay.x + (m.y - centre.y) * ay.y }))
+        .filter((f) => f.v >= 0);
+      const angles = far.map((f) => Math.atan2(f.u - seat.u, f.v - seat.v));
+      const ahead = width * 0.08 - seat.v;
+      const u = far.length > 1 ? seat.u + ahead * Math.tan((Math.min(...angles) + Math.max(...angles)) / 2) : 0;
+      target.copy(place(u, width * 0.08, mastHeight * 0.14));
+      // Stay in the seat and widen the lens until those masts are in the picture.
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      const toCamera = camera.matrixWorldInverse;
+      let tan = Math.tan((25 * Math.PI) / 180);
+      for (const { m: mast } of far) {
+        const p = new THREE.Vector3(mast.x, mast.y, mast.z + 3);
+        p.applyMatrix4(toCamera);
+        if (p.z < 0) tan = Math.max(tan, Math.abs(p.x) / (-p.z * camera.aspect * 0.86), p.y / (-p.z * 0.82));
+      }
+      camera.fov = Math.min(72, (Math.atan(tan) * 360) / Math.PI);
+    } else if (preset === 'player') {
+      camera.fov = 68;
+      camera.position.copy(place(-length * 0.16, -width * 0.14, 1.75));
+      target.copy(place(length * 0.4, width * 0.06, mastHeight * 0.3));
+    } else {
+      camera.fov = 36;
+      target.copy(centre);
+      // Almost straight down; the slight tilt keeps the pitch's long side horizontal.
+      const down = new THREE.Vector3(0, 0, 1).addScaledVector(ay, -0.01);
+      fit(camera, target, down, [...corners, ...tops(masts), ...standPoints, ...decorPoints], { side, top, bottom });
+    }
+    camera.updateProjectionMatrix();
+    camera.lookAt(target);
+  }
+
+  /**
+   * Repaints the ground after a texture tile has arrived. The scene is usable before that — it is
+   * painted with flat surface colours — but the picture should not stay flat once the tiles are here.
+   */
+  refreshSurfaces() {
+    const ground = this.ground;
+    if (!ground) return;
+    const { field, land, surface, sport, room } = ground.painting;
+    const material = ground.mesh.material;
+    const previous = material.uniforms.albedo.value as THREE.Texture | null;
+    material.uniforms.albedo.value = room ? paintRoom(field, land, surface, sport) : paintGround(field, land, surface, sport);
+    previous?.dispose();
+    material.needsUpdate = true;
+  }
+
+  private disposeGround() {
+    if (!this.ground) return;
+    const { mesh } = this.ground;
+    (mesh.material.uniforms.albedo.value as THREE.Texture).dispose();
+    (mesh.material.uniforms.light.value as THREE.Texture | null)?.dispose();
+    mesh.material.dispose();
+    mesh.geometry.dispose();
+    this.scene.remove(mesh);
+    const apron = this.scene.getObjectByName('apron') as THREE.Mesh | undefined;
+    if (apron) {
+      apron.geometry.dispose();
+      (apron.material as THREE.Material).dispose();
+      this.scene.remove(apron);
+    }
+    this.ground = undefined;
+  }
+
+  dispose() {
+    this.disposeGround();
+    disposeChildren(this.objects, this.glow);
+    this.shared.forEach((s) => s.dispose());
+  }
+}
+
+/**
+ * Puts the camera as close as possible along `direction` with every anchor in the picture, and
+ * slides the target to centre them. Room is kept for the toolbar above and the caption below.
+ */
+function fit(
+  camera: THREE.PerspectiveCamera,
+  target: THREE.Vector3,
+  direction: THREE.Vector3,
+  anchors: { p: THREE.Vector3; mx?: number }[],
+  { side, top, bottom }: { side: number; top: number; bottom: number },
+) {
+  const tanV = Math.tan((camera.fov * Math.PI) / 360);
+  const tanH = tanV * camera.aspect;
+  const back = direction.clone().normalize();
+  const forward = back.clone().negate();
+  const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+  const up = new THREE.Vector3().crossVectors(right, forward);
+  const q = new THREE.Vector3();
+  let distance = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    distance = 4;
+    for (const { p, mx = side } of anchors) {
+      q.subVectors(p, target);
+      const depth = q.dot(forward);
+      const x = Math.abs(q.dot(right)) / (tanH * Math.max(0.3, 1 - mx));
+      const y = q.dot(up);
+      distance = Math.max(distance, x - depth, y / (tanV * (1 - top)) - depth, -y / (tanV * (1 - bottom)) - depth);
+    }
+    if (pass === 5) break;
+    let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const { p, mx = side } of anchors) {
+      q.subVectors(p, target);
+      const z = q.dot(forward) + distance;
+      const x = q.dot(right) / (z * tanH);
+      const y = q.dot(up) / (z * tanV);
+      [x0, x1, y0, y1] = [Math.min(x0, x - mx), Math.max(x1, x + mx), Math.min(y0, y - bottom), Math.max(y1, y + top)];
+    }
+    target.addScaledVector(right, ((x0 + x1) / 2) * distance * tanH).addScaledVector(up, ((y0 + y1) / 2) * distance * tanV);
+  }
+  camera.position.copy(target).addScaledVector(back, distance);
+}
+
+/** A faint cone of light from a lamp towards its aim point. */
+function beam(from: THREE.Vector3, to: THREE.Vector3, halfAngle: number, colour: string, opacity: number) {
+  const length = from.distanceTo(to);
+  const geometry = new THREE.ConeGeometry(length * Math.tan((halfAngle * Math.PI) / 180), length, 28, 6, true);
+  geometry.translate(0, -length / 2, 0);
+  const position = geometry.getAttribute('position');
+  const colours = new Float32Array(position.count * 3);
+  const base = new THREE.Color(colour);
+  for (let k = 0; k < position.count; k++) {
+    const along = Math.min(1, -position.getY(k) / length);
+    const fade = (1 - along) ** 1.6;
+    colours.set([base.r * fade, base.g * fade, base.b * fade], 3 * k);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  );
+  mesh.position.copy(from);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize());
+  return mesh;
+}
+
+/** Goals with nets and corner flags. */
+function goals(field: Area, level: number) {
+  const group = new THREE.Group();
+  const long = field.width >= field.height;
+  const [ax, ay] = long ? [field.ax, field.ay] : [field.ay, field.ax];
+  const length = Math.max(field.width, field.height);
+  const width = Math.min(field.width, field.height);
+  const full = length >= 60;
+  const [half, height, depth] = full ? [3.66, 2.44, 2] : [1.5, 2, 1];
+  const at = (u: number, v: number, z: number) =>
+    new THREE.Vector3(field.center[0] + ax[0] * u + ay[0] * v, field.center[1] + ax[1] * u + ay[1] * v, level + z);
+  const white = new THREE.MeshBasicMaterial({ color: '#e6ecf5' });
+  const post = (a: THREE.Vector3, b: THREE.Vector3, radius: number) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), 8), white);
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    group.add(mesh);
+  };
+  const net: number[] = [];
+  const line = (a: THREE.Vector3, b: THREE.Vector3) => net.push(...a.toArray(), ...b.toArray());
+  for (const end of [-1, 1]) {
+    const front = (end * length) / 2;
+    const back = front + end * depth;
+    post(at(front, -half, 0), at(front, -half, height), 0.08);
+    post(at(front, half, 0), at(front, half, height), 0.08);
+    post(at(front, -half, height), at(front, half, height), 0.08);
+    for (let k = 0; k <= 16; k++) {
+      const v = -half + (k * 2 * half) / 16;
+      line(at(front, v, height), at(back, v, height * 0.75));
+      line(at(back, v, height * 0.75), at(back, v, 0));
+    }
+    for (let k = 0; k <= 5; k++) {
+      const z = (k * height * 0.75) / 5;
+      line(at(back, -half, z), at(back, half, z));
+      line(at(front, -half, (k * height) / 5), at(back, -half, z));
+      line(at(front, half, (k * height) / 5), at(back, half, z));
+    }
+  }
+  const flag = new THREE.MeshBasicMaterial({ color: '#ffd166', side: THREE.DoubleSide });
+  for (const u of [-1, 1]) {
+    for (const v of [-1, 1]) {
+      const corner = at((u * length) / 2, (v * width) / 2, 0);
+      const top = corner.clone().setZ(level + 1.5);
+      post(corner, top, 0.03);
+      const cloth = new THREE.BufferGeometry().setFromPoints([top, top.clone().setZ(level + 1.15), at((u * length) / 2 - u * 0.5, (v * width) / 2, 1.33)]);
+      group.add(new THREE.Mesh(cloth, flag));
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(net, 3));
+  group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#cfd8e8', transparent: true, opacity: 0.35 })));
+  return group;
+}
+
+/** Frees everything built per update; the shared glow texture stays. */
+function disposeChildren(group: THREE.Group, keep: THREE.Texture) {
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    // Sprites share one geometry inside three.js, so it is left alone.
+    if (!(o instanceof THREE.Sprite)) mesh.geometry?.dispose();
+    for (const material of [mesh.material].flat()) {
+      if (!material) continue;
+      const map = (material as THREE.SpriteMaterial).map;
+      if (map && map !== keep) map.dispose();
+      material.dispose();
+    }
+  });
+  group.clear();
+}
+
+/** Grandstands as stepped seating with a canopy: the same solids that cast the shadows. */
+function grandstands(field: Area, list: Stand[], level: number): THREE.Group {
+  const frame = pitchFrame(field);
+  const group = new THREE.Group();
+  const concrete = new THREE.MeshLambertMaterial({ color: '#596277' });
+  const seats = ['#2c4c96', '#3b62b4'].map((color) => new THREE.MeshLambertMaterial({ color, emissive: '#0c1730' }));
+  // Slightly see-through, so that the canopy of the near stand does not hide the touchline.
+  const canopy = new THREE.MeshLambertMaterial({ color: '#8b96ad', emissive: '#10162a', transparent: true, opacity: 0.62 });
+  const steel = new THREE.MeshLambertMaterial({ color: '#8d98ab' });
+  for (const s of list) {
+    const along = alongTouchline(s);
+    const [tx, ty] = along ? frame.eu : frame.ev;
+    const [ox, oy] = (along ? frame.ev : frame.eu).map((v) => v * sideSign(s));
+    const offset = (along ? frame.width : frame.length) / 2 + s.distance;
+    const angle = Math.atan2(ty, tx);
+    /** `a` along the stand, `b` back from the first row, `z` above ground. */
+    const box = (w: number, d: number, h: number, material: THREE.Material | THREE.Material[], a: number, b: number, z: number) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), material);
+      mesh.rotation.z = angle;
+      mesh.position.set(field.center[0] + tx * a + ox * (offset + b), field.center[1] + ty * a + oy * (offset + b), level + z);
+      group.add(mesh);
+    };
+    for (let row = 0; row < s.rows; row++) {
+      const height = s.front + (row + 0.5) * s.rise;
+      const top = seats[row % 2];
+      box(s.length, s.rowDepth, height, [concrete, concrete, concrete, concrete, top, concrete], 0, (row + 0.5) * s.rowDepth, height / 2);
+    }
+    if (s.roof === undefined) continue;
+    const depth = standDepth(s);
+    box(s.length, depth, CANOPY_THICKNESS, canopy, 0, depth / 2, s.roof + CANOPY_THICKNESS / 2);
+    const columns = Math.max(2, Math.round(s.length / 12) + 1);
+    for (let k = 0; k < columns; k++) {
+      box(0.25, 0.25, s.roof, steel, -s.length / 2 + 0.2 + (k * (s.length - 0.4)) / (columns - 1), depth - 0.2, s.roof / 2);
+    }
+  }
+  return group;
+}
+
+/** Buildings and other blocks from the drawing, as plain grey prisms. */
+function buildingBlocks(list: Building[], level: number): THREE.Group {
+  const group = new THREE.Group();
+  const wall = new THREE.MeshLambertMaterial({ color: '#3a4356' });
+  const top = new THREE.MeshLambertMaterial({ color: '#4b556c' });
+  for (const b of list) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.d, b.h), [wall, wall, wall, wall, top, wall]);
+    mesh.rotation.z = b.angle;
+    mesh.position.set(b.x, b.y, level + b.h / 2);
+    group.add(mesh);
+  }
+  return group;
+}
+
+/**
+ * The tent or dome the pitch stands in, lofted through the silhouette that was read from the
+ * drawing. It is drawn see-through: the point is to show the enclosure, not to hide the field.
+ */
+function domeShell(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
+  const group = new THREE.Group();
+  // Walls around a school court: straight, maybe with windows, and sometimes a lid on top.
+  if (!shell.profile.length) return walls(shell, level, faces);
+  const rings = 16;
+  const around = 72;
+  // A tent is a cushion, not an ellipse: a superellipse in plan reads much closer to the real shell.
+  const power = 2 / 3.1;
+  const shape = (t: number) => {
+    const k = Math.min(shell.profile.length - 1, Math.max(0, t * shell.profile.length - 0.5));
+    const lo = shell.profile[Math.floor(k)];
+    const hi = shell.profile[Math.min(shell.profile.length - 1, Math.ceil(k))];
+    const f = k - Math.floor(k);
+    return { a: lo.a + (hi.a - lo.a) * f, b: lo.b + (hi.b - lo.b) * f };
+  };
+  const ring = (k: number) => {
+    const t = k / rings;
+    const { a, b } = k === 0 ? { a: 1, b: 1 } : shape(t);
+    return Array.from({ length: around }, (_, i) => {
+      const angle = (i / around) * 2 * Math.PI;
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      return [
+        shell.center[0] + (shell.length / 2) * a * Math.sign(c) * Math.abs(c) ** power,
+        shell.center[1] + (shell.width / 2) * b * Math.sign(s) * Math.abs(s) ** power,
+        level + shell.ground + shell.height * t,
+      ] as [number, number, number];
+    });
+  };
+  const ringsOf = Array.from({ length: rings + 1 }, (_, k) => ring(k));
+  const position: number[] = [];
+  const index: number[] = [];
+  for (const r of ringsOf) for (const p of r) position.push(...p);
+  for (let k = 0; k < rings; k++) {
+    for (let i = 0; i < around; i++) {
+      const [a, b, c, d] = [k * around + i, k * around + ((i + 1) % around), (k + 1) * around + i, (k + 1) * around + ((i + 1) % around)];
+      index.push(a, b, c, b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  group.add(
+    new THREE.Mesh(
+      geometry,
+      new THREE.MeshLambertMaterial({ color: '#c9d8ee', emissive: '#37445a', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }),
+    ),
+  );
+  // Seams of the membrane: every other ring and a meridian every 30°, so the shape reads in 3D.
+  const seams: number[] = [];
+  for (let k = 2; k <= rings; k += 2) {
+    for (let i = 0; i < around; i++) seams.push(...ringsOf[k][i], ...ringsOf[k][(i + 1) % around]);
+  }
+  for (let i = 0; i < around; i += 6) {
+    for (let k = 0; k < rings; k++) seams.push(...ringsOf[k][i], ...ringsOf[k + 1][i]);
+  }
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute('position', new THREE.Float32BufferAttribute(seams, 3));
+  group.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: '#cddcf2', transparent: true, opacity: 0.7 })));
+  const label = labelSprite(`${shell.name} ${Math.round(shell.length)} × ${Math.round(shell.width)} м · h ${Math.round(shell.height)} м`);
+  label.position.set(shell.center[0], shell.center[1] - shell.width / 2 - 2, level + shell.ground + 1.5);
+  group.add(label);
+  return group;
+}
+
+/**
+ * Straight walls on four sides: panels between posts, a top rail, a band of windows and, if the
+ * court is covered, a lid. Each face keeps its own materials so that the one between the camera and
+ * the pitch can be faded — otherwise the walls would hide the very thing they enclose.
+ */
+interface WallFace {
+  /** Outward normal, so that we know whether the camera stands outside this wall (or above the lid). */
+  out: THREE.Vector3;
+  at: THREE.Vector3;
+  materials: THREE.MeshLambertMaterial[];
+  near: boolean;
+}
+
+function walls(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
+  const group = new THREE.Group();
+  const [cx, cy] = shell.center;
+  const base = level + shell.ground;
+  const top = base + shell.height;
+  const [a, b] = [shell.length / 2, shell.width / 2];
+  // Profiled sheeting or a fence panel: grey-blue, a little self-lit so it never goes black.
+  // Under floodlight the inside of a wall is warm and fairly bright; the self-light keeps it
+  // from going black where the lamps do not reach.
+  const shade = () => new THREE.MeshLambertMaterial({ color: '#95908a', emissive: '#342a1f', side: THREE.DoubleSide });
+  const trim = () => new THREE.MeshLambertMaterial({ color: '#5f5a52', emissive: '#1d1913', side: THREE.DoubleSide });
+  const glass = () => new THREE.MeshLambertMaterial({ color: '#b7d0ea', emissive: '#2b3a4e', transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+
+  /** One wall: panels, posts, rails and the window band, all sharing its own materials. */
+  const face = (out: THREE.Vector3, at: THREE.Vector3, along: THREE.Vector2, half: number) => {
+    const panel = shade();
+    const post = trim();
+    const window = glass();
+    const group_ = new THREE.Group();
+    const angle = Math.atan2(along.y, along.x);
+    const place = (mesh: THREE.Mesh, u: number, z: number) => {
+      mesh.position.set(at.x + along.x * u, at.y + along.y * u, z);
+      mesh.rotation.z = angle;
+      group_.add(mesh);
+    };
+    // The panel itself, with a window band cut into it.
+    const glass_ = Math.min(0.85, Math.max(0, shell.glazing ?? 0));
+    const bandH = shell.height * glass_;
+    const sill = base + Math.max(0.4, (shell.height - bandH) / 2);
+    if (bandH > 0.2) {
+      const lower = sill - base;
+      const upper = shell.height - bandH - lower;
+      if (lower > 0.05) place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.06, lower), panel), 0, base + lower / 2);
+      if (upper > 0.05) place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.06, upper), panel), 0, top - upper / 2);
+      place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.04, bandH), window), 0, sill + bandH / 2);
+    } else {
+      place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.06, shell.height), panel), 0, base + shell.height / 2);
+    }
+    // Posts every ~2.5 m and the rails top and bottom: the wall reads as a built thing.
+    const posts = Math.max(2, Math.round((half * 2) / 2.5));
+    for (let k = 0; k <= posts; k++) {
+      place(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, shell.height), post), -half + (k * half * 2) / posts, base + shell.height / 2);
+    }
+    place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.14, 0.1), post), 0, top - 0.05);
+    place(new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.14, 0.1), post), 0, base + 0.05);
+    group.add(group_);
+    faces.push({ out, at, materials: [panel, post, window], near: false });
+  };
+
+  face(new THREE.Vector3(0, -1, 0), new THREE.Vector3(cx, cy - b, base + shell.height / 2), new THREE.Vector2(1, 0), a);
+  face(new THREE.Vector3(0, 1, 0), new THREE.Vector3(cx, cy + b, base + shell.height / 2), new THREE.Vector2(1, 0), a);
+  face(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(cx - a, cy, base + shell.height / 2), new THREE.Vector2(0, 1), b);
+  face(new THREE.Vector3(1, 0, 0), new THREE.Vector3(cx + a, cy, base + shell.height / 2), new THREE.Vector2(0, 1), b);
+
+  if (shell.roof && shell.roof !== 'open') {
+    // The lid goes see-through as soon as the camera looks down from above it.
+    const material = shade();
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(shell.length, shell.width, 0.1), material);
+    lid.position.set(cx, cy, top + 0.05);
+    group.add(lid);
+    faces.push({ out: new THREE.Vector3(0, 0, 1), at: new THREE.Vector3(cx, cy, top + 0.05), materials: [material], near: false });
+  }
+  const label = labelSprite(`${shell.name} h ${Math.round(shell.height)} м${shell.glazing ? ` · окна ${Math.round(shell.glazing * 100)} %` : ''}`);
+  label.position.set(cx, cy - b - 2, base + 1.5);
+  group.add(label);
+  return group;
+}
+
+/** A stand-in person, 1.75 m tall, feet at the origin, facing +X. */
+function personFigure(): THREE.Group {
+  const group = new THREE.Group();
+  const vest = new THREE.MeshLambertMaterial({ color: '#f5b13d', emissive: '#6b4708' });
+  const shirt = new THREE.MeshLambertMaterial({ color: '#66748a', emissive: '#1d2430' });
+  const trousers = new THREE.MeshLambertMaterial({ color: '#2a3242', emissive: '#141a24' });
+  const skin = new THREE.MeshLambertMaterial({ color: '#e2b58d', emissive: '#6a4326' });
+  const boot = new THREE.MeshLambertMaterial({ color: '#16191f' });
+  const part = (sx: number, sy: number, sz: number, x: number, y: number, z: number, material: THREE.Material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), material);
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+    return mesh;
+  };
+  // Legs and arms hang from the hip and the shoulder, so they can swing while walking.
+  const legs: THREE.Group[] = [];
+  const arms: THREE.Group[] = [];
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(0, side * 0.1, 0.86);
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.82), trousers);
+    thigh.position.set(0, 0, -0.41);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.09), boot);
+    shoe.position.set(0.05, 0, -0.815);
+    leg.add(thigh, shoe);
+    group.add(leg);
+    legs.push(leg);
+    const arm = new THREE.Group();
+    arm.position.set(0, side * 0.235, 1.36);
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.56), shirt);
+    sleeve.position.set(0, 0, -0.28);
+    arm.add(sleeve);
+    group.add(arm);
+    arms.push(arm);
+  }
+  group.userData.limbs = { legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1] };
+  // Hi-vis vest over the shirt, with a reflective band.
+  part(0.22, 0.34, 0.58, 0, 0, 1.18, vest);
+  part(0.24, 0.36, 0.05, 0, 0, 1.2, new THREE.MeshLambertMaterial({ color: '#e8eef7', emissive: '#2b323c' }));
+  // Head, and a cap with a peak, so the figure reads as a person from behind.
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), skin);
+  head.position.set(0, 0, 1.61);
+  group.add(head);
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.112, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshLambertMaterial({ color: '#1f2733' }),
+  );
+  cap.position.set(0, 0, 1.63);
+  group.add(cap);
+  part(0.1, 0.17, 0.015, 0.09, 0, 1.625, new THREE.MeshLambertMaterial({ color: '#1b222c' }));
+  // A soft disc under the feet so the person does not float in the dark.
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.26 }));
+  disc.position.set(0, 0, 0.01);
+  group.add(disc);
+  return group;
+}
+
+/** The imported drawing as thin lines just above the ground. */
+function drawingLines(lines: number[], level: number): THREE.LineSegments {
+  const points: number[] = [];
+  for (let k = 0; k < lines.length; k += 4) points.push(lines[k], lines[k + 1], level + 0.08, lines[k + 2], lines[k + 3], level + 0.08);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#aac0ee', transparent: true, opacity: 0.45 }));
+}
+
+/** Whether a mast on the near side stands right between the stand preset and the pitch. */
+export function standIsBlocked(project: Project): boolean {
+  const field = Stadium.field(project);
+  if (!field) return false;
+  const long = field.width >= field.height;
+  const ax = long ? field.ax : field.ay;
+  const ay = long ? field.ay : field.ax;
+  const length = Math.max(field.width, field.height);
+  return mastsOf(project).some((m) => {
+    const dx = m.x - field.center[0];
+    const dy = m.y - field.center[1];
+    return dx * ay[0] + dy * ay[1] < 0 && Math.abs(dx * ax[0] + dy * ax[1]) < 0.2 * length;
+  });
+}
+
+export interface Shot {
+  preset: CameraPreset;
+  width: number;
+  height: number;
+  labels: boolean;
+}
+
+/** Still pictures of the stadium at night, as JPEG data URLs, for the report. */
+export function renderStills(project: Project, shots: Shot[]): string[] {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const stadium = new Stadium();
+  const camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
+  camera.up.set(0, 0, 1);
+  const target = new THREE.Vector3();
+  const out = shots.map(({ preset, width, height, labels }) => {
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    stadium.update(project, { mode: 'photo', scaleMax: 1, beams: preset !== 'top', aims: false, labels });
+    stadium.frame(camera, target, preset, project, { labels, top: 0.07, bottom: 0.05 });
+    stadium.follow(camera);
+    stadium.glare(camera);
+    renderer.render(stadium.scene, camera);
+    return renderer.domElement.toDataURL('image/jpeg', 0.92);
+  });
+  stadium.dispose();
+  renderer.dispose();
+  renderer.forceContextLoss();
+  return out;
+}

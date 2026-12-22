@@ -1,0 +1,172 @@
+/** Immutable editing operations. Untouched luminaires keep their identity (and cached results). */
+import { aimAt, aimPoint, orientationOf, rotationFrom } from '../calc/orientation';
+import type { Area, Grid, LumType, Luminaire, Project, Vec3 } from '../model';
+import { fieldOf, pitchFrame, plainField } from './frame';
+
+export interface Mast {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  lums: Luminaire[];
+}
+
+export function masts(project: Project): Mast[] {
+  const groups = new Map<number, Luminaire[]>();
+  for (const l of project.lums) (groups.get(l.poleId) ?? groups.set(l.poleId, []).get(l.poleId)!).push(l);
+  return [...groups]
+    .sort(([a], [b]) => a - b)
+    .map(([id, lums]) => ({
+      id,
+      x: lums.reduce((s, l) => s + l.pos[0], 0) / lums.length,
+      y: lums.reduce((s, l) => s + l.pos[1], 0) / lums.length,
+      z: Math.max(...lums.map((l) => l.pos[2])),
+      lums,
+    }));
+}
+
+const nextId = (project: Project) => project.lums.reduce((n, l) => Math.max(n, l.id + 1), 0);
+const nextPole = (project: Project) => project.lums.reduce((n, l) => Math.max(n, l.poleId + 1), 0);
+export const groundHeight = (project: Project) => project.field?.center[2] ?? 0;
+
+const mapLums = (project: Project, fn: (l: Luminaire) => Luminaire): Project => ({ ...project, lums: project.lums.map(fn) });
+
+export function aimLum(project: Project, id: number, x: number, y: number): Project {
+  const z = groundHeight(project);
+  return mapLums(project, (l) => (l.id === id ? { ...l, rot: aimAt(l.pos, l.rot, [x, y, z]) } : l));
+}
+
+/** Moves a mast, re-aiming its luminaires so that every aim point stays where it was. */
+export function moveMast(project: Project, poleId: number, to: { x?: number; y?: number; z?: number }): Project {
+  const mast = masts(project).find((m) => m.id === poleId);
+  if (!mast) return project;
+  const d: Vec3 = [(to.x ?? mast.x) - mast.x, (to.y ?? mast.y) - mast.y, (to.z ?? mast.z) - mast.z];
+  const ground = groundHeight(project);
+  return mapLums(project, (l) => {
+    if (l.poleId !== poleId) return l;
+    const pos: Vec3 = [l.pos[0] + d[0], l.pos[1] + d[1], l.pos[2] + d[2]];
+    const target = aimPoint(l.pos, l.rot, ground);
+    return { ...l, pos, rot: target ? aimAt(pos, l.rot, target) : l.rot };
+  });
+}
+
+export function setType(project: Project, id: number, type: LumType): Project {
+  return mapLums(project, (l) => (l.id === id ? { ...l, typeId: type.id, flux: type.flux, power: type.power, factor: 1 } : l));
+}
+
+export function setMastType(project: Project, poleId: number, type: LumType): Project {
+  return mapLums(project, (l) => (l.poleId === poleId ? { ...l, typeId: type.id, flux: type.flux, power: type.power, factor: 1 } : l));
+}
+
+export function removeLum(project: Project, id: number): Project {
+  return { ...project, lums: project.lums.filter((l) => l.id !== id) };
+}
+
+export function addLum(project: Project, poleId: number): Project {
+  const mine = project.lums.filter((l) => l.poleId === poleId);
+  const last = mine[mine.length - 1];
+  if (!last) return project;
+  return { ...project, lums: [...project.lums, { ...last, id: nextId(project) }] };
+}
+
+export function removeMast(project: Project, poleId: number): Project {
+  return { ...project, lums: project.lums.filter((l) => l.poleId !== poleId) };
+}
+
+export function duplicateMast(project: Project, poleId: number): { project: Project; poleId: number } {
+  const mine = project.lums.filter((l) => l.poleId === poleId);
+  const pole = nextPole(project);
+  let id = nextId(project);
+  const copies = mine.map((l): Luminaire => ({ ...l, id: id++, poleId: pole, pos: [l.pos[0] + 5, l.pos[1] + 5, l.pos[2]] }));
+  return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
+}
+
+/** A copy of a mast on the other side of the pitch: across its long axis or across the halfway line. */
+export function mirrorMast(project: Project, poleId: number, across: 'touchline' | 'halfway'): { project: Project; poleId: number } {
+  const field = fieldOf(project);
+  if (!field) return { project, poleId };
+  const frame = pitchFrame(field);
+  const flip = (x: number, y: number): [number, number] => {
+    const [u, v] = frame.local(x, y);
+    return across === 'touchline' ? frame.world(u, -v) : frame.world(-u, v);
+  };
+  const pole = nextPole(project);
+  let id = nextId(project);
+  const copies = project.lums
+    .filter((l) => l.poleId === poleId)
+    .map((l): Luminaire => {
+      const pos: Vec3 = [...flip(l.pos[0], l.pos[1]), l.pos[2]];
+      const target = aimPoint(l.pos, l.rot, frame.ground);
+      const rot = target ? aimAt(pos, l.rot, [...flip(target[0], target[1]), frame.ground]) : l.rot;
+      // Mirroring also reverses the luminaire's turn about its own axis.
+      const aim = orientationOf(rot);
+      return { ...l, id: id++, poleId: pole, pos, rot: rotationFrom({ ...aim, spin: -orientationOf(l.rot).spin }) };
+    });
+  return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
+}
+
+export function addMast(project: Project, x: number, y: number, z: number, type: LumType, count: number) {
+  const poleId = nextPole(project);
+  const id = nextId(project);
+  const rot = rotationFrom({ azimuth: 0, tilt: 45, spin: 0 });
+  const lums: Luminaire[] = Array.from({ length: count }, (_, k) => ({
+    id: id + k,
+    poleId,
+    typeId: type.id,
+    pos: [x, y, z],
+    rot,
+    flux: type.flux,
+    power: type.power,
+    factor: 1,
+  }));
+  const added = { ...project, lums: [...project.lums, ...lums] };
+  return { project: spreadAims(added, poleId), poleId };
+}
+
+/** Spreads a mast's aim points evenly over the half (or quarter) of the field nearest to it. */
+export function spreadAims(project: Project, poleId: number): Project {
+  const area: Area | undefined = project.field ?? project.grids[0];
+  const mast = masts(project).find((m) => m.id === poleId);
+  if (!area || !mast) return project;
+  const dx = mast.x - area.center[0];
+  const dy = mast.y - area.center[1];
+  const local = (axis: Vec3) => dx * axis[0] + dy * axis[1];
+  const half = (pos: number, size: number) => ({ c: Math.max(-size / 4, Math.min(size / 4, pos)), w: size / 2 });
+  const u = half(local(area.ax), area.width);
+  const v = half(local(area.ay), area.height);
+  const n = mast.lums.length;
+  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * u.w) / v.w))));
+  const rows = Math.ceil(n / cols);
+  const z = groundHeight(project);
+  const targets = new Map<number, Vec3>();
+  mast.lums.forEach((l, k) => {
+    const row = Math.floor(k / cols);
+    const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
+    const pu = u.c + (((k % cols) + 0.5) / inRow - 0.5) * u.w;
+    const pv = v.c + ((row + 0.5) / rows - 0.5) * v.w;
+    targets.set(l.id, [
+      area.center[0] + area.ax[0] * pu + area.ay[0] * pv,
+      area.center[1] + area.ax[1] * pu + area.ay[1] * pv,
+      z,
+    ]);
+  });
+  return mapLums(project, (l) => {
+    const t = targets.get(l.id);
+    return t ? { ...l, rot: aimAt(l.pos, l.rot, t) } : l;
+  });
+}
+
+/** The number of calculation points EN 12193 asks for along each side: 21 × 13 on a 105 × 68 pitch. */
+export function gridSize(length: number, width: number): [number, number] {
+  const step = 0.2 * 5 ** Math.log10(Math.max(length, width));
+  const odd = (v: number) => Math.max(5, 2 * Math.round((v - 1) / 2) + 1);
+  return [odd(length / step), odd(width / step)];
+}
+
+/** An empty football pitch centred on the origin with its calculation grid. */
+export function newProject(length: number, width: number, types: LumType[]): Project {
+  const area = plainField(length, width);
+  const [nx, ny] = gridSize(length, width);
+  const grid: Grid = { ...area, id: 'g0', name: 'Расчётный растр (PA)', nx, ny };
+  return { format: 'dlx-web/1', name: 'Новый проект', source: '', maintenance: 0.8, types, lums: [], grids: [grid], field: area, warnings: [] };
+}

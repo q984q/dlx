@@ -1,0 +1,179 @@
+import { Grid2x2, Lightbulb, Rows3, Trash2 } from 'lucide-react';
+import { useMemo } from 'react';
+import { ROOM_STANDARDS } from '../calc/standards';
+import { TYPICAL } from '../design/library';
+import { roomIndex, roomLight } from '../calc/indoor';
+import { fmt, formatLux } from '../render/colormap';
+import type { Project, Room } from '../model';
+import { placeLuminaires, usualPlacement } from '../project/room';
+import { NumberField } from './NumberField';
+import { useState } from 'react';
+
+interface Props {
+  project: Project;
+  /** Average illuminance on the working plane, when it is calculated. */
+  filled?: number | null;
+  /** The level the chosen norm asks for, lx. */
+  need?: { avg: number } | null;
+  /** The norm the project is checked against, for the hint about room norms. */
+  standard: string;
+  apply: (fn: (p: Project) => Project) => void;
+}
+
+/** Room dimensions, surfaces and the rows of luminaires hung from its ceiling. */
+export default function RoomCard({ project, standard, filled, need, apply }: Props) {
+  const room = project.room;
+  const light = useMemo(() => (room ? roomLight(project, room) : null), [project, room]);
+  const [place, setPlace] = useState<{ cols: number; rows: number; height: number } | null>(null);
+  const [pick, setPick] = useState('');
+  const types = project.types;
+  const own = project.types.filter((t) => project.lums.some((l) => l.typeId === t.id));
+  const catalogue = [...project.types, ...TYPICAL.filter((t) => !project.types.some((p) => p.id === t.id))];
+  // Ceiling luminaires by default: a room is lit by downlights, not by a pitch floodlight.
+  const indoor = types.find((t) => t.id.startsWith('indoor-'));
+  const type = catalogue.find((t) => t.id === pick) ?? own[own.length - 1] ?? indoor ?? types[types.length - 1];
+  const usual = room && type ? usualPlacement(room, type) : null;
+  const placed = project.lums.length;
+  const cols = place?.cols ?? usual?.cols ?? 3;
+  const rows = place?.rows ?? usual?.rows ?? 2;
+  const height = place?.height ?? usual?.height ?? 2.8;
+  const power = project.lums.reduce((s, l) => s + l.power, 0) / 1000;
+
+  if (!room) return null;
+
+  const setRoom = (patch: Partial<Room>) => apply((p) => ({ ...p, room: { ...p.room!, ...patch } }));
+  const resize = (patch: Partial<Room>) =>
+    apply((p) => {
+      const next = { ...p.room!, ...patch };
+      // The grid follows the dimensions; the luminaires stay, so the calculation is honest.
+      return {
+        ...p,
+        room: next,
+        field: p.field && { ...p.field, width: next.length, height: next.width },
+        grids: p.grids.map((g) => ({
+          ...g,
+          width: next.length,
+          height: next.width,
+          center: [0, 0, next.plane],
+        })),
+      };
+    });
+
+  const spread = () => {
+    if (!type) return;
+    apply((p) => placeLuminaires(p, p.room!, { cols, rows, height, type, tilt: 0 }));
+    // Keep what was just placed in the fields, so the next step starts from it.
+    setPlace({ cols, rows, height });
+    setPick(type.id);
+  };
+
+  return (
+    <section className="card">
+      <h3>
+        <Rows3 size={15} /> Помещение
+      </h3>
+      <div className="grid-2">
+        <NumberField label="Длина" value={room.length} min={2} max={200} step={0.5} digits={1} onCommit={(v) => resize({ length: v })} />
+        <NumberField label="Ширина" value={room.width} min={2} max={200} step={0.5} digits={1} onCommit={(v) => resize({ width: v })} />
+        <NumberField label="Высота" value={room.height} min={2} max={30} step={0.1} digits={1} onCommit={(v) => resize({ height: v })} />
+        <NumberField label="РП, м" value={room.plane} min={0} max={2} step={0.1} digits={2} onCommit={(v) => resize({ plane: v })} />
+      </div>
+      <div className="grid-2">
+        <NumberField label="ρ пот., %" value={room.ceiling * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ ceiling: v / 100 })} />
+        <NumberField label="ρ стен, %" value={room.walls * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ walls: v / 100 })} />
+        <NumberField label="ρ пола, %" value={room.floor * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ floor: v / 100 })} />
+        <div className="metric">
+          <span>Индекс помещения</span>
+          <b>{fmt(roomIndex(room), 2)}</b>
+        </div>
+      </div>
+      {!ROOM_STANDARDS.some((s) => s.id === standard) && (
+        <p className="muted small">
+          Норма выбирается ниже, в «Проверке по норме»; для помещения подойдут «Помещения: …» —
+          они стоят первыми в списке.
+        </p>
+      )}
+
+      <h4 className="sub">Свет и его источники</h4>
+      <div className="metrics">
+        <div className="metric">
+          <span>Отражённый свет, лк</span>
+          <b>{light ? formatLux(light.indirect) : '—'}</b>
+        </div>
+        <div className="metric">
+          <span>На пол прямой</span>
+          <b>{light ? `${formatLux(light.floor)} лк` : '—'}</b>
+        </div>
+        <div className="metric">
+          <span>На стены</span>
+          <b>{light ? `${formatLux(light.walls)} лк` : '—'}</b>
+        </div>
+        <div className="metric">
+          <span>На потолок</span>
+          <b>{light ? `${formatLux(light.ceiling)} лк` : '—'}</b>
+        </div>
+        <div className="metric">
+          <span>На пол / поток</span>
+          <b>{light ? `${fmt(light.utilization * 100, 0)} %` : '—'}</b>
+        </div>
+      </div>
+      <p className="muted small">
+        Отражённый свет — средняя по помещению величина: поток, попавший на стены, потолок и пол,
+        распределяется по всем поверхностям и суммируется рядом отражений. Форма пятен отражённого
+        света и мебель не моделируются.
+      </p>
+
+      <h4 className="sub">
+        <Grid2x2 size={14} /> Светильники
+      </h4>
+      <div className="row spread">
+        <span className="muted small">
+          {placed ? `${placed} шт. · ${fmt(power, 1)} кВт` : 'ни одного'}
+          {type ? ` · ${type.name}` : ''}
+        </span>
+        {placed > 0 && (
+          <button className="icon" title="Убрать все светильники" onClick={() => apply((p) => ({ ...p, lums: [] }))}>
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+      <select value={type?.id ?? ''} onChange={(e) => setPick(e.target.value)} aria-label="Светильник помещения">
+        <option value="">— выберите светильник —</option>
+        {project.types.length > 0 && (
+          <optgroup label="Из проекта">
+            {project.types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} — {Math.round(t.flux).toLocaleString('ru-RU')} лм
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label="Типовые (расчётная модель, не товар)">
+          {TYPICAL.filter((t) => !project.types.some((p) => p.id === t.id)).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name} — {Math.round(t.flux).toLocaleString('ru-RU')} лм
+            </option>
+          ))}
+        </optgroup>
+      </select>
+      <div className="grid-2">
+        <NumberField label="Рядов" value={rows} min={1} max={40} step={1} digits={0} onCommit={(v) => setPlace({ cols, rows: v, height })} />
+        <NumberField label="В ряду" value={cols} min={1} max={40} step={1} digits={0} onCommit={(v) => setPlace({ cols: v, rows, height })} />
+        <NumberField label="Подвес, м" value={height} min={1} max={30} step={0.1} digits={2} onCommit={(v) => setPlace({ cols, rows, height: v })} />
+        <button className="primary" onClick={spread} disabled={!type}>
+          <Lightbulb size={15} /> Расставить
+        </button>
+      </div>
+      {need && placed > 0 && typeof filled === 'number' && filled > need.avg * 1.4 && (
+        <p className="advice">
+          Сейчас {formatLux(filled)} лк — больше нормы в {fmt(filled / need.avg, 1)} раза. Хватит примерно{' '}
+          {Math.max(1, Math.round((placed * need.avg) / filled))} шт. вместо {placed}.
+        </p>
+      )}
+      <p className="muted small">
+        Светильники ставятся рядами, потоком вниз; тип берётся последний из применённых. Дальше
+        каждый можно сдвинуть и наклонить в панели «Мачты» — там они показаны по одному.
+      </p>
+    </section>
+  );
+}
