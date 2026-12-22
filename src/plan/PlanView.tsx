@@ -71,6 +71,8 @@ export function PlanView() {
   const setCamera = (c: Camera) => setView({ key, camera: c });
 
   useEffect(() => onUnderlayImage(() => setImageTick((t) => t + 1)), []);
+  // Ушли в 3D или в отчёт — инструмент подложки больше не нужен.
+  useEffect(() => () => setState({ underlayTool: 'off', calib: [] }), []);
 
   useEffect(() => {
     void document.fonts.load("600 12px 'Sofia Sans Extra Condensed Variable'", '0лк').then(() => setFontsReady(true));
