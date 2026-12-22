@@ -3,7 +3,8 @@ import { advice } from '../core/advice';
 import { zoneOf } from '../core/zones';
 import { aimAngles, MAX_TILT } from '../core/angles';
 import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
-import type { Results } from '../core/lighting';
+import { activeGrid } from '../core/project';
+import { Solver, type Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
 import { drawPlan, fitCamera, lux, type PlanStyle } from '../plan/draw';
@@ -26,6 +27,7 @@ export default function ReportView() {
   const { norm, criteria, results } = outcome;
   const { ok, text } = verdict(criteria);
   const title = projectTitle(project, origin);
+  const shadedPoints = results.shade ? Array.from(results.shade).filter((v) => v > 0.5).length : 0;
 
   const savePlan = () => canvas.current?.toBlob((b) => b && download(`${fileBase()}, план.png`, b), 'image/png');
 
@@ -89,12 +91,18 @@ export default function ReportView() {
             <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
+            {project.stands ? <Fact label="Трибуны" value={`${project.stands.rows} рядов, отступ ${short(project.stands.gap, 0)} м`} /> : null}
+            {shadedPoints > 0 ? <Fact label="В тени трибуны" value={`${num(shadedPoints)} точек`} /> : null}
           </dl>
           <TypesTable project={project} />
         </Block>
 
         <Block title="Слепящее действие для игроков">
           <Glare results={results} norm={norm} />
+        </Block>
+
+        <Block title="Режимы и резервное освещение">
+          <Modes project={project} results={results} norm={norm} />
         </Block>
 
         <Block title="Классы и требования">
@@ -409,6 +417,69 @@ function AimingTables({ project }: { project: Project }) {
           </table>
         ))}
       </div>
+    </>
+  );
+}
+
+/** Режимы мощности и резерв: сколько остаётся света при диммировании и при отказе половины прожекторов. */
+function Modes({ project, results, norm }: { project: Project; results: Results; norm: Norm }) {
+  const reserve = useMemo(() => {
+    const keep = project.luminaires.filter((_, i) => i % 2 === 0);
+    if (keep.length === 0) return null;
+    const half = { ...project, luminaires: keep };
+    return new Solver().solve(half, activeGrid(half));
+  }, [project]);
+  const fifa = norm.grid === 'fifa';
+  const avg = fifa ? results.fifa.eh.avg : results.main.avg;
+  const mode = (share: number) => num(avg * share);
+  const reserveAvg = reserve ? (fifa ? reserve.fifa.eh.avg : reserve.main.avg) : 0;
+  const need = /КФФ/.test(norm.family) ? (norm.eh.avg ?? 0) : 0;
+  // Резерв по регламенту КФФ: 350 лк для категории 2, 800 — для 3, 900 — для 4 и 5.
+  const reserveNeed = /КФФ/.test(norm.family)
+    ? /4 и 5/.test(norm.name)
+      ? 900
+      : /Категория 3/.test(norm.name)
+        ? 800
+        : 350
+    : 0;
+  const rows = [
+    { name: 'Матч, 100 % мощности', value: num(avg), note: need ? `норма ${num(need)} лк` : 'полный поток' },
+    { name: 'Игра, 70 %', value: mode(0.7), note: 'режим «игра» регламента КФФ — от 1 000 лк' },
+    { name: 'Тренировка, 36 %', value: mode(0.36), note: 'режим «тренировка» регламента КФФ — от 500 лк' },
+    {
+      name: 'Резерв: каждый второй прожектор',
+      value: reserve ? num(reserveAvg) : '—',
+      note: reserveNeed
+        ? `нужно ${num(reserveNeed)} лк по регламенту КФФ — ${reserveAvg >= reserveNeed ? 'выполнено' : 'не выполнено'}`
+        : 'КФФ: 350 лк (кат. 2), 800 лк (кат. 3), 900 лк (кат. 4–5)',
+    },
+  ];
+  return (
+    <>
+      <table className="sheet-table is-tight">
+        <thead>
+          <tr>
+            <th scope="col">Режим</th>
+            <th scope="col">Eср, лк</th>
+            <th scope="col" className="is-text">
+              Зачем
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.name} className="is-info">
+              <th scope="row">{r.name}</th>
+              <td>{r.value}</td>
+              <td className="is-text">{r.note}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sheet-note">
+        Диммирование уменьшает поток пропорционально, поэтому освещённость считается умножением. Резерв посчитан честно: каждый второй прожектор
+        выключен и расчёт повторён — так видно, что останется при отказе части установки.
+      </p>
     </>
   );
 }

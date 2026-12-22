@@ -41,6 +41,7 @@ const plural = (n: number, forms: [string, string, string]) => {
 const lamps = (n: number) => plural(n, ['прожектор', 'прожектора', 'прожекторов']);
 const lampsGen = (n: number) => plural(n, ['прожектора', 'прожекторов', 'прожекторов']);
 const mastsWord = (n: number) => plural(n, ['мачта', 'мачты', 'мачт']);
+const pointsWord = (n: number) => plural(n, ['точка', 'точки', 'точек']);
 
 /** Раскладка мачт — чтобы понять, как поднимать установку. */
 function layoutOf(project: Project): Layout {
@@ -220,6 +221,29 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
           ? 'Поднимать мачты нельзя, поэтому сначала переведите лучи ближе к полю: при той же высоте это главный способ убрать слепящее действие.'
           : 'Подъём мачт и наклон лучей круче к полю снижают GR сильнее всего.'),
     });
+  }
+
+  // Тени от трибун: считаются по итогам расчёта, а не по геометрии.
+  if (results.shade) {
+    const shade = results.shade;
+    const n = shade.length;
+    let closed = 0;
+    let worst = 0;
+    for (let i = 0; i < n; i++) {
+      if (shade[i]! > 0.5) closed++;
+      if (shade[i]! > worst) worst = shade[i]!;
+    }
+    if (closed > 0) {
+      out.push({
+        id: 'shadow',
+        tone: 'warn',
+        title: `Тени: ${closed} ${pointsWord(closed)} поля закрыто трибуной`,
+        body:
+          `В худшей точке до поля доходит лишь ${rus((1 - worst) * 100)} % света: остальное съедает трибуна. ` +
+          'Лечится высотой опор (прожектор должен смотреть поверх кромки), переносом мачты за трибуну или прожекторами, ' +
+          'направленными в обход — наклоном к ближней части поля.',
+      });
+    }
   }
 
   // Правила расстановки опор: 5 м от поля, 25° от центра, не ниже 15 м.

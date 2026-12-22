@@ -7,6 +7,7 @@ import {
   type Project,
   type Rect,
 } from './project';
+import { obstaclesOf, visibleMask, type Obstacle } from './shadows';
 import { DEG, add, frameFromAim, scale, type Vec3 } from './vec';
 
 /** Прожектор, готовый к расчёту. */
@@ -54,8 +55,19 @@ export function verticalNormals(pitch: Rect): Normal[] {
   return pitch.l >= pitch.w ? along : [along[3]!, along[0]!, along[1]!, along[2]!];
 }
 
-/** Прибавляет к out освещённость от одного прожектора (без коэффициента эксплуатации), лк. */
-export function accumulate(e: Emitter, points: Float64Array, normals: Normal[], out: Float32Array): void {
+/**
+ * Прибавляет к out освещённость от одного прожектора (без коэффициента эксплуатации), лк.
+ * `mask` отмечает узлы, до которых свет доходит: 0 — узел закрыт конструкцией.
+ * `blocked` — куда ушла бы освещённость, если бы конструкции не было: по ней считается тень.
+ */
+export function accumulate(
+  e: Emitter,
+  points: Float64Array,
+  normals: Normal[],
+  out: Float32Array,
+  mask?: Uint8Array,
+  blocked?: Float32Array,
+): void {
   const n = points.length / 3;
   const [ox, oy, oz] = e.origin;
   const [dx, dy, dz] = e.dir;
@@ -77,10 +89,13 @@ export function accumulate(e: Emitter, points: Float64Array, normals: Normal[], 
       ) * e.klm;
     if (candela === 0) continue;
     const beam = candela / d2;
+    const hidden = mask !== undefined && mask[i] === 0;
     for (let m = 0; m < normals.length; m++) {
       const q = normals[m]!;
       const cos = -(vx * q[0] + vy * q[1] + vz * q[2]) * inv;
-      if (cos > 0) out[m * n + i]! += beam * cos;
+      if (cos <= 0) continue;
+      if (hidden) blocked![m * n + i]! += beam * cos;
+      else out[m * n + i]! += beam * cos;
     }
   }
 }
@@ -91,13 +106,18 @@ export function accumulate(e: Emitter, points: Float64Array, normals: Normal[], 
  */
 export class Field {
   readonly sum: Float64Array;
-  private readonly parts = new Map<string, { source: Luminaire; type: Photometry; values: Float32Array }>();
+  /** Освещённость, которую закрыли конструкции. Пусто, если препятствий нет. */
+  readonly blockedSum: Float64Array;
+  private readonly parts = new Map<string, { source: Luminaire; type: Photometry; values: Float32Array; blocked: Float32Array | null }>();
+  private obstacles: Obstacle[] = [];
+  private obstaclesKey = '';
 
   constructor(
     readonly points: Float64Array,
     readonly normals: Normal[],
   ) {
     this.sum = new Float64Array((points.length / 3) * normals.length);
+    this.blockedSum = new Float64Array(this.sum.length);
   }
 
   /** Возвращает true, если значения изменились. */
@@ -105,6 +125,18 @@ export class Field {
     const types = new Map(project.types.map((t) => [t.id, t]));
     const alive = new Set<string>();
     let changed = false;
+    // Трибуны могли подвинуть: тогда весь полевой расчёт пересобирается.
+    const obstacles = obstaclesOf(project);
+    const key = JSON.stringify(obstacles);
+    if (key !== this.obstaclesKey) {
+      this.obstacles = obstacles;
+      this.obstaclesKey = key;
+      this.parts.clear();
+      this.sum.fill(0);
+      this.blockedSum.fill(0);
+      changed = true;
+    }
+    const shaded = this.obstacles.length > 0;
     for (const l of project.luminaires) {
       const type = types.get(l.typeId);
       if (!type) continue;
@@ -112,25 +144,54 @@ export class Field {
       const old = this.parts.get(l.id);
       if (old && old.source === l && old.type === type) continue;
       const values = new Float32Array(this.sum.length);
-      accumulate(emitterOf(l, type), this.points, this.normals, values);
-      if (old) this.combine(old.values, -1);
+      const blocked = shaded ? new Float32Array(this.sum.length) : null;
+      const emitter = emitterOf(l, type);
+      const mask = shaded ? visibleMask(emitter.origin, this.points, this.obstacles) : undefined;
+      accumulate(emitter, this.points, this.normals, values, mask, blocked ?? undefined);
+      if (old) {
+        this.combine(old.values, -1);
+        if (old.blocked) this.combineBlocked(old.blocked, -1);
+      }
       this.combine(values, 1);
-      this.parts.set(l.id, { source: l, type, values });
+      if (blocked) this.combineBlocked(blocked, 1);
+      this.parts.set(l.id, { source: l, type, values, blocked });
       changed = true;
     }
     for (const [id, part] of this.parts) {
       if (alive.has(id)) continue;
       this.combine(part.values, -1);
+      if (part.blocked) this.combineBlocked(part.blocked, -1);
       this.parts.delete(id);
       changed = true;
     }
-    if (this.parts.size === 0) this.sum.fill(0);
+    if (this.parts.size === 0) {
+      this.sum.fill(0);
+      this.blockedSum.fill(0);
+    }
     return changed;
+  }
+
+  /** Доля света, закрытого конструкциями, в каждом узле: 0…1. */
+  shade(): Float64Array | null {
+    if (!this.obstacles.length) return null;
+    const n = this.points.length / 3;
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const open = this.sum[i]!;
+      const closed = this.blockedSum[i]!;
+      out[i] = open + closed > 0 ? closed / (open + closed) : 0;
+    }
+    return out;
   }
 
   private combine(values: Float32Array, sign: 1 | -1): void {
     const s = this.sum;
     for (let i = 0; i < s.length; i++) s[i]! += sign * values[i]!;
+  }
+
+  private combineBlocked(values: Float32Array, sign: 1 | -1): void {
+    const b = this.blockedSum;
+    for (let i = 0; i < b.length; i++) b[i]! += sign * values[i]!;
   }
 }
 
@@ -256,6 +317,8 @@ export interface Results {
   fifa: { nx: number; ny: number; planes: Float64Array[]; eh: Stats; ev: Stats[] };
   observers: Observer[];
   gr: number;
+  /** Доля света, закрытого трибунами, по точкам сетки проекта; null — препятствий нет. */
+  shade: Float64Array | null;
   /** Вт. */
   power: number;
   /** лм. */
@@ -301,6 +364,7 @@ export class Solver {
       fifa: { nx: reference.nx, ny: reference.ny, planes, eh: eh!, ev },
       observers,
       gr: observers.reduce((m, o) => Math.max(m, o.gr), 0),
+      shade: this.grid.field.shade(),
       power,
       flux,
     };

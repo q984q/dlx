@@ -164,6 +164,7 @@ function emptyResults(project: Project): Results {
     fifa: { nx: fifa.nx, ny: fifa.ny, planes: Array.from({ length: 5 }, () => new Float64Array(n)), eh: zero, ev: [zero, zero, zero, zero] },
     observers: [],
     gr: 0,
+    shade: null,
     power: project.luminaires.reduce((sum, l) => sum + (typeOf(project, l)?.power ?? 0), 0),
     flux: project.luminaires.reduce((sum, l) => sum + luminaireFlux(l, typeOf(project, l)), 0),
   };

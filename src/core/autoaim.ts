@@ -13,6 +13,7 @@ import { aimPolicy, type Norm } from './norms';
 import { gridPoints, type CalcGrid, type Luminaire, type Mast, type Project, type Rect } from './project';
 import { SCHEMES, mastSpot, type Aim, type MastSpot } from './schemes';
 import type { Photometry } from './photometry';
+import { obstaclesOf, visibleMask } from './shadows';
 import { clamp, type Vec3 } from './vec';
 
 /** Отражение относительно осей поля: [знак x, знак y]. */
@@ -156,6 +157,18 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     const pos = v.members[0]!.luminaire.pos;
     return Math.max(Math.max(0.5, pos[2] * Math.tan(tilt)), needed(pos));
   };
+  // Тени: если на объекте стоят трибуны, наводка не должна рассчитывать на закрытые точки.
+  const obstacles = obstaclesOf(project);
+  const masks = new Map<string, Uint8Array>();
+  const maskOf = (id: string, pos: Vec3): Uint8Array | undefined => {
+    if (obstacles.length === 0) return undefined;
+    let mask = masks.get(id);
+    if (!mask) {
+      mask = visibleMask(pos, points, obstacles);
+      masks.set(id, mask);
+    }
+    return mask;
+  };
   const contribution = (v: Variable, aim: readonly [number, number]): Row => {
     const light = new Float32Array(n * normals.length);
     const emitters: Emitter[] = [];
@@ -163,7 +176,7 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
       const target: Vec3 = [pitch.cx + aim[0] * m.mirror[0], pitch.cy + aim[1] * m.mirror[1], 0];
       const e = emitterOf({ ...m.luminaire, aim: target, roll: 0 }, v.type);
       emitters.push(e);
-      accumulate(e, points, normals as Normal[], light);
+      accumulate(e, points, normals as Normal[], light, maskOf(m.luminaire.id, m.luminaire.pos));
     }
     const veil = views ? veilRow(emitters, views, project.maintenance) : null;
     return { light, veil };
