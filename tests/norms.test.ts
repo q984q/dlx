@@ -40,8 +40,11 @@ describe('нормы и проверка', () => {
     }
   });
 
-  test('у вертикальных требований вес не меньше, чем у горизонтальных', () => {
-    expect(aimPolicy(NORMS.find((n) => n.id === 'kff-4')!).ev).toBeGreaterThan(0.2);
+  test('у вертикальных требований вес есть, но меньше горизонтальных', () => {
+    const kff = aimPolicy(NORMS.find((n) => n.id === 'kff-4')!);
+    expect(kff.ev).toBeGreaterThan(0);
+    expect(kff.ev).toBeLessThan(kff.avg);
+    expect(kff.ev).toBeLessThan(kff.uniformity);
     expect(aimPolicy(NORMS.find((n) => n.id === 'en-3')!).ev).toBe(0);
     expect(aimPolicy(NORMS.find((n) => n.id === 'en-3')!).tilt).toBeGreaterThanOrEqual(DEFAULT_AIM.tilt);
   });

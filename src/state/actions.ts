@@ -3,7 +3,7 @@ import { mastLuminaires } from '../core/design';
 import { nameMasts, readDlx } from '../core/dlx';
 import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
-import { NORMS, normOf, suggestNorm } from '../core/norms';
+import { aimPolicy, NORMS, normOf, suggestNorm } from '../core/norms';
 import type { Photometry } from '../core/photometry';
 import {
   typeOf,
@@ -449,6 +449,14 @@ function aimReport(project: Project, scheme: string): string {
   }
   const vertical = failed.some((c) => c.group === 'Вертикальная освещённость');
   if (vertical) parts.push('вертикальные плоскости наводкой не добрать — нужны мачты вдоль бровок');
+  // Луч круче предела политики: мачта низкая, иначе до дальнего угла не достать.
+  const tilt = (aimPolicy(normOf(project)).tilt * Math.PI) / 180;
+  const steep = project.luminaires.some((l) => {
+    const mast = project.masts.find((m) => m.id === l.mastId);
+    if (!mast) return false;
+    return Math.hypot(l.aim[0] - mast.x, l.aim[1] - mast.y) > mast.h * Math.tan(tilt) * 1.02;
+  });
+  if (steep) parts.push('лучи круче предела наклона: при такой высоте мачт иначе не перекрыть поле, слепящее действие будет выше нормы');
   return `${parts.join(', ')}.`;
 }
 

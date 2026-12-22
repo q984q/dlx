@@ -140,6 +140,20 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
   const views: Views | null = wantGlare ? fifaViews(pitch, variables.length * nodes.length > 15000 ? 4 : 2) : null;
 
   const tilt = (policy.tilt * Math.PI) / 180;
+  // Если мачта низкая, наклон в пределах политики не достаёт до дальнего угла поля. Тогда предел
+  // расширяется ровно настолько, чтобы поле перекрывалось: иначе наводка оставит тёмные углы,
+  // а это хуже, чем повышенное слепящее действие. Дальше 85° от вертикали не заходим.
+  const maxTilt = (85 * Math.PI) / 180;
+  const needed = (pos: Vec3): number => {
+    const dx = Math.max(Math.abs(pos[0] - (pitch.cx - pitch.l / 2)), Math.abs(pos[0] - (pitch.cx + pitch.l / 2)));
+    const dy = Math.max(Math.abs(pos[1] - (pitch.cy - pitch.w / 2)), Math.abs(pos[1] - (pitch.cy + pitch.w / 2)));
+    return Math.min(Math.hypot(dx, dy), pos[2] * Math.tan(maxTilt));
+  };
+  /** Докуда может дотянуться прожектор этой группы. */
+  const reachOf = (v: Variable): number => {
+    const pos = v.members[0]!.luminaire.pos;
+    return Math.max(Math.max(0.5, pos[2] * Math.tan(tilt)), needed(pos));
+  };
   const contribution = (v: Variable, aim: readonly [number, number]): Row => {
     const light = new Float32Array(n * normals.length);
     const emitters: Emitter[] = [];
@@ -161,7 +175,7 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     const dx = ax - (pos[0] - pitch.cx);
     const dy = ay - (pos[1] - pitch.cy);
     const distance = Math.hypot(dx, dy);
-    const reach = Math.max(0.5, pos[2] * Math.tan(tilt));
+    const reach = reachOf(v);
     const k = distance > reach ? reach / distance : 1;
     return [
       v.axisX ? 0 : clamp(pos[0] - pitch.cx + dx * k, -pitch.l / 2, pitch.l / 2),
@@ -180,7 +194,7 @@ export function* autoAim(project: Project, grid: CalcGrid, norm: Norm): Generato
     const first = v.members[0]!.luminaire.pos;
     const distance = Math.hypot(pitch.cx + x - first[0], pitch.cy + y - first[1]);
     // Круче предела наклона не наводим: так ограничено слепящее действие.
-    return distance <= first[2] * Math.tan(tilt) && (!v.axisX || x === 0) && (!v.axisY || y === 0);
+    return distance <= reachOf(v) && (!v.axisX || x === 0) && (!v.axisY || y === 0);
   };
   for (const v of variables) {
     if (tables.has(v.tableKey)) continue;

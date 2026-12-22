@@ -40,14 +40,19 @@ describe('автонаведение по нормам', () => {
     expect(after.results.main.u2).toBeGreaterThan(before.results.main.u2 + 0.05);
   });
 
-  it('угол наклона луча не круче предела из политики наведения', () => {
+  it('угол наклона луча не круче предела из политики, пока мачта достаёт до угла поля', () => {
     const project = aimed(taraz);
-    const reach = Math.tan((aimPolicy(norm).tilt * Math.PI) / 180) + 0.05;
+    const tilt = Math.tan((aimPolicy(norm).tilt * Math.PI) / 180);
+    const { pitch } = project;
     for (const l of project.luminaires) {
       const mast = project.masts.find((m) => m.id === l.mastId)!;
+      // Сколько нужно дотянуться, чтобы достать до самого дальнего угла поля.
+      const dx = Math.max(Math.abs(mast.x - (pitch.cx - pitch.l / 2)), Math.abs(mast.x - (pitch.cx + pitch.l / 2)));
+      const dy = Math.max(Math.abs(mast.y - (pitch.cy - pitch.w / 2)), Math.abs(mast.y - (pitch.cy + pitch.w / 2)));
+      const need = Math.hypot(dx, dy);
       const distance = Math.hypot(l.aim[0] - mast.x, l.aim[1] - mast.y);
       // Полметра запаса на округление точки прицеливания.
-      expect(distance).toBeLessThanOrEqual(mast.h * reach + 0.5);
+      expect(distance).toBeLessThanOrEqual(Math.max(mast.h * tilt, need) + 0.5);
     }
   });
 

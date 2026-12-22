@@ -165,7 +165,8 @@ export class Goal {
     worse = Infinity,
   ): number {
     const { n, maintenance } = this.input;
-    let total = 0;
+    let horizontal = 0;
+    let vertical = 0;
     let avgLit = 0;
     for (let p = 0; p < this.planes.length; p++) {
       const goal = this.planes[p]!;
@@ -189,7 +190,8 @@ export class Goal {
         else if (t.measure === 'min') value = min * maintenance;
         else if (t.measure === 'u2') value = min / avg;
         else value = max > 0 ? min / max : 0;
-        plane += t.weight * penalty(value, t);
+        const d = deficit(value, t);
+        plane += 100 * t.weight * d * d;
       }
       // Пересвет: держать среднюю далеко выше нормы незачем.
       if (goal.waste > 0 && goal.nominal > 0) {
@@ -203,23 +205,29 @@ export class Goal {
         spread += d * d;
       }
       plane += (10 * this.input.policy.even * spread) / (n * avg * avg);
-      total += goal.weight * plane;
-      if (total > worse) return total;
+      if (p === 0) horizontal += plane;
+      else vertical += goal.weight * plane;
+      // Нижняя граница стоимости — горизонталь: по ней и обрываем счёт.
+      if (horizontal > worse) return horizontal;
     }
 
     if (this.maur) {
-      total += this.maur.weight * penalty(this.maurFailures(sum, row), this.maur);
-      if (total > worse) return total;
+      horizontal += this.maur.weight * penalty(this.maurFailures(sum, row), this.maur);
+      if (horizontal > worse) return horizontal;
     }
 
+    // Вертикальные плоскости входят в счёт со своим небольшим весом: при четырёх мачтах они
+    // наводкой почти не добираются, и разменивать на них горизонталь нельзя.
+    let total = horizontal + vertical;
+
     if (this.gr && this.base && this.base.veil > 0 && veil) {
-      let worst = 0;
+      let peak = 0;
       for (let p = 0; p < veil.length; p++) {
         const v = veil[p]! + (veilRow ? veilRow[p]! : 0);
-        if (v > worst) worst = v;
+        if (v > peak) peak = v;
       }
       // GR = 27 + 24·lg(Lvl / Lve^0,9): растёт логарифмически от вуали и падает с ростом фона.
-      const ratio = (worst / this.base.veil) / Math.pow(Math.max(avgLit, 1e-3) / this.base.avg, 0.9);
+      const ratio = (peak / this.base.veil) / Math.pow(Math.max(avgLit, 1e-3) / this.base.avg, 0.9);
       const estimate = this.base.gr + 24 * Math.log10(Math.max(ratio, 1e-6));
       total += this.gr.weight * penalty(estimate, this.gr);
     }
@@ -264,12 +272,17 @@ export class Goal {
   }
 }
 
-/** Штраф за невыполненное требование: относительный недочёт в квадрате, не больше 3. */
-function penalty(value: number, target: Target): number {
+/** Относительный недочёт требования: 0 — выполнено, 1 — вдвое хуже нормы, не больше 3. */
+function deficit(value: number, target: Target): number {
   const scale = Math.max(Math.abs(target.value), 1e-6);
   const d = target.kind === 'min' ? (target.value - value) / scale : (value - target.value) / scale;
-  const c = clampDeficit(d);
-  return 100 * c * c;
+  return clampDeficit(d);
+}
+
+/** Штраф за невыполненное требование. */
+function penalty(value: number, target: Target): number {
+  const d = deficit(value, target);
+  return 100 * d * d;
 }
 
 /**
