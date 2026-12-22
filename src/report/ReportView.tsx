@@ -5,11 +5,12 @@ import { aimAngles, MAX_TILT } from '../core/angles';
 import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
 import { activeGrid } from '../core/project';
 import { SPILL_ZONES } from '../core/spill';
+import { FENCE_SIDES, fenceOf } from '../core/fence';
 import { heightLabel, metricsOf } from '../core/variants';
 import { Solver, type Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
-import { drawPlan, fitCamera, lux, type PlanStyle } from '../plan/draw';
+import { drawPlan, fitCamera, lux, planBounds, type PlanStyle } from '../plan/draw';
 import type { MapField } from '../plan/map-field';
 import { bandColors, css } from '../plan/palette';
 import { useMap } from '../plan/use-map';
@@ -31,6 +32,8 @@ export default function ReportView() {
   const { ok, text } = verdict(criteria);
   const title = projectTitle(project, origin);
   const shadedPoints = results.shade ? Array.from(results.shade).filter((v) => v > 0.5).length : 0;
+  const fence = fenceOf(project);
+  const shadedBy = project.stands && fence.enabled && fence.opaque ? 'В тени конструкций' : project.stands ? 'В тени трибуны' : 'В тени забора';
 
   const savePlan = () => canvas.current?.toBlob((b) => b && download(`${fileBase()}, план.png`, b), 'image/png');
 
@@ -101,8 +104,21 @@ export default function ReportView() {
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
             <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над газоном`} />
-            {project.stands ? <Fact label="Трибуны" value={`${project.stands.rows} рядов, отступ ${short(project.stands.gap, 0)} м`} /> : null}
-            {shadedPoints > 0 ? <Fact label="В тени трибуны" value={`${num(shadedPoints)} точек`} /> : null}
+            {project.stands ? (
+              <Fact
+                label="Трибуны"
+                value={`${project.stands.rows} рядов по ${short(project.stands.tread, 2)} м, отступ ${short(project.stands.gap, 0)} м`}
+              />
+            ) : null}
+            {fence.enabled ? (
+              <Fact
+                label="Ограда"
+                value={`${short(fence.height, 1)} м, отступ ${short(fence.offset, 1)} м, ${fence.opaque ? 'глухой забор' : 'сетка'}, сторон: ${
+                  FENCE_SIDES.filter((x) => fence.sides[x.id]).length
+                } из 4`}
+              />
+            ) : null}
+            {shadedPoints > 0 ? <Fact label={shadedBy} value={`${num(shadedPoints)} точек`} /> : null}
             <Fact
               label="За участком"
               value={`${num(results.spill.max, results.spill.limit < 10 ? 1 : 0)} лк, предел ${results.spill.zone} — ${num(results.spill.limit)} лк`}
@@ -154,8 +170,8 @@ export default function ReportView() {
           <p>
             Освещённость в точке — сумма прямого света всех прожекторов по их кривым силы света, умноженная на коэффициент эксплуатации. Отражённый
             свет и туман не учитываются. Трибуны затеняют поле: каждая точка проверяется на прямую видимость из каждого прожектора, и свет,
-            перекрытый трибуной, в сумму не идёт — доля потерь видна в разделе «Установка». Ограда прозрачная и свет не держит; козырьки и
-            опоры в модели не заданы. Засветка за участком считается на земле в полосах 5, 10, 20 и 30 м от границы освещаемой территории.
+            перекрытый трибуной или глухим забором, в сумму не идёт — доля потерь видна в разделе «Установка». Сетка-рабица прозрачная и свет
+            не держит; козырьки и опоры в модели не заданы. Засветка за участком считается на земле в полосах 5, 10, 20 и 30 м от границы освещаемой территории.
             Показатель GR посчитан по CIE 112 в 96 точках поля на высоте 1,75 м, взгляд
             через каждые 15° с наклоном 2° вниз, коэффициент отражения газона 0,2.
           </p>
@@ -242,9 +258,8 @@ function PlanFigure({ project, outcome, map, canvas }: { project: Project; outco
   useEffect(() => void document.fonts.load("600 12px 'Sofia Sans Extra Condensed Variable'", '0лк').then(() => setReady(true)), []);
   const W = 1000;
   const H = useMemo(() => {
-    const xs = [...project.masts.map((m) => m.x), project.ground.cx - project.ground.l / 2, project.ground.cx + project.ground.l / 2];
-    const ys = [...project.masts.map((m) => m.y), project.ground.cy - project.ground.w / 2, project.ground.cy + project.ground.w / 2];
-    const ratio = (Math.max(...ys) - Math.min(...ys)) / (Math.max(...xs) - Math.min(...xs));
+    const b = planBounds(project);
+    const ratio = (b.y1 - b.y0) / Math.max(1, b.x1 - b.x0);
     return Math.round(Math.min(1100, Math.max(420, (W - 110) * ratio + 110)));
   }, [project]);
   useLayoutEffect(() => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fenceOf, fenceSpans } from '../core/fence';
 import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim, type Vec3 } from '../core/vec';
@@ -166,7 +167,10 @@ export class Rig {
     if (rays && rayPoints.length) this.group.add(lines(rayPoints, '#ffffff', 0.13));
     if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
     this.group.add(goals(project));
-    if (detail.fence) this.group.add(fence(project));
+    if (detail.fence) {
+      const barrier = fence(project);
+      if (barrier) this.group.add(barrier);
+    }
     if (detail.stands) this.group.add(stands(project));
   }
 
@@ -339,22 +343,41 @@ function stands({ pitch, stands }: Project): THREE.Group {
   return group;
 }
 
-/** Ограда по периметру участка: столбы, три нитки и полупрозрачная сетка. */
-function fence({ pitch }: Project): THREE.Group {
+/**
+ * Ограда по периметру участка: столбы, три нитки и полотно. Размеры, отступ и стороны
+ * берутся из проекта; глухой забор рисуется плотным полотном, сетка — прозрачным.
+ */
+function fence(project: Project): THREE.Group | null {
+  const cfg = fenceOf(project);
+  const spans = fenceSpans(project);
+  if (!cfg.enabled || spans.length === 0) return null;
   const group = new THREE.Group();
-  const margin = 3;
-  const halfL = pitch.l / 2 + margin;
-  const halfW = pitch.w / 2 + margin;
-  const height = 2.4;
-  const left = pitch.cx - halfL;
-  const right = pitch.cx + halfL;
-  const near = pitch.cy - halfW;
-  const far = pitch.cy + halfW;
-  // Столбы ставятся через 3 м по всему периметру.
+  const { height } = cfg;
+  const net = new THREE.MeshBasicMaterial(
+    cfg.opaque
+      ? { color: '#2f3a44', side: THREE.DoubleSide }
+      : { map: netTexture(), color: '#b9c4cd', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false },
+  );
   const spots: [number, number][] = [];
-  const step = 3;
-  for (let x = left; x <= right + 0.01; x += step) spots.push([x, near], [x, far]);
-  for (let y = near; y <= far + 0.01; y += step) spots.push([left, y], [right, y]);
+  const lines: number[] = [];
+  for (const span of spans) {
+    const [ax, ay] = span.from;
+    const [bx, by] = span.to;
+    const length = Math.hypot(bx - ax, by - ay);
+    // Столбы через 3 м; последний угол ставится, чтобы пролёты не рвались.
+    const n = Math.max(1, Math.round(length / 3));
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      spots.push([ax + (bx - ax) * t, ay + (by - ay) * t]);
+    }
+    for (const y of [0.35, 1.25, Math.max(0.5, height - 0.06)]) {
+      lines.push(ax, y, -ay, bx, y, -by);
+    }
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length, height), net);
+    mesh.position.set((ax + bx) / 2, height / 2, -(ay + by) / 2);
+    mesh.rotation.y = Math.abs(ax - bx) < 1e-6 ? Math.PI / 2 : 0;
+    group.add(mesh);
+  }
   const post = new THREE.BoxGeometry(0.09, height, 0.09);
   const posts = new THREE.InstancedMesh(post, new THREE.MeshBasicMaterial({ color: '#59636e' }), spots.length);
   const matrix = new THREE.Matrix4();
@@ -363,34 +386,9 @@ function fence({ pitch }: Project): THREE.Group {
     posts.setMatrixAt(i, matrix);
   });
   group.add(posts);
-  const lines: number[] = [];
-  for (const y of [0.35, 1.25, height - 0.06]) {
-    lines.push(left, y, -near, right, y, -near, right, y, -near, right, y, -far, right, y, -far, left, y, -far, left, y, -far, left, y, -near);
-  }
   const rails = new THREE.BufferGeometry();
   rails.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
   group.add(new THREE.LineSegments(rails, new THREE.LineBasicMaterial({ color: '#6c7884', transparent: true, opacity: 0.9 })));
-  // Сетка: четыре полосы с ячеистой текстурой. Ночью она почти прозрачная, днём читается.
-  const net = new THREE.MeshBasicMaterial({
-    map: netTexture(),
-    color: '#b9c4cd',
-    transparent: true,
-    opacity: 0.28,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const along = new THREE.PlaneGeometry(halfL * 2, height);
-  const across = new THREE.PlaneGeometry(halfW * 2, height);
-  const add = (geo: THREE.PlaneGeometry, x: number, y: number, rotY: number) => {
-    const mesh = new THREE.Mesh(geo, net);
-    mesh.position.set(x, height / 2, -y);
-    mesh.rotation.y = rotY;
-    group.add(mesh);
-  };
-  add(along, pitch.cx, near, 0);
-  add(along, pitch.cx, far, 0);
-  add(across, left, pitch.cy, Math.PI / 2);
-  add(across, right, pitch.cy, Math.PI / 2);
   return group;
 }
 

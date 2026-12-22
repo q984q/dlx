@@ -6,6 +6,7 @@ import { FIFA_GRID_ID } from '../core/lighting';
 import { CUSTOM_ID, normNeeds } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
+import { FENCE_SIDES, fenceOf } from '../core/fence';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
 import { calibratedScale, fitUnderlay, scaleAbout, underlayDistance, underlayWidth } from '../core/underlay';
 import { readPlanImage } from '../plan/underlay-file';
@@ -32,6 +33,7 @@ import {
   setPitch,
   setHeightLocked,
   setEvZ,
+  setFence,
   setSpillZone,
   setStands,
   setSymmetric,
@@ -211,47 +213,6 @@ function ProjectPanel({ project }: { project: Project }) {
           освещённость на земле в полосах 5, 10, 20 и 30 м от границы.
         </p>
         <label className="check">
-          <input
-            type="checkbox"
-            checked={!!project.stands}
-            onChange={(e) => setStands(e.currentTarget.checked ? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 } : undefined)}
-          />
-          <span>
-            Трибуны вдоль бровок
-            <small>Восемь рядов по 0,9 м, подъём 0,4 м, отступ 8 м. Видны в 3D, учитываются при расстановке опор.</small>
-          </span>
-        </label>
-        {project.stands && (
-          <div className="fields">
-            <NumberField
-              label="Рядов"
-              min={2}
-              max={30}
-              digits={0}
-              value={project.stands.rows}
-              onChange={(rows) => setStands({ ...project.stands!, rows: Math.round(rows) })}
-            />
-            <NumberField
-              label="Отступ"
-              unit="м"
-              min={5}
-              max={30}
-              step={0.5}
-              value={project.stands.gap}
-              onChange={(gap) => setStands({ ...project.stands!, gap })}
-            />
-            <NumberField
-              label="Подъём ряда"
-              unit="м"
-              min={0.2}
-              max={0.8}
-              step={0.05}
-              value={project.stands.rise}
-              onChange={(rise) => setStands({ ...project.stands!, rise })}
-            />
-          </div>
-        )}
-        <label className="check">
           <input type="checkbox" checked={!!project.heightLocked} onChange={(e) => setHeightLocked(e.currentTarget.checked)} />
           <span>
             Установка уже построена, высота мачт зафиксирована
@@ -259,12 +220,129 @@ function ProjectPanel({ project }: { project: Project }) {
           </span>
         </label>
       </Section>
+      <BarrierSection project={project} />
       <VariantsSection project={project} />
       <UnderlaySection project={project} />
       <GridSection project={project} />
       <MastList project={project} />
       <TypeList project={project} />
     </>
+  );
+}
+
+/**
+ * Трибуны и ограда: всё, что стоит вокруг поля и влияет на свет и на расстановку опор.
+ * Трибуны дают тень всегда, ограда — только если отмечена глухой.
+ */
+function BarrierSection({ project }: { project: Project }) {
+  const fence = fenceOf(project);
+  const stands = project.stands;
+  const sideCount = FENCE_SIDES.filter((x) => fence.sides[x.id]).length;
+  return (
+    <Section title="Трибуны и ограда">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!stands}
+          onChange={(e) => setStands(e.currentTarget.checked ? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 } : undefined)}
+        />
+        <span>
+          Трибуны вдоль бровок
+          <small>Восемь рядов по 0,9 м, подъём 0,4 м, отступ 8 м: так по умолчанию. Затеняют поле и проверяются при расстановке опор.</small>
+        </span>
+      </label>
+      {stands && (
+        <div className="fields">
+          <NumberField
+            label="Рядов"
+            min={2}
+            max={30}
+            digits={0}
+            value={stands.rows}
+            onChange={(rows) => setStands({ ...stands, rows: Math.round(rows) })}
+          />
+          <NumberField
+            label="Отступ"
+            unit="м"
+            min={5}
+            max={30}
+            step={0.5}
+            value={stands.gap}
+            onChange={(gap) => setStands({ ...stands, gap })}
+          />
+          <NumberField
+            label="Глубина ряда"
+            unit="м"
+            min={0.5}
+            max={1.4}
+            step={0.05}
+            value={stands.tread}
+            onChange={(tread) => setStands({ ...stands, tread })}
+          />
+          <NumberField
+            label="Подъём ряда"
+            unit="м"
+            min={0.2}
+            max={0.8}
+            step={0.05}
+            value={stands.rise}
+            onChange={(rise) => setStands({ ...stands, rise })}
+          />
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={fence.enabled} onChange={(e) => setFence({ enabled: e.currentTarget.checked })} />
+        <span>
+          Ограда по периметру
+          <small>
+            Высота {short(fence.height, 1)} м, отступ {short(fence.offset, 1)} м, сторон: {sideCount}.{' '}
+            {fence.opaque ? 'Глухой забор: тень входит в расчёт.' : 'Сетка свет не держит.'}
+          </small>
+        </span>
+      </label>
+      {fence.enabled && (
+        <>
+          <div className="fields">
+            <NumberField
+              label="Высота"
+              unit="м"
+              min={0.8}
+              max={6}
+              step={0.1}
+              value={fence.height}
+              onChange={(height) => setFence({ height })}
+            />
+            <NumberField
+              label="Отступ"
+              unit="м"
+              min={1}
+              max={20}
+              step={0.5}
+              value={fence.offset}
+              onChange={(offset) => setFence({ offset })}
+            />
+          </div>
+          <div className="chips" role="group" aria-label="С каких сторон ограда">
+            {FENCE_SIDES.map((side) => (
+              <button
+                key={side.id}
+                aria-pressed={fence.sides[side.id]}
+                onClick={() => setFence({ sides: { ...fence.sides, [side.id]: !fence.sides[side.id] } })}
+              >
+                {side.name}
+              </button>
+            ))}
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={fence.opaque} onChange={(e) => setFence({ opaque: e.currentTarget.checked })} />
+            <span>
+              Глухой забор вместо сетки
+              <small>Профлист или бетон держит свет: забор становится препятствием, и тень от него входит в расчёт.</small>
+            </span>
+          </label>
+        </>
+      )}
+    </Section>
   );
 }
 

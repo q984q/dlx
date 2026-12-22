@@ -7,6 +7,7 @@ import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import type { Photometry } from '../core/photometry';
 import type { SpillZone } from '../core/spill';
+import { fenceOf, type Fence } from '../core/fence';
 import { variantOf, withVariant } from '../core/variants';
 import {
   typeOf,
@@ -192,6 +193,10 @@ export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, s
 
 /** Трибуны вдоль бровок: только показ и проверка расстановки опор, в расчёт не входят. */
 export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...p, stands }));
+
+/** Ограда по периметру: высота, отступ, стороны и глухой забор. */
+export const setFence = (patch: Partial<Fence>): void =>
+  edit((p) => ({ ...p, fence: { ...fenceOf(p), ...patch, sides: { ...fenceOf(p).sides, ...patch.sides } } }), `fence-${Object.keys(patch).join()}`);
 
 /** Высота плоскостей вертикальной освещённости: 1 м по FIFA и EN 12193, 1,5 м — если так задано проектом. */
 export const setEvZ = (evZ: number): void => edit((p) => ({ ...p, evZ }));

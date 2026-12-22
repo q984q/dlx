@@ -1,12 +1,13 @@
+import { fenceOf, fenceSpans } from './fence';
 import type { Project } from './project';
 import type { Vec3 } from './vec';
 
 /**
- * Тени от конструкций: трибуны закрывают часть поля от прожекторов.
+ * Тени от конструкций: трибуны и глухой забор закрывают часть поля от прожекторов.
  *
- * Считаются только те препятствия, которые есть в модели, — трибуны вдоль бровок.
- * Ограда не мешает: сетка прозрачная. Козырьки и опоры пока не задаются, поэтому в расчёт
- * не входят; об этом сказано в отчёте.
+ * Считаются только те препятствия, которые есть в модели: трибуны вдоль бровок и ограда,
+ * если она отмечена глухой. Сетка-рабица прозрачная и свет не держит. Козырьки и опоры
+ * пока не задаются, поэтому в расчёт не входят; об этом сказано в отчёте.
  */
 
 export interface Obstacle {
@@ -15,20 +16,44 @@ export interface Obstacle {
   label: string;
 }
 
-/** Что мешает свету: короб трибуны на всю длину поля. */
+/** Толщина полотна забора: для расчёта тени тонкая стена. */
+const FENCE_THICKNESS = 0.15;
+
+/** Что мешает свету: короб трибуны на всю длину поля и стены глухого забора. */
 export function obstaclesOf(project: Project): Obstacle[] {
-  const stand = project.stands;
-  if (!stand || stand.rows < 1) return [];
+  const out: Obstacle[] = [];
   const { pitch } = project;
-  const halfLength = pitch.l / 2 + 8;
-  const inner = pitch.w / 2 + stand.gap;
-  const outer = inner + stand.rows * stand.tread;
-  const top = stand.rows * stand.rise;
-  return [-1, 1].map((side) => ({
-    min: [pitch.cx - halfLength, pitch.cy + (side > 0 ? inner : -outer), 0] as Vec3,
-    max: [pitch.cx + halfLength, pitch.cy + (side > 0 ? outer : -inner), top] as Vec3,
-    label: 'трибуна',
-  }));
+  const stand = project.stands;
+  if (stand && stand.rows >= 1) {
+    const halfLength = pitch.l / 2 + 8;
+    const inner = pitch.w / 2 + stand.gap;
+    const outer = inner + stand.rows * stand.tread;
+    const top = stand.rows * stand.rise;
+    for (const side of [-1, 1]) {
+      out.push({
+        min: [pitch.cx - halfLength, pitch.cy + (side > 0 ? inner : -outer), 0] as Vec3,
+        max: [pitch.cx + halfLength, pitch.cy + (side > 0 ? outer : -inner), top] as Vec3,
+        label: 'трибуна',
+      });
+    }
+  }
+  // Глухой забор держит свет; сетка — нет.
+  const cfg = fenceOf(project);
+  if (cfg.enabled && cfg.opaque && cfg.height > 0) {
+    const h = cfg.height;
+    for (const span of fenceSpans(project)) {
+      const [ax, ay] = span.from;
+      const [bx, by] = span.to;
+      const horizontal = Math.abs(ay - by) < 1e-6;
+      const t = FENCE_THICKNESS / 2;
+      out.push({
+        min: [Math.min(ax, bx) - (horizontal ? 0 : t), Math.min(ay, by) - (horizontal ? t : 0), 0] as Vec3,
+        max: [Math.max(ax, bx) + (horizontal ? 0 : t), Math.max(ay, by) + (horizontal ? t : 0), h] as Vec3,
+        label: 'забор',
+      });
+    }
+  }
+  return out;
 }
 
 /** Пересекает ли отрезок коробку (метод плит). */

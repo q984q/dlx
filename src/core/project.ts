@@ -2,6 +2,7 @@ import type { Photometry } from './photometry.ts';
 import type { SpillZone } from './spill.ts';
 import type { Underlay } from './underlay.ts';
 import type { Variant } from './variants.ts';
+import type { Fence } from './fence.ts';
 import type { Vec3 } from './vec.ts';
 
 /** Прямоугольник на плане, стороны вдоль осей x и y, метры. */
@@ -96,6 +97,8 @@ export interface Project {
   heightLocked?: boolean;
   /** Трибуны вдоль бровок: сколько рядов и какие. Затеняют поле и влияют на расстановку опор. */
   stands?: Stands;
+  /** Ограда по периметру: высота, отступ, стороны. Глухая даёт тень. */
+  fence?: Fence;
   /** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */
   spillZone?: SpillZone;
   /**

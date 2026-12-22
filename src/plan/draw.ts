@@ -2,6 +2,7 @@ import type { Loop } from '../core/contour';
 import { intensityAt, tableOf } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '../core/project';
 import { MAST_BAND } from '../core/rules';
+import { fenceOf, fenceSpans } from '../core/fence';
 import { underlayBounds, underlayCorners, type Underlay } from '../core/underlay';
 import { DEG, frameFromAim } from '../core/vec';
 import type { Layers, Outcome } from '../state/store';
@@ -42,7 +43,11 @@ export const NUMBERS = "'Sofia Sans Extra Condensed Variable', 'Arial Narrow', s
 export const lux = (v: number, digits = v >= 100 ? 0 : 1): string =>
   v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
 
-export function fitCamera(p: Project, width: number, height: number, padding: number): Camera {
+/**
+ * Габарит всего, что рисуется на плане: территория, мачты, трибуны, ограда и подложка.
+ * По нему план показывает всё целиком, включая трибуны за территорией.
+ */
+export function planBounds(p: Project): { x0: number; y0: number; x1: number; y1: number } {
   let x0 = p.ground.cx - p.ground.l / 2;
   let x1 = p.ground.cx + p.ground.l / 2;
   let y0 = p.ground.cy - p.ground.w / 2;
@@ -53,6 +58,21 @@ export function fitCamera(p: Project, width: number, height: number, padding: nu
     y0 = Math.min(y0, m.y);
     y1 = Math.max(y1, m.y);
   }
+  if (p.stands && p.stands.rows >= 1) {
+    const outer = p.pitch.w / 2 + p.stands.gap + p.stands.rows * p.stands.tread;
+    y0 = Math.min(y0, p.pitch.cy - outer);
+    y1 = Math.max(y1, p.pitch.cy + outer);
+    x0 = Math.min(x0, p.pitch.cx - p.pitch.l / 2 - 5);
+    x1 = Math.max(x1, p.pitch.cx + p.pitch.l / 2 + 5);
+  }
+  for (const span of fenceSpans(p)) {
+    for (const [x, y] of [span.from, span.to]) {
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+  }
   // Подложка может быть шире площадки: план показывает и её, чтобы чертёж было видно целиком.
   if (p.underlay?.visible && p.underlay.mPerPx > 0 && p.underlay.width > 0 && p.underlay.height > 0) {
     const b = underlayBounds(p.underlay);
@@ -61,6 +81,11 @@ export function fitCamera(p: Project, width: number, height: number, padding: nu
     y0 = Math.min(y0, b.y0);
     y1 = Math.max(y1, b.y1);
   }
+  return { x0, y0, x1, y1 };
+}
+
+export function fitCamera(p: Project, width: number, height: number, padding: number): Camera {
+  const { x0, x1, y0, y1 } = planBounds(p);
   const scale = Math.min((width - padding * 2) / (x1 - x0), (height - padding * 2) / (y1 - y0));
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.max(0.2, scale) };
 }
@@ -97,6 +122,8 @@ export function drawPlan(
   const veiled = !!(underlay?.visible && imageFor(underlay.image) !== null);
   if (underlay?.visible) drawUnderlay(ctx, underlay, camera, width, height, theme);
   drawGround(ctx, project, map, style, theme, S, veiled);
+  drawStands(ctx, project, style, theme, S);
+  drawFence(ctx, project, theme, S);
   drawPitch(ctx, project, camera, theme, S, !style.layers.map, veiled);
   if (style.zone) drawMastBand(ctx, project, style, theme, S);
   if (style.layers.lines) drawContours(ctx, map, style, theme, S);
@@ -215,6 +242,67 @@ function tracePath(ctx: CanvasRenderingContext2D, loop: Loop, map: MapField, S: 
     down = !(skipBorder && loop.border[i]);
   }
   if (!skipBorder) ctx.closePath();
+}
+
+/** Трибуны на плане: полоса вдоль бровки от первого ряда до последнего. */
+function drawStands(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
+  const cfg = p.stands;
+  if (!cfg || cfg.rows < 1) return;
+  const length = p.pitch.l + 10;
+  const depth = cfg.rows * cfg.tread;
+  ctx.save();
+  for (const side of [-1, 1]) {
+    const inner = p.pitch.w / 2 + cfg.gap;
+    const outer = inner + depth;
+    const yA = p.pitch.cy + side * inner;
+    const yB = p.pitch.cy + side * outer;
+    const xA = p.pitch.cx - length / 2;
+    const xB = p.pitch.cx + length / 2;
+    const [x0, y0] = S(xA, Math.max(yA, yB));
+    const [x1, y1] = S(xB, Math.min(yA, yB));
+    ctx.fillStyle = theme.ink;
+    ctx.globalAlpha = 0.08;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.globalAlpha = 0.4;
+    ctx.strokeStyle = theme.ink;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.setLineDash([]);
+    if (style.labels && style.text >= 11) {
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = theme.ink;
+      ctx.font = `600 ${Math.max(9, style.text - 3)}px ${NUMBERS}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`трибуны, ${cfg.rows} рядов`, x0 + 4, (y0 + y1) / 2);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Ограда на плане: сетка — пунктиром, глухой забор — плотной линией. Видно, с каких сторон
+ * она стоит и насколько отодвинута от поля.
+ */
+function drawFence(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Project2) {
+  const cfg = fenceOf(p);
+  const spans = fenceSpans(p);
+  if (!cfg.enabled || spans.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = theme.ink;
+  ctx.globalAlpha = cfg.opaque ? 0.62 : 0.38;
+  ctx.lineWidth = cfg.opaque ? 2 : 1;
+  if (!cfg.opaque) ctx.setLineDash([7, 6]);
+  ctx.beginPath();
+  for (const span of spans) {
+    const [x0, y0] = S(span.from[0], span.from[1]);
+    const [x1, y1] = S(span.to[0], span.to[1]);
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, theme: Theme, S: Project2, turf: boolean, veiled = false) {
