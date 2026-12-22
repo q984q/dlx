@@ -10,7 +10,7 @@ import { FENCE_SIDES, fenceOf } from '../core/fence';
 import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
 import { TOOL_GROUPS, toolsAll, toolsOff } from '../core/tools';
-import { calibratedScale, fitUnderlay, scaleAbout, underlayDistance, underlayWidth } from '../core/underlay';
+import { calibratedScale, fitUnderlay, fromDrawing, scaleAbout, toDrawing, underlayDistance, underlayWidth } from '../core/underlay';
 import { readPlanImage } from '../plan/underlay-file';
 import { mastTwins } from '../core/symmetry';
 import {
@@ -36,6 +36,7 @@ import {
   setHeightLocked,
   setEvZ,
   setFence,
+  setCoords,
   setSpillZone,
   setStands,
   toggleTool,
@@ -761,6 +762,17 @@ function EvHeight({ project }: { project: Project }) {
 }
 
 function MastList({ project }: { project: Project }) {
+  const coords = useStore((s) => s.coords);
+  const selection = useStore((s) => s.selection);
+  const drawing = project.underlay && coords === 'drawing' ? project.underlay : null;
+  const place = (id: string, h: number, x: number, y: number) => {
+    if (drawing) {
+      const world = fromDrawing(drawing, x, y);
+      moveMast(id, world.x, world.y, h);
+    } else {
+      moveMast(id, x, y, h);
+    }
+  };
   return (
     <Section
       title="Мачты"
@@ -771,20 +783,63 @@ function MastList({ project }: { project: Project }) {
         </button>
       }
     >
-      <ul className="rows">
-        {project.masts.map((m) => (
-          <li key={m.id}>
-            <button onClick={() => setState({ selection: { kind: 'mast', id: m.id } })}>
-              <strong>{m.name}</strong>
-              <span>
-                {short(m.x, 1)}; {short(m.y, 1)}
-              </span>
-              <span>{short(m.h, 1)} м</span>
-              <span>{project.luminaires.filter((l) => l.mastId === m.id).length} шт.</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {project.underlay && <CoordSwitch value={coords} onChange={setCoords} />}
+      <p className="note">
+        {drawing
+          ? 'X и Y — метры от левого нижнего угла подложки вдоль её сторон: числа можно взять прямо с чертежа.'
+          : 'X — вдоль длины поля, Y — поперёк; 0; 0 — центр поля. С подложкой координаты можно вводить с чертежа.'}
+      </p>
+      <div className="coord-table" role="table" aria-label="Координаты мачт">
+        <div className="coord-row is-head" role="row">
+          <span role="columnheader">Мачта</span>
+          <span role="columnheader">X, м</span>
+          <span role="columnheader">Y, м</span>
+          <span role="columnheader">Выс.</span>
+          <span role="columnheader">шт.</span>
+        </div>
+        {project.masts.map((m) => {
+          const shown = drawing ? toDrawing(drawing, m.x, m.y) : { x: m.x, y: m.y };
+          const active = selection.kind === 'mast' && selection.id === m.id;
+          return (
+            <div className={`coord-row${active ? ' is-active' : ''}`} role="row" key={m.id}>
+              <button
+                className="coord-name"
+                role="rowheader"
+                onClick={() => setState({ selection: { kind: 'mast', id: m.id } })}
+                title={`Открыть мачту ${m.name}`}
+              >
+                {m.name}
+              </button>
+              <NumberField
+                compact={`X мачты ${m.name}`}
+                min={-300}
+                max={400}
+                step={0.5}
+                value={shown.x}
+                onChange={(x) => place(m.id, m.h, x, shown.y)}
+              />
+              <NumberField
+                compact={`Y мачты ${m.name}`}
+                min={-300}
+                max={400}
+                step={0.5}
+                value={shown.y}
+                onChange={(y) => place(m.id, m.h, shown.x, y)}
+              />
+              <NumberField
+                compact={`Высота мачты ${m.name}`}
+                min={3}
+                max={80}
+                step={1}
+                digits={1}
+                value={m.h}
+                onChange={(h) => place(m.id, h, shown.x, shown.y)}
+              />
+              <span className="coord-count">{project.luminaires.filter((l) => l.mastId === m.id).length}</span>
+            </div>
+          );
+        })}
+      </div>
     </Section>
   );
 }
@@ -874,20 +929,53 @@ function TypeCard({ type }: { type: Photometry }) {
 
 function MastPanel({ project, id }: { project: Project; id: string }) {
   const mast = project.masts.find((m) => m.id === id);
+  const coords = useStore((s) => s.coords);
   if (!mast) return null;
   const own = project.luminaires.filter((l) => l.mastId === id);
   const twins = mastTwins(project, mast);
   const typeIds = new Set(own.map((l) => l.typeId));
-  const power = own.reduce((s, l) => s + (typeOf(project, l)?.power ?? 0), 0);
+  const power = own.reduce((sum, l) => sum + (typeOf(project, l)?.power ?? 0), 0);
+  const { pitch } = project;
+  // Координаты можно смотреть от центра поля и от угла подложки — так, как они подписаны на чертеже.
+  const drawing = project.underlay && coords === 'drawing' ? project.underlay : null;
+  const shown = drawing ? toDrawing(drawing, mast.x, mast.y) : { x: mast.x, y: mast.y };
+  const place = (x: number, y: number) => {
+    if (drawing) {
+      const world = fromDrawing(drawing, x, y);
+      moveMast(id, world.x, world.y, mast.h);
+    } else {
+      moveMast(id, x, y, mast.h);
+    }
+  };
+  const toGoal = Math.abs(mast.x - pitch.cx) - pitch.l / 2;
+  const toSide = Math.abs(mast.y - pitch.cy) - pitch.w / 2;
   return (
     <>
       <PanelHead title={`Мачта ${mast.name}`} note={`${lamps(own.length)}, ${num(power / 1000, 1)} кВт`} />
       <Section title="Место">
+        {project.underlay && <CoordSwitch value={coords} onChange={setCoords} />}
         <div className="fields">
-          <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={mast.x} onChange={(x) => moveMast(id, x, mast.y, mast.h)} />
-          <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={mast.y} onChange={(y) => moveMast(id, mast.x, y, mast.h)} />
-          <NumberField label="Высота" unit="м" min={3} max={80} step={1} value={mast.h} onChange={(h) => moveMast(id, mast.x, mast.y, h)} />
+          <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={shown.x} onChange={(x) => place(x, shown.y)} />
+          <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={shown.y} onChange={(y) => place(shown.x, y)} />
+          <NumberField
+            label="Высота"
+            unit="м"
+            min={3}
+            max={80}
+            step={1}
+            value={mast.h}
+            onChange={(h) => moveMast(id, mast.x, mast.y, h)}
+          />
         </div>
+        <p className="note">
+          {drawing
+            ? 'X и Y — метры от левого нижнего угла подложки вдоль её сторон, как на чертеже.'
+            : 'X — вдоль длины поля, Y — поперёк; 0; 0 — центр поля.'}{' '}
+          {toGoal >= 0 && toSide >= 0
+            ? `От лицевой линии ${short(toGoal, 1)} м, от боковой ${short(toSide, 1)} м.`
+            : 'Мачта стоит над полем — опоры выносят за линии.'}{' '}
+          Стрелки двигают на 0,5 м, с Shift — на 5 м.
+        </p>
         <Symmetry
           project={project}
           linked={twins.length ? `Зеркально стоят ${twins.map((t) => t.mast.name).join(', ')}` : 'Зеркальных мачт нет'}
@@ -917,6 +1005,20 @@ function MastPanel({ project, id }: { project: Project; id: string }) {
         {project.symmetric && twins.length ? `Удалить ${masts(twins.length + 1)}` : 'Удалить мачту'}
       </button>
     </>
+  );
+}
+
+/** Переключатель системы координат: от центра поля или от угла подложки. */
+function CoordSwitch({ value, onChange }: { value: 'model' | 'drawing'; onChange: (v: 'model' | 'drawing') => void }) {
+  return (
+    <div className="chips" role="group" aria-label="Система координат">
+      <button aria-pressed={value === 'model'} onClick={() => onChange('model')}>
+        От центра поля
+      </button>
+      <button aria-pressed={value === 'drawing'} onClick={() => onChange('drawing')}>
+        От угла чертежа
+      </button>
+    </div>
   );
 }
 

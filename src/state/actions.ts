@@ -201,6 +201,9 @@ export const setStands = (stands: Project['stands']): void => edit((p) => ({ ...
 export const setFence = (patch: Partial<Fence>): void =>
   edit((p) => ({ ...p, fence: { ...fenceOf(p), ...patch, sides: { ...fenceOf(p).sides, ...patch.sides } } }), `fence-${Object.keys(patch).join()}`);
 
+/** Система координат мачт: от центра поля или от угла подложки. */
+export const setCoords = (coords: 'model' | 'drawing'): void => setState({ coords });
+
 /** Включает и выключает инструмент: выключенный убирает свой раздел из панели свойств. */
 export const toggleTool = (id: ToolId): void => {
   const { tools } = getState();

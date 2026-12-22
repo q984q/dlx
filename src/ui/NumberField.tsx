@@ -4,7 +4,7 @@ import { endGesture } from '../state/store';
 import { short } from './format';
 
 interface Props {
-  label: string;
+  label?: string;
   value: number | undefined;
   onChange: (v: number) => void;
   /** Поле можно оставить пустым. */
@@ -15,6 +15,8 @@ interface Props {
   max?: number;
   digits?: number;
   placeholder?: string;
+  /** Компактный вид без подписи: для таблиц, где подпись — заголовок столбца. */
+  compact?: string;
 }
 
 const parse = (text: string): number | null => {
@@ -23,7 +25,7 @@ const parse = (text: string): number | null => {
 };
 
 /** Число с запятой, стрелками вверх-вниз и проверкой границ. Меняет значение сразу, пока его набирают. */
-export function NumberField({ label, value, onChange, onClear, unit, step = 1, min = -Infinity, max = Infinity, digits = 2, placeholder }: Props) {
+export function NumberField({ label, value, onChange, onClear, unit, step = 1, min = -Infinity, max = Infinity, digits = 2, placeholder, compact }: Props) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const parsed = draft === null ? null : parse(draft);
@@ -39,8 +41,14 @@ export function NumberField({ label, value, onChange, onClear, unit, step = 1, m
   };
 
   return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
+    <div className={compact === undefined ? 'field' : 'field is-compact'}>
+      {compact === undefined ? (
+        <label htmlFor={id}>{label}</label>
+      ) : (
+        <label className="field-offscreen" htmlFor={id}>
+          {compact}
+        </label>
+      )}
       <div className={`field-box${wrong ? ' is-wrong' : ''}`}>
         <input
           id={id}

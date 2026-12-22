@@ -56,6 +56,39 @@ export function underlayBounds(u: Underlay): { x0: number; y0: number; x1: numbe
 }
 
 /**
+ * Координаты по чертежу: метры от левого нижнего угла подложки вдоль её сторон — так, как их
+ * читают на генплане. Переводятся в координаты модели и обратно, поэтому мачту можно поставить
+ * числом с чертежа, а не подбирать мышью.
+ */
+export interface DrawingPoint {
+  x: number;
+  y: number;
+}
+
+/** Мировая точка → координаты на чертеже. */
+export function toDrawing(u: Underlay, x: number, y: number): DrawingPoint {
+  const a = (-u.rotation * Math.PI) / 180;
+  const dx = x - u.cx;
+  const dy = y - u.cy;
+  const lx = dx * Math.cos(a) - dy * Math.sin(a);
+  const ly = dx * Math.sin(a) + dy * Math.cos(a);
+  const { w, h } = underlaySize(u);
+  return { x: lx + w / 2, y: ly + h / 2 };
+}
+
+/** Координаты на чертеже → мировая точка. */
+export function fromDrawing(u: Underlay, px: number, py: number): { x: number; y: number } {
+  const a = (u.rotation * Math.PI) / 180;
+  const { w, h } = underlaySize(u);
+  const lx = px - w / 2;
+  const ly = py - h / 2;
+  return { x: u.cx + lx * Math.cos(a) - ly * Math.sin(a), y: u.cy + lx * Math.sin(a) + ly * Math.cos(a) };
+}
+
+/** Левый нижний угол чертежа на плане: от него и считаются координаты по чертежу. */
+export const underlayOrigin = (u: Underlay): [number, number] => underlayCorners(u)[0]!;
+
+/**
  * Подложка, положенная по умолчанию: по центру поля, вписана в освещаемую территорию,
  * чтобы её сразу было видно целиком.
  */

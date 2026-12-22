@@ -3,10 +3,13 @@ import { createProject } from '../src/core/design';
 import {
   calibratedScale,
   fitUnderlay,
+  fromDrawing,
+  toDrawing,
   scaleAbout,
   underlayBounds,
   underlayCorners,
   underlayHolds,
+  underlayOrigin,
   underlayWidth,
   type Underlay,
 } from '../src/core/underlay';
@@ -88,5 +91,50 @@ describe('подложка плана', () => {
     // Незавёрнутая подложка 200 × 100: точка (90, 0) внутри, (90, 60) — уже нет.
     expect(underlayHolds(base(), 90, 0)).toBe(true);
     expect(underlayHolds(base(), 90, 60)).toBe(false);
+  });
+});
+
+describe('координаты по чертежу', () => {
+  const u = { image: '', width: 1000, height: 500, mPerPx: 0.1, cx: 12, cy: -7, rotation: 0, opacity: 0.5, visible: true };
+
+  it('левый нижний угол чертежа — это его начало координат', () => {
+    const origin = underlayOrigin(u);
+    expect(fromDrawing(u, 0, 0).x).toBeCloseTo(origin[0], 6);
+    expect(fromDrawing(u, 0, 0).y).toBeCloseTo(origin[1], 6);
+  });
+
+  it('внутри чертежа координаты лежат в его габаритах', () => {
+    const b = { ...u, rotation: 30 };
+    const size = { w: b.width * b.mPerPx, h: b.height * b.mPerPx };
+    const corner = fromDrawing(b, 0, 0);
+    const far = fromDrawing(b, size.w, size.h);
+    const d0 = toDrawing(b, corner.x, corner.y);
+    const d1 = toDrawing(b, far.x, far.y);
+    expect(d0.x).toBeCloseTo(0, 6);
+    expect(d0.y).toBeCloseTo(0, 6);
+    expect(d1.x).toBeCloseTo(size.w, 6);
+    expect(d1.y).toBeCloseTo(size.h, 6);
+  });
+
+  it('перевод туда и обратно не теряет точку', () => {
+    for (const [x, y] of [[0, 0], [40, -20], [-55.5, 33.25]]) {
+      const d = toDrawing(u, x!, y!);
+      const back = fromDrawing(u, d.x, d.y);
+      expect(back.x).toBeCloseTo(x!, 6);
+      expect(back.y).toBeCloseTo(y!, 6);
+    }
+  });
+
+  it('повёрнутый чертёж считает координаты вдоль своих сторон', () => {
+    const turned = { ...u, rotation: 90 };
+    const origin = underlayOrigin(turned);
+    const corner = fromDrawing(turned, 0, 0);
+    expect(corner.x).toBeCloseTo(origin[0], 6);
+    expect(corner.y).toBeCloseTo(origin[1], 6);
+    // Вдоль повёрнутого чертежа ширина идёт в другую сторону плана.
+    const across = fromDrawing(turned, 100, 0);
+    const along = fromDrawing(turned, 0, 50);
+    expect(Math.hypot(across.x - corner.x, across.y - corner.y)).toBeCloseTo(100, 6);
+    expect(Math.hypot(along.x - corner.x, along.y - corner.y)).toBeCloseTo(50, 6);
   });
 });

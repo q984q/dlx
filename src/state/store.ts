@@ -42,6 +42,8 @@ export interface State {
   calib: [number, number][];
   /** Какие инструменты включены: выключенный убирает свой раздел из панели свойств. */
   tools: Tools;
+  /** В какой системе показывать координаты мачт: от центра поля или от угла подложки. */
+  coords: 'model' | 'drawing';
   notice: { text: string; tone: 'info' | 'error' } | null;
 }
 
@@ -84,6 +86,7 @@ let state: State = {
   underlayTool: 'off',
   calib: [],
   tools: readTools(),
+  coords: 'model',
   notice: null,
 };
 
