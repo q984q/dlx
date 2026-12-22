@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: './',
     plugins: [react(), examples(), ...(standalone ? [viteSingleFile(), standaloneFile()] : [])],
-    server: { host: true, allowedHosts: true },
+    server: { host: true, allowedHosts: true, watch: { ignored: ['**/dist/**', '**/svetopole.html'] } },
     preview: { host: true, allowedHosts: true },
     build: { outDir: standalone ? 'dist/standalone' : 'dist/site', chunkSizeWarningLimit: 900 },
   };
