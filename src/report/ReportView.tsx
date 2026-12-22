@@ -485,6 +485,7 @@ function ClassTable({ results, current }: { results: Results; current: string })
           <th scope="col">Класс</th>
           <th scope="col">Eср, лк</th>
           <th scope="col">Eмин/Eср</th>
+          <th scope="col">Eв, лк</th>
           <th scope="col">GR</th>
           <th scope="col">Сейчас, лк</th>
           <th scope="col">Сейчас Eмин/Eср</th>
@@ -494,7 +495,7 @@ function ClassTable({ results, current }: { results: Results; current: string })
       {families.map((family) => (
         <tbody key={family}>
           <tr className="group">
-            <th scope="colgroup" colSpan={7}>
+            <th scope="colgroup" colSpan={8}>
               {family}
             </th>
           </tr>
@@ -514,6 +515,7 @@ function ClassTable({ results, current }: { results: Results; current: string })
                 <th scope="row">{n.name}</th>
                 <td>{n.eh.avg === undefined ? '—' : num(n.eh.avg)}</td>
                 <td>{n.eh.u2 === undefined ? '—' : short(n.eh.u2, 2)}</td>
+                <td>{n.ev?.avg === undefined ? '—' : num(n.ev.avg)}</td>
                 <td>{n.gr === undefined ? '—' : num(n.gr)}</td>
                 <td>{num(eh.avg)}</td>
                 <td>{short(eh.u2, 2)}</td>
