@@ -290,6 +290,8 @@ export function moveUnderlay(from: Project, dx: number, dy: number, tag: string)
 
 /** Установка уже построена: высоту и места мачт не трогаем, доводим только светом. */
 export const setHeightLocked = (heightLocked: boolean): void => edit((p) => ({ ...p, heightLocked }));
+export const setReflect = (reflect: boolean): void => edit((p) => ({ ...p, reflect }), 'reflect');
+export const setDaylightZone = (daylightZone: string): void => edit((p) => ({ ...p, daylightZone }));
 
 const same = (a: Rect, b: Rect) =>
   Math.abs(a.cx - b.cx) < 0.3 && Math.abs(a.cy - b.cy) < 0.3 && Math.abs(a.l - b.l) < 0.3 && Math.abs(a.w - b.w) < 0.3;

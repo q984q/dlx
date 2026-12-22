@@ -7,6 +7,8 @@ import {
   type Project,
   type Rect,
 } from './project';
+import { hallOf } from './hall';
+import { indirectOf, type Indirect } from './reflection';
 import { obstaclesOf, visibleMask, type Obstacle } from './shadows';
 import { SPILL_REACH, siteRect, spillRing, spillRow, spillZoneOf, sumSpill, type Spill } from './spill';
 import { DEG, add, frameFromAim, scale, type Vec3 } from './vec';
@@ -206,6 +208,21 @@ export interface Stats {
   u2: number;
 }
 
+/**
+ * Худшая из четырёх плоскостей: в зале вертикаль проверяют по каждой стене отдельно, и брать
+ * минимум сразу по всем направлениям бессмысленно — плоскость, обращённая от прожекторов,
+ * всегда темнее. Возвращаем показатели той плоскости, у которой средняя меньше.
+ */
+function worstPlane(sum: Float64Array, n: number, add: number): Stats {
+  let worst: Stats | null = null;
+  for (let c = 0; c < 4; c++) {
+    const plane = sum.subarray(c * n, (c + 1) * n).map((v) => v + add);
+    const stats = statsOf(plane);
+    if (!worst || stats.avg < worst.avg) worst = stats;
+  }
+  return worst ?? statsOf([]);
+}
+
 export function statsOf(values: ArrayLike<number>, from = 0, count = values.length, k = 1): Stats {
   let sum = 0;
   let min = Infinity;
@@ -318,6 +335,10 @@ export interface Results {
   fifa: { nx: number; ny: number; planes: Float64Array[]; eh: Stats; ev: Stats[] };
   observers: Observer[];
   gr: number;
+  /** Переотражённый свет от стен и свода: null — выключен или это открытая площадка. */
+  indirect?: Indirect | null;
+  /** Вертикаль у стен зала на 1 и 5 м от пола (ВСН 1-73): только для залов. */
+  hallEv?: { z1: Stats; z5: Stats };
   /** Доля света, закрытого трибунами, по точкам сетки проекта; null — препятствий нет. */
   shade: Float64Array | null;
   /** Засветка за границей освещаемой территории по полосам 5/10/20/30 м. */
@@ -335,6 +356,8 @@ export class Solver {
   private fifa: { key: string; field: Field } | null = null;
   /** Вертикальные плоскости: своя высота, по умолчанию тоже 1 м. */
   private vertical: { key: string; field: Field } | null = null;
+  /** Вертикаль зала на 1 и 5 м от пола: два поля, только когда проект в помещении. */
+  private hallEv: { key: string; low: Field; high: Field } | null = null;
   /** Поля засветки: по одному на полосу, чтобы правка прожектора стоила столько же, сколько на поле. */
   private spill = new Map<string, Field>();
 
@@ -374,18 +397,24 @@ export class Solver {
         field: new Field(gridPoints({ ...reference, z: evZ }), verticalNormals(project.pitch)),
       };
     }
+    // Вертикаль зала: ВСН 1-73 задаёт 30 лк на высоте 1…5 м, поэтому считаем два уровня.
+    const room = hallOf(project);
+    if (room) {
+      const hk = JSON.stringify([pitchKey]);
+      if (this.hallEv?.key !== hk) {
+        this.hallEv = {
+          key: hk,
+          low: new Field(gridPoints({ ...reference, z: 1 }), verticalNormals(project.pitch)),
+          high: new Field(gridPoints({ ...reference, z: 5 }), verticalNormals(project.pitch)),
+        };
+      }
+      this.hallEv.low.update(project);
+      this.hallEv.high.update(project);
+    }
     this.grid.field.update(project);
     this.fifa.field.update(project);
     this.vertical.field.update(project);
 
-    const scaled = (v: Float64Array) => v.map((x) => Math.max(0, x) * k);
-    const values = scaled(this.grid.field.sum);
-    const n = reference.nx * reference.ny;
-    const sum = this.fifa.field.sum;
-    const vsum = this.vertical.field.sum;
-    const planes = [scaled(sum), ...[0, 1, 2, 3].map((c) => scaled(vsum.subarray(c * n, (c + 1) * n)))];
-    const [eh, ...ev] = planes.map((p) => statsOf(p));
-    const observers = glare(project, eh!.avg);
     const types = new Map(project.types.map((t) => [t.id, t]));
     let power = 0;
     let flux = 0;
@@ -394,12 +423,36 @@ export class Solver {
       power += t?.power ?? 0;
       flux += luminaireFlux(l, t);
     }
+
+    const scaled = (v: Float64Array) => v.map((x) => Math.max(0, x) * k);
+    const n = reference.nx * reference.ny;
+    const sum = this.fifa.field.sum;
+    const vsum = this.vertical.field.sum;
+    const direct = [scaled(sum), ...[0, 1, 2, 3].map((c) => scaled(vsum.subarray(c * n, (c + 1) * n)))];
+    const directEh = statsOf(direct[0]!);
+    // Переотражённый свет добавляется равномерно: к горизонтали целиком, к вертикалям вдвое меньше.
+    const indirect = project.reflect ? indirectOf(project, flux * k, directEh.avg) : null;
+    const hs = indirect?.horizontal ?? 0;
+    const vs = indirect?.vertical ?? 0;
+    const values = scaled(this.grid.field.sum).map((v) => v + hs);
+    const planes = direct.map((p, i) => p.map((v) => v + (i === 0 ? hs : vs)));
+    const [eh, ...ev] = planes.map((p) => statsOf(p));
+    const observers = glare(project, eh!.avg);
+    let hallEv: { z1: Stats; z5: Stats } | undefined;
+    if (room && this.hallEv) {
+      hallEv = {
+        z1: worstPlane(scaled(this.hallEv.low.sum), n, vs),
+        z5: worstPlane(scaled(this.hallEv.high.sum), n, vs),
+      };
+    }
     return {
       values,
       main: statsOf(values),
       fifa: { nx: reference.nx, ny: reference.ny, planes, eh: eh!, ev },
       observers,
       gr: observers.reduce((m, o) => Math.max(m, o.gr), 0),
+      indirect,
+      hallEv,
       shade: this.grid.field.shade(),
       spill: this.spillOf(project),
       power,

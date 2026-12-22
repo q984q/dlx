@@ -18,7 +18,9 @@ import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle, setInfo, setNorm } from '../state/actions';
 import { sportOf } from '../core/sports';
 import { pitchKit, pitchMarks } from '../plan/pitch-marks';
+import { daylightOf } from '../core/daylight';
 import { hallOf, mountName } from '../core/hall';
+import { surfacesOf } from '../core/reflection';
 import { useOutcome, useStore, type Outcome } from '../state/store';
 import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
@@ -133,6 +135,14 @@ export default function ReportView() {
             <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
+            {results.indirect ? (
+              <Fact
+                label="Переотражённый свет"
+                value={`+${num(results.indirect.horizontal)} лк (${num(results.indirect.share * 100)} % от прямого), ρ ${num(results.indirect.surfaces.rho, 2)}`}
+              />
+            ) : hall ? (
+              <Fact label="Переотражённый свет" value={`не учтён — считается только прямой (ρ поверхностей ${num(surfacesOf(project)?.rho ?? 0, 2)})`} />
+            ) : null}
             <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над ${sport.place === 'hall' ? 'полом' : 'покрытием'}`} />
             {project.stands && !hall ? (
               <Fact
@@ -166,6 +176,7 @@ export default function ReportView() {
           <Glare results={results} norm={norm} hall={!!hall} />
         </Block>
 
+        <DaylightBlock project={project} />
         {hall ? null : (
           <Block title="Засветка за пределами участка">
             <SpillTable results={results} />
@@ -693,6 +704,39 @@ function Advice({ items }: { items: ReturnType<typeof advice> }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Дневной свет: оценка КЕО по окнам зала. Это не протокол — считается геометрическая
+ * составляющая плюс отражённая по методу раздельного потока, без солнца и затенения.
+ */
+function DaylightBlock({ project }: { project: Project }) {
+  const zone = project.daylightZone ?? '3';
+  const day = useMemo(() => daylightOf(project, zone), [project, zone]);
+  if (!day) return null;
+  const low = day.below * 100;
+  const tone = day.avg >= day.need ? 'is-info' : 'is-fail';
+  return (
+    <Block title="Дневной свет (оценка)">
+      <p className={`sheet-verdict ${tone}`}>
+        КЕО в среднем {num(day.avg, 2)} %, наименьший {num(day.min, 2)} % при ориентире {num(day.need, 2)} % —{' '}
+        {low > 50 ? `ниже ориентира на ${num(low)} % площади` : `${num(100 - low)} % площади не ниже ориентира`}
+      </p>
+      <dl className="sheet-facts">
+        <Fact label="Остекление" value={`${num(day.glass, 1)} м², пропускание 0,72`} />
+        <Fact label="От окон" value={`${num(day.sky, 2)} %`} />
+        <Fact label="От отражений" value={`${num(day.reflected, 2)} %`} />
+        <Fact label="Пояс светового климата" value={`${['I', 'II', 'III'][Number(zone) - 1] ?? zone}, боковое освещение`} />
+        <Fact label="Наибольший КЕО" value={`${num(day.max, 2)} %`} />
+      </dl>
+      <p className="sheet-note">
+        Оценка, а не протокол: небо сплошной облачности по МКО, окна — прямоугольные ленты на стенах, без солнца, инсоляции, затенения соседними
+        зданиями, штор, переплётов и откосов. Отражённая составляющая — метод раздельного потока (BRE). Ориентир — 60 % от табличного КЕО для
+        общественных зданий (СН РК 2.04-05-2002*, табл. 5): для залов это {num(day.need, 2)} % при поясе {['I', 'II', 'III'][Number(zone) - 1] ?? zone}.
+        Спортивные сооружения из области применения этих норм исключены, поэтому значение служит для проверки решения, а не для сдачи.
+      </p>
+    </Block>
   );
 }
 

@@ -34,7 +34,9 @@ import {
   setLampType,
   setMaintenance,
   setPitch,
+  setDaylightZone,
   setHeightLocked,
+  setReflect,
   setEvZ,
   setFence,
   setHall,
@@ -61,6 +63,7 @@ import { lamps, masts, num, plural, short } from './format';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import { SportPicker } from './SportPicker';
+import { HALL_SHARE, KEO_ZONE } from '../core/daylight';
 import { defaultWindows, hallOf, MIN_HALL, MOUNTS } from '../core/hall';
 import { STATUS_TEXT, tilesOf } from './Scoreboard';
 import { useCollapsed } from './sections';
@@ -272,7 +275,7 @@ function ProjectPanel({ project }: { project: Project }) {
               />
               <span>
                 В зале есть окна
-                <small>Ленты остекления видно в 3D и на плане: к ним не ставят прожекторы вплотную. Дневной свет расчёт не учитывает — проверяется только искусственное освещение.</small>
+                <small>Ленты остекления видно в 3D и на плане. По ним же оценивается дневной свет: КЕО методом раздельного потока, без солнца и затенения соседями.</small>
               </span>
             </label>
             {hall.windows ? (
@@ -289,6 +292,18 @@ function ProjectPanel({ project }: { project: Project }) {
                       }
                     >
                       {side.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="chips" role="group" aria-label="Пояс светового климата">
+                  {['1', '2', '3'].map((z, i) => (
+                    <button
+                      key={z}
+                      aria-pressed={(project.daylightZone ?? '3') === z}
+                      onClick={() => setDaylightZone(z)}
+                      title={`Пояс светового климата ${['I', 'II', 'III'][i]}: требуемый КЕО для зала ${(KEO_ZONE[z]! * HALL_SHARE).toFixed(2).replace('.', ',')} %`}
+                    >
+                      {['I', 'II', 'III'][i]}
                     </button>
                   ))}
                 </div>
@@ -314,6 +329,16 @@ function ProjectPanel({ project }: { project: Project }) {
                 </div>
               </>
             ) : null}
+            <label className="check">
+              <input type="checkbox" checked={!!project.reflect} onChange={(e) => setReflect(e.currentTarget.checked)} />
+              <span>
+                Учитывать переотражённый свет
+                <small>
+                  Пол, стены и свод возвращают часть потока: добавка Φ·ρ/(A·(1 − ρ)) равномерно по площадке, коэффициенты отражения 0,2 / 0,5 / 0,7.
+                  Это оценка, а не трассировка лучей: добавка одинаковая, тени и блики от отражений не считаются.
+                </small>
+              </span>
+            </label>
           </div>
         ) : (
           <label className="check">
