@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { advice } from '../core/advice';
-import { zoneOf } from '../core/zones';
+import { zoneMap, zoneOf } from '../core/zones';
 import { aimAngles, MAX_TILT } from '../core/angles';
 import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
 import { activeGrid } from '../core/project';
@@ -18,6 +18,7 @@ import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { STATUS_TEXT, verdict } from '../ui/Scoreboard';
 import { aimingCsv, valuesCsv } from './csv';
+import { drawZoneFigure, MAST_COLORS } from './zones-figure';
 
 export default function ReportView() {
   const project = useStore((s) => s.project)!;
@@ -356,42 +357,50 @@ function ValuesTable({ outcome }: { outcome: Outcome }) {
   );
 }
 
+/**
+ * Рисунок «зоны → прожекторы»: поле на девять зон, в каждой — сколько прожекторов какой
+ * мачты туда целится. Сразу видно, кто держит углы, а какая зона осталась тёмной.
+ */
+function ZonesFigure({ project }: { project: Project }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [ready, setReady] = useState(false);
+  const W = 760;
+  const H = Math.max(250, Math.round((W - 92) * (project.pitch.w / project.pitch.l) + 68));
+  const map = useMemo(() => zoneMap(project), [project]);
+  useEffect(() => void document.fonts.load("600 12px 'Sofia Sans Extra Condensed Variable'", '0лк').then(() => setReady(true)), []);
+  useLayoutEffect(() => {
+    const el = canvas.current!;
+    const k = 2;
+    el.width = W * k;
+    el.height = H * k;
+    const ctx = el.getContext('2d')!;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawZoneFigure(ctx, W, H, project, map, 'paper');
+  }, [project, map, H, ready, canvas]);
+  const empty = map.zones.filter((z) => z.shares.length === 0).length;
+  return (
+    <figure className="zone-figure">
+      <canvas ref={canvas} style={{ aspectRatio: `${W} / ${H}` }} aria-label="Зоны поля и прожекторы, которые в них светят" />
+      <figcaption>
+        {project.masts.map((m, i) => (
+          <span key={m.id}>
+            <i style={{ background: MAST_COLORS[i % MAST_COLORS.length] }} />
+            {m.name} — {project.luminaires.filter((l) => l.mastId === m.id).length}
+          </span>
+        ))}
+        {map.outside > 0 && <span>Мимо поля: {map.outside}</span>}
+        {empty > 0 && <span>Зон без прожекторов: {empty}</span>}
+      </figcaption>
+    </figure>
+  );
+}
+
 function AimingTables({ project }: { project: Project }) {
   const steep = project.luminaires.filter((l) => aimAngles(l).tilt > MAX_TILT).length;
   return (
     <>
       {steep > 0 && <p className="sheet-note">Положе 70° от вертикали стоят {lamps(steep)}: руководства FIFA и УЕФА советуют так не наводить.</p>}
-      <table className="sheet-table is-tight zone-map">
-        <caption>Что освещает каждая мачта</caption>
-        <thead>
-          <tr>
-            <th scope="col">Мачта</th>
-            <th scope="col" className="is-text">
-              Зоны поля
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {project.masts.map((m) => {
-            const counts = new Map<string, number>();
-            for (const l of project.luminaires.filter((x) => x.mastId === m.id)) {
-              const zone = zoneOf(project.pitch, l.aim[0], l.aim[1]);
-              counts.set(zone, (counts.get(zone) ?? 0) + 1);
-            }
-            const list = [...counts].sort((a, b) => b[1] - a[1]);
-            return (
-              <tr key={m.id} className="is-info">
-                <th scope="row">{m.name}</th>
-                <td className="is-text">
-                  {list.length === 0
-                    ? 'нет прожекторов'
-                    : list.map(([zone, n]) => `${zone} — ${lamps(n)}`).join(', ')}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <ZonesFigure project={project} />
       <div className="aiming">
         {project.masts.map((m) => (
           <table key={m.id} className="sheet-table">
