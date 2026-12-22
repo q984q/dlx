@@ -9,6 +9,7 @@ export const world = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -
 
 const PICK = new THREE.Color('#ff4fa0');
 const STEEL = new THREE.Color('#5d6b78');
+const POLE = '#6d7a87';
 const GLASS = new THREE.Color('#fff3cf');
 
 interface Lamp {
@@ -36,7 +37,8 @@ export class Rig {
   rebuild(project: Project, picked: ReadonlySet<string>, rays: boolean): void {
     this.clear();
     const types = new Map(project.types.map((t) => [t.id, t]));
-    const poles = new THREE.MeshBasicMaterial({ color: '#3a4652' });
+    // Мачты светлее неба: иначе тёмные стойки пропадают на фоне и кажется, что рамы висят в воздухе.
+    const poles = new THREE.MeshBasicMaterial({ color: POLE });
     const boxes: { matrix: THREE.Matrix4; glass: THREE.Matrix4; id: string }[] = [];
     const rayPoints: number[] = [];
     const pickPoints: number[] = [];
@@ -44,7 +46,7 @@ export class Rig {
     for (const mast of project.masts) {
       const own = project.luminaires.filter((l) => l.mastId === mast.id);
       const facing = Math.atan2(project.pitch.cy - mast.y, project.pitch.cx - mast.x);
-      const radius = Math.max(0.12, mast.h * 0.011);
+      const radius = Math.max(0.14, mast.h * 0.014);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.55, radius, mast.h, 10), poles);
       pole.position.set(mast.x, mast.h / 2, -mast.y);
       pole.userData.mastId = mast.id;

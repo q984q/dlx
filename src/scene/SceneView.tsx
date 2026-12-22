@@ -9,7 +9,7 @@ import { Legend } from '../plan/Legend';
 import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle } from '../state/actions';
 import { setState, useOutcome, useStore, type Outcome } from '../state/store';
-import { num, short } from '../ui/format';
+import { lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
 import { verdict } from '../ui/Scoreboard';
 import { toggleFullscreen } from '../ui/TopBar';
@@ -34,6 +34,7 @@ export default function SceneView() {
   const key = useStore((s) => s.key);
   const selection = useStore((s) => s.selection);
   const present = useStore((s) => s.present);
+  const origin = useStore((s) => s.origin);
   const snapshot = useStore((s) => s.snapshot);
   const [chart, setChart] = useState(false);
   const [rays, setRays] = useState(false);
@@ -41,6 +42,9 @@ export default function SceneView() {
   const map = useMap(project, outcome.shown.z);
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
+  /** Текущий автоматический вид: его пересчитываем, когда меняется размер кадра. */
+  const auto = useRef<Spot | null>('overview');
+  const goRef = useRef<(to: Spot) => void>(() => {});
   const [failed, setFailed] = useState(false);
   const [spot, setSpot] = useState<Spot>('overview');
   const { results } = outcome;
@@ -113,13 +117,19 @@ export default function SceneView() {
     };
 
     controls.addEventListener('change', draw);
-    controls.addEventListener('start', () => (flight.on = false));
+    controls.addEventListener('start', () => {
+      flight.on = false;
+      auto.current = null;
+    });
     const observer = new ResizeObserver(() => {
       if (!el.clientWidth || !el.clientHeight) return;
       renderer.setSize(el.clientWidth, el.clientHeight);
       camera.aspect = el.clientWidth / el.clientHeight;
       camera.updateProjectionMatrix();
-      draw();
+      // Покадровый вид подгоняем под новый размер: открыли показ — поле снова вписано в кадр.
+      const autoSpot = auto.current;
+      if (autoSpot) goRef.current(autoSpot);
+      else draw();
     });
     observer.observe(el);
 
@@ -173,6 +183,7 @@ export default function SceneView() {
   const go = (to: Spot, animate = true) => {
     const s = stage.current;
     if (!s) return;
+    auto.current = to;
     setSpot(to);
     const [eye, target] = viewpoint(to, project, blinded, source, s.camera.aspect);
     const fov = to === 'player' ? 70 : to === 'stand' ? 54 : 50;
@@ -187,6 +198,10 @@ export default function SceneView() {
       s.draw();
     }
   };
+  useEffect(() => {
+    goRef.current = go;
+  });
+
   useEffect(() => {
     go('overview', false);
     // При открытии камера сразу встаёт на место, дальше виды сменяются плавно.
@@ -237,7 +252,7 @@ export default function SceneView() {
   return (
     <div className={`stage${present ? ' is-present' : ''}`}>
       <div className="stage-canvas" ref={host}>
-        {present && <PresentCard project={project} outcome={outcome} />}
+        {present && <PresentCard project={project} outcome={outcome} origin={origin} />}
       </div>
       <div className="stage-bar">
         {chart && <Legend map={map} />}
@@ -276,7 +291,7 @@ export default function SceneView() {
 }
 
 /** Карточка для клиента: что за объект и что получилось. */
-function PresentCard({ project, outcome }: { project: Project; outcome: Outcome }) {
+function PresentCard({ project, outcome, origin }: { project: Project; outcome: Outcome; origin: string }) {
   const { ok, text } = verdict(outcome.criteria);
   const pick = (id: string) => outcome.criteria.find((c) => c.id === id);
   const avg = pick('avg') ?? pick('ev0');
@@ -284,9 +299,9 @@ function PresentCard({ project, outcome }: { project: Project; outcome: Outcome 
   const gr = pick('gr');
   return (
     <div className="present-card">
-      <h1>{projectTitle(project, '') || 'Футбольное поле'}</h1>
+      <h1>{projectTitle(project, origin)}</h1>
       <p>
-        {short(project.pitch.l)} × {short(project.pitch.w)} м · {project.luminaires.length} прожекторов · {short(project.masts.length, 0)} мачты
+        {short(project.pitch.l)} × {short(project.pitch.w)} м · {lamps(project.luminaires.length)} · {masts(project.masts.length)}
       </p>
       <dl>
         {avg && (
@@ -354,16 +369,25 @@ function viewpoint(to: Spot, p: Project, blinded: Observer, source: [number, num
     ...p.masts.map((m): [number, number] => [m.x, m.y]),
   ];
   for (const [x, y] of corners) points.push(world([x, y, 0]), world([x, y, Math.max(6, mastsTop(p, x, y))]));
-  const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+  const box = new THREE.Box3().setFromPoints(points);
   const from = new THREE.Vector3(l >= w ? -0.5 : -0.4, 0.84, l >= w ? 0.5 : 0.72).normalize();
-  return [center.clone().addScaledVector(from, fitDistance(points, center, from, 50, aspect)), center];
+  // Два прохода: сначала подбираем дистанцию, потом сдвигаем точку взгляда к центру содержимого
+  // и подбираем дистанцию заново — после сдвига крайние точки проецируются иначе.
+  let target = box.getCenter(new THREE.Vector3());
+  let far = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const fit = frame(points, target, from, 50, aspect);
+    far = fit.far;
+    target = target.clone().addScaledVector(fit.up, fit.shift);
+  }
+  return [target.clone().addScaledVector(from, far), target];
 }
 
 /**
- * Насколько далеко отодвинуть камеру: считаем по восьми крайним точкам сцены, а не по описанной сфере —
- * иначе плоское поле занимает половину кадра, а вокруг пустота.
+ * Насколько далеко отодвинуть камеру и насколько поднять точку взгляда: считаем по крайним точкам сцены,
+ * а не по описанной сфере — иначе плоское поле занимает половину кадра, а вокруг пустота.
  */
-function fitDistance(points: THREE.Vector3[], center: THREE.Vector3, from: THREE.Vector3, fov: number, aspect: number): number {
+function frame(points: THREE.Vector3[], center: THREE.Vector3, from: THREE.Vector3, fov: number, aspect: number) {
   const forward = from.clone().negate();
   const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
   const up = new THREE.Vector3().crossVectors(right, forward).normalize();
@@ -373,10 +397,21 @@ function fitDistance(points: THREE.Vector3[], center: THREE.Vector3, from: THREE
   for (const point of points) {
     const v = point.clone().sub(center);
     const z = v.dot(forward);
-    far = Math.max(far, z + Math.abs(v.dot(up)) / tanV, z + Math.abs(v.dot(right)) / tanH);
+    // Глубина точки от камеры — far + z: точки перед целью ближе, поэтому запас им нужен больше.
+    far = Math.max(far, Math.abs(v.dot(up)) / tanV - z, Math.abs(v.dot(right)) / tanH - z);
   }
-  // Небольшой запас: верх кадра занимают верхушки мачт, низ — их основания.
-  return Math.max(32, far * 0.97);
+  far = Math.max(32, far * 1.08);
+  // Центруем по вертикали: сверху остаётся место под верхушки мачт, снизу — под их основания.
+  let low = Infinity;
+  let high = -Infinity;
+  for (const point of points) {
+    const v = point.clone().sub(center);
+    const depth = Math.max(1, far + v.dot(forward));
+    const projected = (v.dot(up) * far) / depth;
+    low = Math.min(low, projected);
+    high = Math.max(high, projected);
+  }
+  return { far, shift: (low + high) / 2, up };
 }
 
 const mastsTop = (p: Project, x: number, y: number) => p.masts.find((m) => m.x === x && m.y === y)?.h ?? 0;
