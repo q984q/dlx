@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { advice } from '../core/advice';
+import { zoneOf } from '../core/zones';
 import { aimAngles, MAX_TILT } from '../core/angles';
-import { normTitle, type Criterion } from '../core/norms';
+import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norms';
+import type { Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
 import { drawPlan, fitCamera, lux, type PlanStyle } from '../plan/draw';
 import type { MapField } from '../plan/map-field';
 import { bandColors, css } from '../plan/palette';
 import { useMap } from '../plan/use-map';
-import { download, fileBase, projectTitle, setInfo } from '../state/actions';
+import { download, fileBase, projectTitle, setInfo, setNorm } from '../state/actions';
 import { useOutcome, useStore, type Outcome } from '../state/store';
 import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
@@ -69,6 +72,10 @@ export default function ReportView() {
           </p>
         </Block>
 
+        <Block title="Рекомендации">
+          <Advice items={advice(project, norm, results, criteria)} />
+        </Block>
+
         <Block title="План освещённости">
           <PlanFigure project={project} outcome={outcome} map={map} canvas={canvas} />
         </Block>
@@ -86,6 +93,18 @@ export default function ReportView() {
           <TypesTable project={project} />
         </Block>
 
+        <Block title="Слепящее действие для игроков">
+          <Glare results={results} norm={norm} />
+        </Block>
+
+        <Block title="Классы и требования">
+          <p className="sheet-note">
+            Что требует каждый класс и что получается в этом проекте сейчас (одни и те же точки, меняются только нормы). В последнем столбце — сколько
+            требований класса выполнено; строку можно выбрать, и табло с протоколом пересчитаются под неё.
+          </p>
+          <ClassTable results={results} current={norm.id} />
+        </Block>
+
         <Block title={`Освещённость в точках сетки, лк`} wide>
           <p className="sheet-note">
             {outcome.shown.nx} × {outcome.shown.ny} точек, высота {short(outcome.shown.z)} м, горизонтальная плоскость.
@@ -94,7 +113,10 @@ export default function ReportView() {
         </Block>
 
         <Block title="Наведение прожекторов">
-          <p className="sheet-note">Координаты в метрах, углы в градусах. Угол отсчитан от вертикали, азимут — от оси X против часовой стрелки.</p>
+          <p className="sheet-note">
+            Координаты в метрах, углы в градусах. Угол отсчитан от вертикали, азимут — от оси X против часовой стрелки, «куда светит» — место поля, куда
+            попадает ось луча. Если строка помечена красным, луч уходит мимо поля.
+          </p>
           <AimingTables project={project} />
         </Block>
 
@@ -153,7 +175,7 @@ function Criteria({ criteria }: { criteria: Criterion[] }) {
           <th scope="col">Показатель</th>
           <th scope="col">Расчёт</th>
           <th scope="col">Норма</th>
-          <th scope="col">Итог</th>
+          <th scope="col">Выполнено</th>
         </tr>
       </thead>
       {groups.map((g) => (
@@ -201,7 +223,7 @@ function PlanFigure({ project, outcome, map, canvas }: { project: Project; outco
     const none: ReadonlySet<string> = new Set();
     const style: PlanStyle = {
       theme: 'paper',
-      layers: { map: true, lines: true, values: true, rays: false },
+      layers: { map: true, lines: true, values: true, rays: project.luminaires.length <= 60 },
       picked: none,
       linked: none,
       mastId: null,
@@ -318,6 +340,37 @@ function AimingTables({ project }: { project: Project }) {
   return (
     <>
       {steep > 0 && <p className="sheet-note">Положе 70° от вертикали стоят {lamps(steep)}: руководства FIFA и УЕФА советуют так не наводить.</p>}
+      <table className="sheet-table is-tight zone-map">
+        <caption>Что освещает каждая мачта</caption>
+        <thead>
+          <tr>
+            <th scope="col">Мачта</th>
+            <th scope="col" className="is-text">
+              Зоны поля
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {project.masts.map((m) => {
+            const counts = new Map<string, number>();
+            for (const l of project.luminaires.filter((x) => x.mastId === m.id)) {
+              const zone = zoneOf(project.pitch, l.aim[0], l.aim[1]);
+              counts.set(zone, (counts.get(zone) ?? 0) + 1);
+            }
+            const list = [...counts].sort((a, b) => b[1] - a[1]);
+            return (
+              <tr key={m.id} className="is-info">
+                <th scope="row">{m.name}</th>
+                <td className="is-text">
+                  {list.length === 0
+                    ? 'нет прожекторов'
+                    : list.map(([zone, n]) => `${zone} — ${lamps(n)}`).join(', ')}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
       <div className="aiming">
         {project.masts.map((m) => (
           <table key={m.id} className="sheet-table">
@@ -331,6 +384,7 @@ function AimingTables({ project }: { project: Project }) {
                 <th scope="col">Y</th>
                 <th scope="col">Угол</th>
                 <th scope="col">Азимут</th>
+                <th scope="col">Куда светит</th>
               </tr>
             </thead>
             <tbody>
@@ -338,6 +392,7 @@ function AimingTables({ project }: { project: Project }) {
                 .filter((l) => l.mastId === m.id)
                 .map((l, i) => {
                   const a = aimAngles(l);
+                  const where = zoneOf(project.pitch, l.aim[0], l.aim[1]);
                   return (
                     <tr key={l.id} title={typeOf(project, l)?.name}>
                       <th scope="row">{i + 1}</th>
@@ -345,6 +400,7 @@ function AimingTables({ project }: { project: Project }) {
                       <td>{num(l.aim[1], 1)}</td>
                       <td>{num(a.tilt, 1)}</td>
                       <td>{num(a.azimuth, 1)}</td>
+                      <td className={`is-text${where === 'мимо поля' ? ' cell-fail' : ''}`}>{where}</td>
                     </tr>
                   );
                 })}
@@ -353,5 +409,120 @@ function AimingTables({ project }: { project: Project }) {
         ))}
       </div>
     </>
+  );
+}
+
+function Advice({ items }: { items: ReturnType<typeof advice> }) {
+  if (items.length === 0) return <p className="sheet-note">Замечаний нет.</p>;
+  return (
+    <ul className="advice">
+      {items.map((a) => (
+        <li key={a.id} className={`is-${a.tone}`}>
+          <strong>{a.title}</strong>
+          <span>{a.body}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Glare({ results, norm }: { results: Results; norm: Norm }) {
+  const observers = results.observers;
+  const limit = norm.gr;
+  const worst = observers.reduce((a, b) => (b.gr > a.gr ? b : a), observers[0]!);
+  const over = limit === undefined ? 0 : observers.filter((o) => o.gr > limit).length;
+  const worst5 = [...observers].sort((a, b) => b.gr - a.gr).slice(0, 5);
+  const tone = limit === undefined ? 'is-info' : results.gr > limit ? 'is-fail' : 'is-pass';
+  return (
+    <>
+      <p className={`sheet-verdict ${tone}`}>
+        {limit !== undefined && <Icon name={tone === 'is-fail' ? 'cross' : 'check'} />}
+        {limit === undefined
+          ? `GR ${num(results.gr)} — выбранная норма слепящее действие не ограничивает`
+          : `GR ${num(results.gr)} при пределе ${num(limit)} — ${results.gr > limit ? 'не выполнено' : 'выполнено'}`}
+      </p>
+      <dl className="sheet-facts">
+        <Fact label="Худшая точка" value={`X ${short(worst.x, 1)}, Y ${short(worst.y, 1)} м`} />
+        <Fact label="Направление взгляда" value={`${num(worst.azimuth)}°`} />
+        <Fact label="Точек выше предела" value={limit === undefined ? '—' : `${over} из ${observers.length}`} />
+        <Fact label="Высота глаз" value="1,75 м" />
+      </dl>
+      <table className="sheet-table is-tight">
+        <caption>Пять самых слепящих точек</caption>
+        <thead>
+          <tr>
+            <th scope="col">X, м</th>
+            <th scope="col">Y, м</th>
+            <th scope="col">GR</th>
+            <th scope="col">Взгляд</th>
+          </tr>
+        </thead>
+        <tbody>
+          {worst5.map((o, i) => (
+            <tr key={i} className={limit !== undefined && o.gr > limit ? 'is-fail' : 'is-pass'}>
+              <td>{short(o.x, 1)}</td>
+              <td>{short(o.y, 1)}</td>
+              <td>{num(o.gr)}</td>
+              <td>{num(o.azimuth)}°</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sheet-note">
+        GR по CIE 112: игрок стоит в точке поля, глаза на 1,75 м, взгляд поворачивается через 15° с наклоном 2° вниз. Показатель растёт, когда прожектор
+        светит в сторону смотрящего; в руководстве УЕФА предел для игровых полей — 50.
+      </p>
+    </>
+  );
+}
+
+function ClassTable({ results, current }: { results: Results; current: string }) {
+  const families = [...new Set(NORMS.map((n) => n.family))];
+  return (
+    <table className="sheet-table is-clickable">
+      <thead>
+        <tr>
+          <th scope="col">Класс</th>
+          <th scope="col">Eср, лк</th>
+          <th scope="col">Eмин/Eср</th>
+          <th scope="col">GR</th>
+          <th scope="col">Сейчас, лк</th>
+          <th scope="col">Сейчас Eмин/Eср</th>
+          <th scope="col">Выполнено</th>
+        </tr>
+      </thead>
+      {families.map((family) => (
+        <tbody key={family}>
+          <tr className="group">
+            <th scope="colgroup" colSpan={7}>
+              {family}
+            </th>
+          </tr>
+          {NORMS.filter((n) => n.family === family).map((n) => {
+            const list = check(n, results);
+            const eh = n.grid === 'fifa' ? results.fifa.eh : results.main;
+            const failed = list.filter((c) => c.status === 'fail').length;
+            const checked = list.filter((c) => c.status !== 'info').length;
+            const state = failed === 0 ? 'проходит' : failed === checked ? 'не проходит' : `${checked - failed} из ${checked}`;
+            return (
+              <tr
+                key={n.id}
+                className={`is-info${n.id === current ? ' is-current' : ''}`}
+                onClick={() => setNorm(n.id)}
+                title="Выбрать эту норму"
+              >
+                <th scope="row">{n.name}</th>
+                <td>{n.eh.avg === undefined ? '—' : num(n.eh.avg)}</td>
+                <td>{n.eh.u2 === undefined ? '—' : short(n.eh.u2, 2)}</td>
+                <td>{n.gr === undefined ? '—' : num(n.gr)}</td>
+                <td>{num(eh.avg)}</td>
+                <td>{short(eh.u2, 2)}</td>
+                <td className={failed === 0 ? 'cell-pass' : 'cell-fail'}>{state}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      ))}
+    </table>
   );
 }

@@ -1,0 +1,243 @@
+import { aimAngles } from './angles';
+import { suggestHeight, type Layout } from './design';
+import type { Results } from './lighting';
+import { aimPolicy, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
+import { summarize } from './photometry';
+import { typeOf, type Project } from './project';
+import { zoneOf } from './zones';
+
+/**
+ * Рекомендации по проекту: что именно не сходится с нормой и что с этим делать.
+ * Правила опираются на требования класса и на геометрию установки — высоту мачт,
+ * раскладку, наклон лучей, — поэтому совет каждый раз конкретный: не «повысьте
+ * равномерность», а «добавьте 12 прожекторов» или «поднимите мачты с 12 до 35 м».
+ */
+
+export type AdviceTone = 'ok' | 'warn' | 'fail';
+
+export interface Advice {
+  id: string;
+  tone: AdviceTone;
+  title: string;
+  body: string;
+}
+
+/** Число по-русски: запятая в дробях, без хвостовых нулей. */
+const rus = (v: number, digits = 0) => {
+  if (!Number.isFinite(v)) return '—';
+  const fixed = v.toFixed(digits);
+  return (digits > 0 ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed).replace('.', ',');
+};
+
+/** Русское склонение: 1 прожектор, 2 прожектора, 5 прожекторов. */
+const plural = (n: number, forms: [string, string, string]) => {
+  const tail = Math.abs(n) % 100;
+  const last = tail % 10;
+  if (tail > 10 && tail < 20) return forms[2];
+  if (last > 1 && last < 5) return forms[1];
+  return last === 1 ? forms[0] : forms[2];
+};
+const lamps = (n: number) => plural(n, ['прожектор', 'прожектора', 'прожекторов']);
+const lampsGen = (n: number) => plural(n, ['прожектора', 'прожекторов', 'прожекторов']);
+
+/** Раскладка мачт — чтобы понять, как поднимать установку. */
+function layoutOf(project: Project): Layout {
+  const { pitch } = project;
+  const n = project.masts.length;
+  const outX = n > 0 && project.masts.every((m) => Math.abs(m.x - pitch.cx) > pitch.l / 2 + 0.5);
+  const outY = n > 0 && project.masts.every((m) => Math.abs(m.y - pitch.cy) > pitch.w / 2 + 0.5);
+  if (n <= 4) return outX && outY ? 'corners' : 'sides4';
+  if (n <= 6) return 'sides6';
+  return n <= 8 ? 'sides8' : 'mixed8';
+}
+
+const offsetOf = (project: Project): number => {
+  const half = { x: project.pitch.l / 2, y: project.pitch.w / 2 };
+  const out = project.masts.map((m) => Math.max(Math.abs(m.x - project.pitch.cx) - half.x, Math.abs(m.y - project.pitch.cy) - half.y));
+  const avg = out.reduce((a, b) => a + b, 0) / Math.max(1, out.length);
+  return Math.max(3, Math.round(avg * 10) / 10);
+};
+
+export function advice(project: Project, norm: Norm, results: Results, criteria: Criterion[]): Advice[] {
+  const out: Advice[] = [];
+  const fifa = norm.grid === 'fifa';
+  const eh = fifa ? results.fifa.eh : results.main;
+  const failed = (id: string) => criteria.find((c) => c.id === id)?.status === 'fail';
+  const required = norm.eh.avg ?? 0;
+  const count = project.luminaires.length;
+  const area = project.pitch.l * project.pitch.w;
+  const heights = project.masts.map((m) => m.h);
+  const tallest = heights.length ? Math.max(...heights) : 0;
+  const layout = layoutOf(project);
+  const offset = offsetOf(project);
+  const wantHeight = suggestHeight(layout, project.pitch.l, project.pitch.w, offset);
+  const corners = layout === 'corners';
+
+  if (count === 0) {
+    return [
+      {
+        id: 'empty',
+        tone: 'fail',
+        title: 'В проекте нет прожекторов',
+        body: 'Добавьте прожекторы на мачты в свойствах проекта или нажмите «Подобрать» — иначе считать нечего и все точки поля будут тёмными.',
+      },
+    ];
+  }
+
+  const blind = project.luminaires.filter((l) => {
+    const type = typeOf(project, l);
+    return !type || summarize(type).peak <= 0;
+  }).length;
+  if (blind > 0) {
+    out.push({
+      id: 'blind',
+      tone: 'warn',
+      title: `У ${blind} ${lampsGen(blind)} нет кривой силы света`,
+      body:
+        'Такие прожекторы в расчёт не входят, и поле выглядит темнее, чем будет на самом деле. Загрузите файл IES или LDT ' +
+        'в свойствах типа прожектора — расчёт сразу пересчитается.',
+    });
+  }
+
+  const outside = project.luminaires.filter((l) => zoneOf(project.pitch, l.aim[0], l.aim[1]) === 'мимо поля').length;
+  if (outside > 0) {
+    out.push({
+      id: 'outside',
+      tone: 'warn',
+      title: `${outside} ${lamps(outside)} ${outside === 1 ? 'светит' : 'светят'} мимо поля`,
+      body:
+        'Точка прицеливания лежит за границей поля: такой свет уходит в грунт или на трибуны и в норму не попадает. ' +
+        'Проверьте прицелы на плане — таблица наведения показывает, какая зона у каждого прожектора.',
+    });
+  }
+
+  if (required > 0 && eh.avg < required) {
+    const factor = required / Math.max(eh.avg, 0.01);
+    const need = Math.max(count + 1, Math.ceil(count * factor));
+    const extra = need - count;
+    out.push({
+      id: 'average',
+      tone: 'fail',
+      title: `Не хватает средней: ${rus(eh.avg)} из ${rus(required)} лк`,
+      body:
+        `Нужно примерно в ${rus(factor, 2)} раза больше света: добавить ${extra} ${lamps(extra)} к нынешним ${count} ` +
+        `или поставить лампы мощнее. Если мачты ниже ${rus(wantHeight)} м, часть света уходит мимо поля — подняв их, ` +
+        `вы получите ту же среднюю меньшим числом прожекторов.`,
+    });
+  } else if (required > 0 && eh.avg > required * 1.6) {
+    const spare = Math.floor(count * (1 - (required * 1.05) / eh.avg));
+    out.push({
+      id: 'overbright',
+      tone: 'warn',
+      title: `Пересвет: ${rus(eh.avg)} лк при норме ${rus(required)}`,
+      body:
+        `Поле светит на ${rus((eh.avg / required - 1) * 100)} % ярче нормы — это лишние ${rus(results.power / 1000, 1)} кВт ` +
+        `и слепящее действие выше нужного. Можно снять примерно ${spare} ${lamps(spare)} или уменьшить поток и поправить прицелы.`,
+    });
+  }
+
+  if (failed('u2') || failed('u1')) {
+    const u2 = criteria.find((c) => c.id === 'u2');
+    const u1 = criteria.find((c) => c.id === 'u1');
+    const parts: string[] = [];
+    if (u2 && u2.status === 'fail') parts.push(`Eмин/Eср ${rus(u2.value, 2)} при норме ${rus(u2.limit ?? 0, 2)}`);
+    if (u1 && u1.status === 'fail') parts.push(`Eмин/Eмакс ${rus(u1.value, 2)} при норме ${rus(u1.limit ?? 0, 2)}`);
+    out.push({
+      id: 'uniformity',
+      tone: 'fail',
+      title: 'Поле не ровное',
+      body:
+        `${parts.join(', ')}. Проверьте прицелы: прожекторы мачты должны делить поле на зоны, а не собираться в пятно. ` +
+        'Кнопка «Навести автоматически» подбирает схему наведения из библиотеки и уточняет точки. ' +
+        (tallest >= wantHeight
+          ? `Мачты ${rus(tallest)} м — высоты хватает, дело в прицелах: разведите лучи по зонам, тогда пятна сойдутся.`
+          : corners
+            ? `При ${project.masts.length} мачтах по углам ровнее всего получается с высоты от ${rus(wantHeight)} м.`
+            : `С нынешних ${rus(tallest)} м свет ложится пятнами — на ${rus(wantHeight)} м поле выходит ровнее.`),
+    });
+  }
+
+  if (norm.gr !== undefined && results.gr > norm.gr) {
+    const steep = project.luminaires.filter((l) => aimAngles(l).tilt > aimPolicy(norm).tilt).length;
+    const reasons: string[] = [];
+    if (tallest < wantHeight) reasons.push(`мачты ${rus(tallest)} м ниже рекомендуемых ${rus(wantHeight)} м — лучи идут почти в горизонт`);
+    if (steep > 0) reasons.push(`${steep} ${lamps(steep)} ${steep === 1 ? 'наклонён' : 'наклонены'} круче ${rus(aimPolicy(norm).tilt)}° от вертикали`);
+    if (reasons.length === 0) reasons.push('лучи направлены в сторону, откуда смотрят игроки и зрители');
+    out.push({
+      id: 'glare',
+      tone: 'fail',
+      title: `Слепящее действие: GR ${rus(results.gr)} при пределе ${rus(norm.gr)}`,
+      body: `Показатель считается по CIE 112 для глаз на высоте 1,75 м. Причины: ${reasons.join('; ')}. Подъём мачт и наклон лучей круче к полю снижают GR сильнее всего.`,
+    });
+  }
+
+  if (norm.ev) {
+    const group = criteria.filter((c) => c.group === 'Вертикальная освещённость');
+    const failing = group.filter((c) => c.status === 'fail');
+    if (failing.length > 0) {
+      const ratio = (c: Criterion) => c.value / Math.max(c.limit ?? 1, 0.001);
+      const worst = [...failing].sort((a, b) => Number(b.unit === 'лк') - Number(a.unit === 'лк') || ratio(a) - ratio(b))[0]!;
+      const unit = worst.unit ? ` ${worst.unit}` : '';
+      const sides = layout === 'sides4' || layout === 'sides6' || layout === 'sides8';
+      const hint = sides
+        ? 'Мачты уже вдоль бровок: добавьте на них прожекторы, наклонённые поперёк поля на противоположную бровку, — вертикаль даёт именно поперечный свет.'
+        : `Угловые мачты (${project.masts.length} шт.) светят вдоль поля, поперёк — только край луча. Нужны мачты вдоль бровок (6 или 8) и высота от ${rus(wantHeight)} м.`;
+      out.push({
+        id: 'vertical',
+        tone: 'fail',
+        title: `Вертикальная освещённость: не выполнено ${failing.length} из ${group.length}`,
+        body:
+          `${worst.label}: ${rus(worst.value, worst.digits)}${unit} при норме ${rus(worst.limit ?? 0, worst.digits)}${unit}. ` +
+          `Вертикаль нужна телевидению и игре «в воздухе». ${hint}`,
+      });
+    }
+  }
+
+  if (norm.maur) {
+    const maur = criteria.find((c) => c.id === 'maur');
+    if (maur && maur.status === 'fail') {
+      out.push({
+        id: 'maur',
+        tone: 'fail',
+        title: `Перепады между соседними точками: ${rus(maur.value)} при допуске ${rus(maur.limit ?? 0)}`,
+        body: 'Резкие переходы яркости видны как полосы и мешают следить за мячом. Лечится той же разводкой прицелов по зонам и подъёмом мачт.',
+      });
+    }
+  }
+
+  const steepCount = project.luminaires.filter((l) => aimAngles(l).tilt > aimPolicy(norm).tilt).length;
+  if (steepCount > 0 && !(norm.gr !== undefined && results.gr > norm.gr)) {
+    out.push({
+      id: 'tilt',
+      tone: 'warn',
+      title: `${steepCount} ${lamps(steepCount)} ${steepCount === 1 ? 'наклонён' : 'наклонены'} круче ${rus(aimPolicy(norm).tilt)}° от вертикали`,
+      body: 'Руководства FIFA и УЕФА советуют не выводить луч дальше 70° от вертикали: чем ближе к горизонту, тем больше слепящее действие. Проверьте, достаёт ли установка до дальнего угла поля при меньшем наклоне.',
+    });
+  }
+
+  const suggested = NORMS.find((n) => n.id === suggestNorm(project, results));
+  if (suggested && suggested.id !== norm.id) {
+    const other = normTitle(suggested);
+    out.push({
+      id: 'class',
+      tone: 'warn',
+      title: `Выбран ${normTitle(norm)}, а по свету поле проходит другой класс`,
+      body: `По средней освещённости установка ближе к классу «${other}». Если класс в техзадании выше — не хватает света; если ниже — можно сэкономить на прожекторах.`,
+    });
+  }
+
+  const failedCount = criteria.filter((c) => c.status === 'fail').length;
+  if (failedCount === 0) {
+    const margin = required > 0 ? (eh.avg / required - 1) * 100 : 0;
+    out.push({
+      id: 'pass',
+      tone: 'ok',
+      title: `Требования ${normTitle(norm)} выполнены`,
+      body:
+        `Средняя ${rus(eh.avg)} лк с запасом ${rus(margin)} %, равномерность Eмин/Eср ${rus(eh.u2, 2)}, ` +
+        `удельная мощность ${rus(results.power / area, 2)} Вт/м². Перед сдачей стоит подтвердить расчёт замером.`,
+    });
+  }
+
+  return out;
+}

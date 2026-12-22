@@ -1,5 +1,6 @@
 import { aimAngles } from '../core/angles';
 import { gridPoint, luminaireFlux, typeOf, type Project } from '../core/project';
+import { zoneOf } from '../core/zones';
 import type { Outcome } from '../state/store';
 
 /** CSV для русской версии Excel: точка с запятой, запятая в числах, BOM в начале. */
@@ -14,7 +15,7 @@ function csv(rows: (string | number)[][]): Blob {
 /** Таблица наведения: по ней прожекторы выставляют на мачте. */
 export function aimingCsv(p: Project): Blob {
   const rows: (string | number)[][] = [
-    ['Мачта', 'Прожектор', 'Тип', 'Мощность, Вт', 'Поток, лм', 'Крепление X, м', 'Крепление Y, м', 'Высота, м', 'Точка X, м', 'Точка Y, м', 'Точка Z, м', 'От вертикали, °', 'Азимут от оси X, °', 'Поворот корпуса, °'],
+    ['Мачта', 'Прожектор', 'Тип', 'Мощность, Вт', 'Поток, лм', 'Крепление X, м', 'Крепление Y, м', 'Высота, м', 'Точка X, м', 'Точка Y, м', 'Точка Z, м', 'От вертикали, °', 'Азимут от оси X, °', 'Поворот корпуса, °', 'Куда светит'],
   ];
   for (const m of p.masts) {
     p.luminaires
@@ -22,7 +23,19 @@ export function aimingCsv(p: Project): Blob {
       .forEach((l, i) => {
         const t = typeOf(p, l);
         const a = aimAngles(l);
-        rows.push([m.name, i + 1, t?.name ?? '', t?.power ?? 0, luminaireFlux(l, t), ...l.pos, ...l.aim, a.tilt, a.azimuth, l.roll]);
+        rows.push([
+          m.name,
+          i + 1,
+          t?.name ?? '',
+          t?.power ?? 0,
+          luminaireFlux(l, t),
+          ...l.pos,
+          ...l.aim,
+          a.tilt,
+          a.azimuth,
+          l.roll,
+          zoneOf(p.pitch, l.aim[0], l.aim[1]),
+        ]);
       });
   }
   return csv(rows);

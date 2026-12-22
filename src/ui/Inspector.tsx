@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { aimAngles, MAX_TILT } from '../core/angles';
+import { advice } from '../core/advice';
 import { FIFA_GRID_ID } from '../core/lighting';
 import { CUSTOM_ID } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
@@ -90,8 +91,9 @@ function Symmetry({ project, linked }: { project: Project; linked: string }) {
 /* ---------- проект ---------- */
 
 function ProjectPanel({ project }: { project: Project }) {
-  const { norm } = useOutcome()!;
+  const { norm, results, criteria } = useOutcome()!;
   const { pitch } = project;
+  const notes = advice(project, norm, results, criteria);
   return (
     <>
       <Section title="Норма">
@@ -105,6 +107,17 @@ function ProjectPanel({ project }: { project: Project }) {
             </a>
           </p>
         )}
+      </Section>
+      <Section title="Рекомендации">
+        <ul className="advice-compact">
+          {notes.slice(0, 3).map((a) => (
+            <li key={a.id} className={`is-${a.tone}`}>
+              <strong>{a.title}</strong>
+              <span>{a.body}</span>
+            </li>
+          ))}
+        </ul>
+        {notes.length > 3 && <p className="note">Ещё {notes.length - 3} — в отчёте, раздел «Рекомендации».</p>}
       </Section>
       <Section title="Поле">
         <div className="fields">

@@ -80,7 +80,7 @@ export function drawPlan(
   drawGround(ctx, project, map, style, theme, S);
   drawPitch(ctx, project, camera, theme, S, !style.layers.map);
   if (style.layers.lines) drawContours(ctx, map, style, theme, S);
-  if (style.layers.rays) drawRays(ctx, project, theme, S);
+  if (style.layers.rays) drawRays(ctx, project, theme, S, style.text);
   if (style.layers.values && outcome) drawValues(ctx, outcome, map, camera, style, S);
   drawPicked(ctx, project, style, theme, S);
   drawMasts(ctx, project, style, theme, S);
@@ -244,7 +244,7 @@ function labelSpot(loop: Loop, map: MapField, S: Project2, taken: { x: number; y
   return best;
 }
 
-function drawRays(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Project2) {
+function drawRays(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Project2, text: number) {
   ctx.strokeStyle = theme.ray;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -269,6 +269,27 @@ function drawRays(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Pr
   ctx.strokeStyle = theme.aim;
   ctx.lineWidth = 1.3;
   ctx.stroke(crosses);
+
+  // Номер прожектора у его точки прицеливания: видно, куда светит каждый.
+  if (p.luminaires.length <= 48 && text >= 9) {
+    ctx.font = `600 ${Math.max(9, text - 3)}px ${NUMBERS}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    const size = Math.max(9, text - 3);
+    for (const m of p.masts) {
+      p.luminaires
+        .filter((l) => l.mastId === m.id)
+        .forEach((l, i) => {
+          const [x, y] = S(l.aim[0], l.aim[1]);
+          const label = String(i + 1);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = theme.inkHalo;
+          ctx.strokeText(label, x + 4, y - 3);
+          ctx.fillStyle = theme.aim;
+          ctx.fillText(label, x + 4, y - 3 - size * 0.1);
+        });
+    }
+  }
 }
 
 function drawValues(

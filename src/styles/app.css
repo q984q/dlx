@@ -1266,3 +1266,37 @@ a {
     padding: 0 10px;
   }
 }
+
+.advice-compact {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.advice-compact li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--line);
+  background: var(--raised);
+  border-radius: 0 5px 5px 0;
+}
+.advice-compact li strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.advice-compact li span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.advice-compact li.is-fail {
+  border-left-color: var(--bad);
+}
+.advice-compact li.is-warn {
+  border-left-color: var(--lamp);
+}
+.advice-compact li.is-ok {
+  border-left-color: var(--good);
+}
