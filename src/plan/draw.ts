@@ -1,0 +1,467 @@
+import type { Loop } from '../core/contour';
+import { intensityAt, tableOf } from '../core/photometry';
+import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '../core/project';
+import { DEG, frameFromAim } from '../core/vec';
+import type { Layers, Outcome } from '../state/store';
+import type { MapField } from './map-field';
+import { bandColors, css, isLight, THEMES, type Theme, type ThemeName } from './palette';
+import { pitchMarks } from './pitch-marks';
+
+export interface Camera {
+  /** Точка мира в центре холста, м. */
+  x: number;
+  y: number;
+  /** Пикселей на метр. */
+  scale: number;
+}
+
+export interface PlanStyle {
+  theme: ThemeName;
+  layers: Layers;
+  /** Выделенные прожекторы. */
+  picked: ReadonlySet<string>;
+  /** Прожекторы, которые изменятся вместе с выделенными. */
+  linked: ReadonlySet<string>;
+  mastId: string | null;
+  hover: { kind: 'lamp' | 'mast'; id: string } | null;
+  /** Кегль подписей, px. */
+  text: number;
+  /** false — миниатюра без подписей. */
+  labels: boolean;
+}
+
+export const NUMBERS = "'Sofia Sans Extra Condensed Variable', 'Arial Narrow', sans-serif";
+
+export const lux = (v: number, digits = v >= 100 ? 0 : 1): string =>
+  v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+
+export function fitCamera(p: Project, width: number, height: number, padding: number): Camera {
+  let x0 = p.ground.cx - p.ground.l / 2;
+  let x1 = p.ground.cx + p.ground.l / 2;
+  let y0 = p.ground.cy - p.ground.w / 2;
+  let y1 = p.ground.cy + p.ground.w / 2;
+  for (const m of p.masts) {
+    x0 = Math.min(x0, m.x);
+    x1 = Math.max(x1, m.x);
+    y0 = Math.min(y0, m.y);
+    y1 = Math.max(y1, m.y);
+  }
+  const scale = Math.min((width - padding * 2) / (x1 - x0), (height - padding * 2) / (y1 - y0));
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.max(0.2, scale) };
+}
+
+export const toScreen = (c: Camera, w: number, h: number, x: number, y: number): [number, number] => [
+  w / 2 + (x - c.x) * c.scale,
+  h / 2 - (y - c.y) * c.scale,
+];
+export const toWorld = (c: Camera, w: number, h: number, sx: number, sy: number): [number, number] => [
+  c.x + (sx - w / 2) / c.scale,
+  c.y - (sy - h / 2) / c.scale,
+];
+
+export function drawPlan(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  camera: Camera,
+  project: Project,
+  outcome: Outcome | null,
+  map: MapField,
+  style: PlanStyle,
+): void {
+  const theme = THEMES[style.theme];
+  const S = (x: number, y: number) => toScreen(camera, width, height, x, y);
+  ctx.save();
+  ctx.fillStyle = theme.background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  drawGround(ctx, project, map, style, theme, S);
+  drawPitch(ctx, project, camera, theme, S, !style.layers.map);
+  if (style.layers.lines) drawContours(ctx, map, style, theme, S);
+  if (style.layers.rays) drawRays(ctx, project, theme, S);
+  if (style.layers.values && outcome) drawValues(ctx, outcome, map, camera, style, S);
+  drawPicked(ctx, project, style, theme, S);
+  drawMasts(ctx, project, style, theme, S);
+  ctx.restore();
+}
+
+type Project2 = (x: number, y: number) => [number, number];
+
+function drawGround(ctx: CanvasRenderingContext2D, p: Project, map: MapField, style: PlanStyle, theme: Theme, S: Project2) {
+  const g = p.ground;
+  const [x0, y0] = S(g.cx - g.l / 2, g.cy + g.w / 2);
+  const [x1, y1] = S(g.cx + g.l / 2, g.cy - g.w / 2);
+  if (!style.layers.map) {
+    ctx.fillStyle = theme.ground;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    return;
+  }
+  const colors = bandColors(map.levels.length, style.theme);
+  ctx.fillStyle = css(colors[0]!);
+  ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  map.loops.forEach((loops, i) => {
+    ctx.fillStyle = css(colors[i + 1]!);
+    ctx.beginPath();
+    for (const loop of loops) tracePath(ctx, loop, map, S, false);
+    ctx.fill('evenodd');
+  });
+}
+
+function mapPoint(map: MapField, i: number, j: number): [number, number] {
+  const r = map.rect;
+  return [r.cx - r.l / 2 + (i / (map.nx - 1)) * r.l, r.cy - r.w / 2 + (j / (map.ny - 1)) * r.w];
+}
+
+function tracePath(ctx: CanvasRenderingContext2D, loop: Loop, map: MapField, S: Project2, skipBorder: boolean) {
+  const n = loop.points.length / 2;
+  let down = false;
+  for (let k = 0; k <= n; k++) {
+    const i = k % n;
+    const [wx, wy] = mapPoint(map, loop.points[i * 2]!, loop.points[i * 2 + 1]!);
+    const [x, y] = S(wx, wy);
+    if (down) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+    down = !(skipBorder && loop.border[i]);
+  }
+  if (!skipBorder) ctx.closePath();
+}
+
+function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, theme: Theme, S: Project2, turf: boolean) {
+  const { pitch } = p;
+  const along = pitch.l >= pitch.w;
+  const length = along ? pitch.l : pitch.w;
+  const width = along ? pitch.w : pitch.l;
+  const marks = pitchMarks(length, width);
+  const [cx, cy] = S(pitch.cx, pitch.cy);
+  const k = camera.scale;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (!along) ctx.rotate(-Math.PI / 2);
+  if (turf) {
+    const step = length / marks.stripes;
+    for (let i = 0; i < marks.stripes; i++) {
+      ctx.fillStyle = i % 2 ? theme.turfStripe : theme.turf;
+      ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
+    }
+  }
+  const path = new Path2D();
+  for (const line of marks.lines) {
+    line.forEach(([x, y], i) => (i ? path.lineTo(x * k, -y * k) : path.moveTo(x * k, -y * k)));
+  }
+  for (const a of marks.arcs) {
+    path.moveTo((a.x + a.r * Math.cos(a.from * DEG)) * k, -(a.y + a.r * Math.sin(a.from * DEG)) * k);
+    path.arc(a.x * k, -a.y * k, a.r * k, -a.from * DEG, -a.to * DEG, true);
+  }
+  const w = Math.min(2.4, Math.max(1, 0.12 * k));
+  ctx.strokeStyle = theme.chalkEdge;
+  ctx.lineWidth = w + 1.6;
+  ctx.stroke(path);
+  ctx.strokeStyle = theme.chalk;
+  ctx.lineWidth = w;
+  ctx.stroke(path);
+  ctx.fillStyle = theme.chalk;
+  for (const [x, y] of marks.spots) {
+    ctx.beginPath();
+    ctx.arc(x * k, -y * k, Math.max(1.4, 0.13 * k), 0, 7);
+    ctx.fill();
+  }
+  // Ворота за линией.
+  ctx.lineWidth = w;
+  for (const s of [-1, 1]) {
+    const { width: gw, depth } = marks.goal;
+    ctx.strokeRect(((s * length) / 2 + (s < 0 ? -depth : 0)) * k, (-gw / 2) * k, depth * k, gw * k);
+  }
+  ctx.restore();
+}
+
+function drawContours(ctx: CanvasRenderingContext2D, map: MapField, style: PlanStyle, theme: Theme, S: Project2) {
+  ctx.lineWidth = style.layers.map ? 0.9 : 1.2;
+  const colors = bandColors(map.levels.length, style.theme);
+  const labels: { x: number; y: number; a: number; text: string; band: number }[] = [];
+  map.loops.forEach((loops, i) => {
+    ctx.strokeStyle = style.layers.map ? theme.contour : css(colors[i + 1]!);
+    ctx.beginPath();
+    for (const loop of loops) tracePath(ctx, loop, map, S, true);
+    ctx.stroke();
+    if (style.labels) {
+      for (const loop of loops) {
+        const spot = labelSpot(loop, map, S, labels);
+        if (spot) labels.push({ ...spot, text: lux(map.levels[i]!, Number.isInteger(map.levels[i]) ? 0 : 1), band: i + 1 });
+      }
+    }
+  });
+  ctx.font = `700 ${style.text + 1}px ${NUMBERS}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const l of labels) {
+    ctx.save();
+    ctx.translate(l.x, l.y);
+    ctx.rotate(l.a);
+    const w = ctx.measureText(l.text).width + 6;
+    const fill = style.layers.map ? colors[l.band]! : null;
+    ctx.fillStyle = fill ? css(fill) : theme.inkHalo;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -(style.text + 2) / 2, w, style.text + 2, 3);
+    ctx.fill();
+    ctx.fillStyle = fill && isLight(fill) ? '#14221a' : fill ? '#ffffff' : theme.ink;
+    ctx.fillText(l.text, 0, 1);
+    ctx.restore();
+  }
+}
+
+/** Место подписи: самый прямой участок достаточно длинного контура вдали от других подписей. */
+function labelSpot(loop: Loop, map: MapField, S: Project2, taken: { x: number; y: number }[]) {
+  const n = loop.points.length / 2;
+  if (n < 24) return null;
+  const at = (k: number): [number, number] => {
+    const i = ((k % n) + n) % n;
+    const [wx, wy] = mapPoint(map, loop.points[i * 2]!, loop.points[i * 2 + 1]!);
+    return S(wx, wy);
+  };
+  let best: { x: number; y: number; a: number } | null = null;
+  let score = -Infinity;
+  for (let k = 0; k < n; k += 3) {
+    if (loop.border[k] || loop.border[(k + 4) % n] || loop.border[(k + n - 4) % n]) continue;
+    const [ax, ay] = at(k - 4);
+    const [bx, by] = at(k + 4);
+    const [x, y] = at(k);
+    const chord = Math.hypot(bx - ax, by - ay);
+    const bend = Math.hypot(x - (ax + bx) / 2, y - (ay + by) / 2);
+    if (chord < 26) continue;
+    const gap = taken.reduce((m, t) => Math.min(m, Math.hypot(t.x - x, t.y - y)), 200);
+    if (gap < 40) continue;
+    const s = gap * 0.1 - bend * 6 - Math.abs(by - ay) * 0.08;
+    if (s > score) {
+      score = s;
+      let a = Math.atan2(by - ay, bx - ax);
+      if (a > Math.PI / 2) a -= Math.PI;
+      if (a < -Math.PI / 2) a += Math.PI;
+      best = { x, y, a };
+    }
+  }
+  return best;
+}
+
+function drawRays(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Project2) {
+  ctx.strokeStyle = theme.ray;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const l of p.luminaires) {
+    const [x0, y0] = S(l.pos[0], l.pos[1]);
+    const [x1, y1] = S(l.aim[0], l.aim[1]);
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = theme.chalkEdge;
+  ctx.lineWidth = 3;
+  const crosses = new Path2D();
+  for (const l of p.luminaires) {
+    const [x, y] = S(l.aim[0], l.aim[1]);
+    crosses.moveTo(x - 3.5, y);
+    crosses.lineTo(x + 3.5, y);
+    crosses.moveTo(x, y - 3.5);
+    crosses.lineTo(x, y + 3.5);
+  }
+  ctx.stroke(crosses);
+  ctx.strokeStyle = theme.aim;
+  ctx.lineWidth = 1.3;
+  ctx.stroke(crosses);
+}
+
+function drawValues(
+  ctx: CanvasRenderingContext2D,
+  outcome: Outcome,
+  map: MapField,
+  camera: Camera,
+  style: PlanStyle,
+  S: Project2,
+) {
+  const { shown: grid, shownValues: values } = outcome;
+  const stepX = (grid.rect.l / (grid.edge ? grid.nx - 1 : grid.nx)) * camera.scale;
+  const stepY = (grid.rect.w / (grid.edge ? grid.ny - 1 : grid.ny)) * camera.scale;
+  let low = 0;
+  let high = 0;
+  values.forEach((v, i) => {
+    if (v < values[low]!) low = i;
+    if (v > values[high]!) high = i;
+  });
+  const digits = values[high]! < 100 && stepX > 34 ? 1 : 0;
+  const colors = bandColors(map.levels.length, style.theme);
+  const size = style.text;
+  ctx.font = `600 ${size}px ${NUMBERS}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const roomy = stepX >= String(Math.round(values[high]!)).length * size * 0.42 + 4 && stepY >= size;
+  for (let j = 0; j < grid.ny; j++) {
+    for (let i = 0; i < grid.nx; i++) {
+      const k = j * grid.nx + i;
+      const special = k === low || k === high;
+      const [wx, wy] = gridPoint(grid, i, j);
+      const [x, y] = S(wx, wy);
+      const band = colors[map.bandOf(values[k]!)]!;
+      const dark = style.layers.map ? isLight(band) : style.theme === 'paper';
+      if (!roomy && !special) {
+        ctx.fillStyle = dark ? 'rgb(20 34 26 / 0.7)' : 'rgb(255 255 255 / 0.7)';
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+        continue;
+      }
+      const text = lux(values[k]!, digits);
+      if (special) {
+        const label = `${k === low ? 'мин' : 'макс'} ${text}`;
+        ctx.font = `700 ${size + 1}px ${NUMBERS}`;
+        const w = ctx.measureText(label).width + 10;
+        ctx.fillStyle = k === low ? '#14221a' : '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(x - w / 2, y - size * 0.8, w, size * 1.6, 4);
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = k === low ? 'rgb(255 255 255 / 0.65)' : 'rgb(20 34 26 / 0.6)';
+        ctx.stroke();
+        ctx.fillStyle = k === low ? '#ffffff' : '#14221a';
+        ctx.fillText(label, x, y + 0.5);
+        ctx.font = `600 ${size}px ${NUMBERS}`;
+      } else {
+        ctx.fillStyle = dark ? 'rgb(20 34 26 / 0.92)' : 'rgb(255 255 255 / 0.92)';
+        ctx.fillText(text, x, y + 0.5);
+      }
+    }
+  }
+}
+
+function drawPicked(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
+  const active = p.luminaires.filter((l) => style.picked.has(l.id));
+  const linked = p.luminaires.filter((l) => style.linked.has(l.id) && !style.picked.has(l.id));
+  if (active.length > 0 && active.length <= 6) {
+    for (const l of active) {
+      const spot = beamFootprint(p, l);
+      if (spot.length < 3) continue;
+      ctx.beginPath();
+      spot.forEach(([x, y], i) => {
+        const [sx, sy] = S(x, y);
+        if (i) ctx.lineTo(sx, sy);
+        else ctx.moveTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle = theme.pickSoft;
+      ctx.fill();
+      ctx.strokeStyle = theme.pick;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  const strands = (lamps: Luminaire[], width: number, alpha: number) => {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    for (const l of lamps) {
+      const [x0, y0] = S(l.pos[0], l.pos[1]);
+      const [x1, y1] = S(l.aim[0], l.aim[1]);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+    }
+    ctx.strokeStyle = theme.inkHalo;
+    ctx.lineWidth = width + 2;
+    ctx.stroke();
+    ctx.strokeStyle = theme.pick;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+  strands(linked, 1, 0.55);
+  strands(active, 1.4, 1);
+  for (const [lamps, r] of [[linked, 3], [active, 5]] as const) {
+    for (const l of lamps) {
+      const [x, y] = S(l.aim[0], l.aim[1]);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 7);
+      ctx.fillStyle = theme.pick;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = theme.inkHalo;
+      ctx.stroke();
+    }
+  }
+  if (style.hover?.kind === 'lamp') {
+    const l = p.luminaires.find((q) => q.id === style.hover!.id);
+    if (l) {
+      const [x, y] = S(l.aim[0], l.aim[1]);
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, 7);
+      ctx.strokeStyle = theme.pick;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawMasts(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
+  for (const m of p.masts) {
+    const [x, y] = S(m.x, m.y);
+    const active = style.mastId === m.id;
+    const hover = style.hover?.kind === 'mast' && style.hover.id === m.id;
+    if (!style.labels) {
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, 7);
+      ctx.fillStyle = theme.mast;
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, active || hover ? 9 : 7.5, 0, 7);
+    ctx.fillStyle = active ? theme.pick : theme.mast;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = hover && !active ? theme.pick : theme.mastEdge;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 2.4, 0, 7);
+    ctx.fillStyle = theme.mastEdge;
+    ctx.fill();
+
+    // Подпись уходит от поля, чтобы не закрывать карту.
+    const dx = m.x - p.pitch.cx;
+    const dy = m.y - p.pitch.cy;
+    const side = Math.abs(dy) > p.pitch.w / 2 ? 0 : Math.sign(dx);
+    const count = p.luminaires.filter((l) => l.mastId === m.id).length;
+    const size = style.text + 3;
+    const lines = [m.name, `${count} шт., ${lux(m.h, Number.isInteger(m.h) ? 0 : 1)} м`];
+    ctx.textAlign = side > 0 ? 'left' : side < 0 ? 'right' : 'center';
+    ctx.textBaseline = 'middle';
+    const tx = x + side * 14;
+    const top = side ? y - size * 0.45 : dy > 0 ? y - size * 1.9 : y + size * 1.25;
+    lines.forEach((text, i) => {
+      ctx.font = `${i ? 500 : 800} ${i ? size - 1 : size + 2}px ${NUMBERS}`;
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = theme.inkHalo;
+      ctx.strokeText(text, tx, top + i * (size + 1));
+      ctx.fillStyle = active ? theme.pick : theme.ink;
+      ctx.fillText(text, tx, top + i * (size + 1));
+    });
+  }
+}
+
+/** След луча на земле: граница, где сила света вдвое меньше наибольшей. */
+export function beamFootprint(p: Project, l: Luminaire): [number, number][] {
+  const type = typeOf(p, l);
+  if (!type || luminaireFlux(l, type) <= 0) return [];
+  const table = tableOf(type);
+  const f = frameFromAim(l.pos, l.aim, l.roll);
+  const peak = table.data.reduce((a, b) => Math.max(a, b), 0);
+  const out: [number, number][] = [];
+  for (let c = 0; c < 360; c += 6) {
+    const cx = Math.cos(c * DEG);
+    const cy = Math.sin(c * DEG);
+    let g = 0;
+    while (g < 85 && intensityAt(table, Math.cos((g + 0.5) * DEG), cx, cy) >= peak / 2) g += 0.5;
+    const s = Math.sin(g * DEG);
+    const k = Math.cos(g * DEG);
+    const d = [0, 1, 2].map((i) => f.dir[i]! * k + (f.x[i]! * cx + f.y[i]! * cy) * s);
+    const reach = d[2]! < -0.03 ? Math.min(400, -l.pos[2] / d[2]!) : 400;
+    out.push([l.pos[0] + d[0]! * reach, l.pos[1] + d[1]! * reach]);
+  }
+  return out;
+}

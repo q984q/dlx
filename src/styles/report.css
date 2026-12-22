@@ -1,0 +1,287 @@
+.report-scroll {
+  height: 100%;
+  overflow: auto;
+  background: #cfd6d1;
+}
+.report-actions {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px max(14px, calc((100% - 940px) / 2));
+  background: var(--panel);
+}
+.sheet {
+  color-scheme: light;
+  max-width: 940px;
+  margin: 24px auto 48px;
+  padding: clamp(20px, 5vw, 56px);
+  background: #fff;
+  color: #14221a;
+}
+.sheet-head h1 {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.sheet-head > p {
+  margin-top: 4px;
+  color: #52625a;
+}
+.sheet-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 20px;
+  margin-top: 20px;
+}
+.sheet-info span {
+  display: block;
+  color: #52625a;
+  font-size: 13px;
+}
+.sheet-info input {
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #b9c4bd;
+  border-radius: 0;
+  background: none;
+}
+.sheet-info input::placeholder {
+  color: #66756d;
+}
+.sheet :focus-visible {
+  outline-color: #14221a;
+}
+.sheet-block {
+  margin-top: 36px;
+}
+.sheet-block > h2 {
+  margin-bottom: 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.sheet-block > p + p {
+  margin-top: 10px;
+}
+.sheet-block > p {
+  max-width: 74ch;
+}
+.sheet-verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.sheet .is-pass {
+  color: #17693a;
+}
+.sheet .is-fail {
+  color: #b02a0c;
+}
+.sheet-note {
+  margin: 10px 0;
+  color: #52625a;
+  font-size: 13px;
+}
+.sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-table caption {
+  padding: 0 0 6px;
+  font-weight: 600;
+  text-align: left;
+}
+.sheet-table th,
+.sheet-table td {
+  padding: 5px 8px 5px 0;
+  border-bottom: 1px solid #dde4df;
+  font-weight: 400;
+  text-align: right;
+}
+.sheet-table th:first-child,
+.sheet-table .is-text {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sheet-table thead th {
+  color: #52625a;
+  font-size: 13px;
+  vertical-align: bottom;
+}
+.sheet-table .group th {
+  padding-top: 14px;
+  color: #14221a;
+  font-weight: 600;
+}
+.sheet-table tr.is-pass > *,
+.sheet-table tr.is-near > *,
+.sheet-table tr.is-info > * {
+  color: #14221a;
+}
+.sheet-table tr.is-pass td:last-child,
+.sheet-table tr.is-near td:last-child {
+  color: #17693a;
+}
+.sheet-table tr.is-info td:last-child {
+  color: #52625a;
+}
+.sheet-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 20px;
+  margin-bottom: 18px;
+}
+.sheet-facts dt {
+  color: #52625a;
+  font-size: 13px;
+}
+.sheet-facts dd {
+  font-weight: 500;
+}
+.sheet figure canvas {
+  display: block;
+  width: 100%;
+}
+.sheet figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.sheet figcaption span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sheet figcaption i {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #b9c4bd;
+}
+.values-scroll {
+  overflow-x: auto;
+}
+.values {
+  width: 100%;
+  border-collapse: collapse;
+  font: 500 15px/1.2 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+.values th,
+.values td {
+  padding: 4px 3px;
+  border: 1px solid #dde4df;
+  text-align: center;
+  white-space: nowrap;
+}
+.values th {
+  color: #52625a;
+  font-weight: 500;
+}
+.values .is-low {
+  background: #14221a;
+  color: #fff;
+}
+.values .is-high {
+  background: #ffe9a8;
+  font-weight: 700;
+}
+.aiming {
+  columns: 260px;
+  column-gap: 32px;
+}
+.aiming table {
+  margin-bottom: 24px;
+}
+.aiming td,
+.aiming tbody th {
+  padding-block: 3px;
+}
+.aiming tr {
+  break-inside: avoid;
+}
+
+@media (max-width: 860px) {
+  .report-scroll {
+    height: auto;
+    overflow: visible;
+  }
+  .report-actions {
+    position: static;
+  }
+  .sheet {
+    margin: 0;
+  }
+}
+
+@page {
+  margin: 14mm;
+}
+@media print {
+  :root {
+    background: #fff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .topbar,
+  .scoreboard,
+  .report-actions,
+  .notice-host,
+  .sheet-info .is-empty {
+    display: none !important;
+  }
+  .workspace {
+    display: block;
+    height: auto;
+  }
+  .report-scroll {
+    height: auto;
+    overflow: visible;
+    background: none;
+  }
+  .sheet {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    font-size: 11px;
+  }
+  .sheet-block {
+    margin-top: 22px;
+  }
+  .sheet-block > h2 {
+    break-after: avoid;
+  }
+  .sheet figure {
+    break-inside: avoid;
+  }
+  .sheet figure canvas {
+    width: auto;
+    max-width: 100%;
+    max-height: 200mm;
+    margin: 0 auto;
+  }
+  .sheet-info input {
+    border: 0;
+  }
+  .values {
+    font-size: 11px;
+  }
+  .values-scroll {
+    overflow: visible;
+  }
+  .aiming {
+    columns: 3;
+  }
+  .sheet-table tr {
+    break-inside: avoid;
+  }
+}

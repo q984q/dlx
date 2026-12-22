@@ -1,0 +1,234 @@
+import * as THREE from 'three';
+import { intensityAt, summarize, tableOf } from '../core/photometry';
+import { luminaireFlux, type Project } from '../core/project';
+import { DEG, frameFromAim, type Vec3 } from '../core/vec';
+import { pitchMarks } from '../plan/pitch-marks';
+
+/** Проект считает z вверх, а three.js — y вверх. */
+export const world = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -p[1]);
+
+const PICK = new THREE.Color('#ff4fa0');
+const STEEL = new THREE.Color('#5d6b78');
+const GLASS = new THREE.Color('#fff3cf');
+
+interface Lamp {
+  id: string;
+  mastId: string;
+  at: THREE.Vector3;
+  table: ReturnType<typeof tableOf>;
+  x: THREE.Vector3;
+  y: THREE.Vector3;
+  dir: THREE.Vector3;
+  /** Наибольшая сила света, кд. */
+  peak: number;
+  /** Во сколько раз табличное значение больше доли от максимума. */
+  scale: number;
+}
+
+/** Мачты, прожекторы, лучи и ореолы. Собирается заново при каждой правке: деталей мало. */
+export class Rig {
+  readonly group = new THREE.Group();
+  private lamps: Lamp[] = [];
+  private halos: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  private readonly glow = glowTexture();
+  private readonly picking: THREE.Object3D[] = [];
+
+  rebuild(project: Project, picked: ReadonlySet<string>, rays: boolean): void {
+    this.clear();
+    const types = new Map(project.types.map((t) => [t.id, t]));
+    const poles = new THREE.MeshBasicMaterial({ color: '#3a4652' });
+    const boxes: { matrix: THREE.Matrix4; glass: THREE.Matrix4; id: string }[] = [];
+    const rayPoints: number[] = [];
+    const pickPoints: number[] = [];
+
+    for (const mast of project.masts) {
+      const own = project.luminaires.filter((l) => l.mastId === mast.id);
+      const facing = Math.atan2(project.pitch.cy - mast.y, project.pitch.cx - mast.x);
+      const radius = Math.max(0.12, mast.h * 0.011);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.55, radius, mast.h, 10), poles);
+      pole.position.set(mast.x, mast.h / 2, -mast.y);
+      pole.userData.mastId = mast.id;
+      this.group.add(pole);
+      this.picking.push(pole);
+
+      // Прожекторы разложены рядами на раме, чтобы их было видно по отдельности. В расчёте они стоят там, где заданы.
+      const sample = types.get(own[0]?.typeId ?? '');
+      const pitchW = Math.max(0.7, (sample?.size[0] ?? 0.5) * 1.25);
+      const pitchH = Math.max(0.7, (sample?.size[1] ?? 0.5) * 1.35);
+      const cols = Math.max(1, Math.ceil(Math.sqrt(own.length * 1.7)));
+      const rowsCount = Math.ceil(own.length / cols);
+      const stacked = own.every((l) => Math.hypot(l.pos[0] - mast.x, l.pos[1] - mast.y) < 0.2);
+      if (own.length) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(cols * pitchW, Math.max(0.25, rowsCount * pitchH * 0.98), 0.12), poles);
+        frame.position.set(mast.x - Math.cos(facing) * 0.35, mast.h + ((rowsCount - 1) * pitchH) / 2, -(mast.y - Math.sin(facing) * 0.35));
+        frame.rotation.y = facing + Math.PI / 2;
+        frame.userData.mastId = mast.id;
+        this.group.add(frame);
+        this.picking.push(frame);
+      }
+      own.forEach((l, i) => {
+        const type = types.get(l.typeId);
+        if (!type) return;
+        const c = i % cols;
+        const r = Math.floor(i / cols);
+        const inRow = r === rowsCount - 1 ? own.length - cols * (rowsCount - 1) : cols;
+        const side = stacked ? (c - (inRow - 1) / 2) * pitchW : 0;
+        const up = stacked ? r * pitchH : 0;
+        const at = world([l.pos[0] - Math.sin(facing) * side, l.pos[1] + Math.cos(facing) * side, l.pos[2] + up]);
+        const f = frameFromAim(l.pos, l.aim, l.roll);
+        const x = world(f.x);
+        const y = world(f.y);
+        const dir = world(f.dir);
+        const basis = new THREE.Matrix4().makeBasis(x, y, dir.clone().negate());
+        const size = new THREE.Vector3(Math.max(0.35, type.size[0]), Math.max(0.35, type.size[1]), Math.max(0.12, type.size[2]));
+        const matrix = basis.clone().scale(size).setPosition(at);
+        const glass = basis
+          .clone()
+          .scale(new THREE.Vector3(size.x * 0.9, size.y * 0.9, 1))
+          .setPosition(at.clone().addScaledVector(dir, size.z / 2 + 0.01));
+        boxes.push({ matrix, glass, id: l.id });
+        const { peak } = summarize(type);
+        this.lamps.push({ id: l.id, mastId: mast.id, at, table: tableOf(type), x, y, dir, peak: (peak * luminaireFlux(l, type)) / 1000, scale: 1 / peak });
+        const aim = world([l.aim[0], l.aim[1], Math.max(0.05, l.aim[2])]);
+        (picked.has(l.id) ? pickPoints : rayPoints).push(at.x, at.y, at.z, aim.x, aim.y, aim.z);
+      });
+    }
+
+    if (boxes.length) {
+      const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), boxes.length);
+      // Плоскость three.js смотрит по +z, а ось z корпуса направлена от поля, поэтому стекло двустороннее.
+      const glasses = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), boxes.length);
+      boxes.forEach((b, i) => {
+        bodies.setMatrixAt(i, b.matrix);
+        bodies.setColorAt(i, picked.has(b.id) ? PICK : STEEL);
+        glasses.setMatrixAt(i, b.glass);
+        glasses.setColorAt(i, GLASS);
+      });
+      bodies.userData.lamps = this.lamps.map((l) => l.id);
+      this.group.add(bodies, glasses);
+      this.picking.push(bodies);
+      this.halos = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ map: this.glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+        this.lamps.length,
+      );
+      this.halos.frustumCulled = false;
+      this.halos.renderOrder = 3;
+      this.group.add(this.halos);
+    }
+    if (rays && rayPoints.length) this.group.add(lines(rayPoints, '#ffffff', 0.13));
+    if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
+    this.group.add(goals(project));
+  }
+
+  /** Поворачивает ореолы к камере; яркость — по силе света прожектора в её сторону. */
+  face(camera: THREE.PerspectiveCamera): void {
+    const { halos } = this;
+    if (!halos) return;
+    const m = new THREE.Matrix4();
+    const color = new THREE.Color();
+    const v = new THREE.Vector3();
+    this.lamps.forEach((l, i) => {
+      v.subVectors(camera.position, l.at);
+      const distance = v.length();
+      v.divideScalar(distance);
+      const share = intensityAt(l.table, v.dot(l.dir), v.dot(l.x), v.dot(l.y)) * l.scale;
+      // Зрачок сжимает яркость примерно логарифмически: 1 % силы света ещё заметен, 100 % слепит.
+      const glare = share > 0 ? Math.max(0, 1 + Math.log10(share) / 3) : 0;
+      const size = (1.2 + glare * glare * 7) * Math.max(0.6, distance / 90);
+      m.compose(l.at, camera.quaternion, new THREE.Vector3(size, size, 1));
+      halos.setMatrixAt(i, m);
+      halos.setColorAt(i, color.setScalar(0.04 + 0.9 * glare * glare));
+    });
+    halos.instanceMatrix.needsUpdate = true;
+    if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
+  }
+
+  /** Что под лучом указателя: прожектор или мачта. */
+  pick(ray: THREE.Raycaster): { lampId?: string; mastId?: string } | null {
+    const hit = ray.intersectObjects(this.picking, false)[0];
+    if (!hit) return null;
+    const ids = hit.object.userData.lamps as string[] | undefined;
+    if (ids && hit.instanceId !== undefined) return { lampId: ids[hit.instanceId] };
+    return { mastId: hit.object.userData.mastId as string };
+  }
+
+  private clear(): void {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      }
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+    });
+    this.group.clear();
+    this.lamps = [];
+    this.halos = null;
+    this.picking.length = 0;
+  }
+
+  dispose(): void {
+    this.clear();
+    this.glow.dispose();
+  }
+}
+
+function lines(points: number[], color: string, opacity: number): THREE.LineSegments {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: false }));
+}
+
+function goals({ pitch }: Project): THREE.Group {
+  const along = pitch.l >= pitch.w;
+  const length = along ? pitch.l : pitch.w;
+  const { goal } = pitchMarks(length, along ? pitch.w : pitch.l);
+  const group = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ color: '#e9ede8' });
+  const bar = (from: THREE.Vector3, to: THREE.Vector3) => {
+    const d = new THREE.Vector3().subVectors(to, from);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, d.length(), 6), material);
+    mesh.position.copy(from).addScaledVector(d, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    group.add(mesh);
+  };
+  for (const s of [-1, 1]) {
+    const x = (s * length) / 2;
+    const z = goal.width / 2;
+    const top = (dz: number) => new THREE.Vector3(x, goal.height, dz);
+    const foot = (dz: number) => new THREE.Vector3(x, 0, dz);
+    const back = (dz: number) => new THREE.Vector3(x + s * goal.depth, 0, dz);
+    bar(foot(-z), top(-z));
+    bar(foot(z), top(z));
+    bar(top(-z), top(z));
+    bar(top(-z), back(-z));
+    bar(top(z), back(z));
+    bar(back(-z), back(z));
+  }
+  group.position.set(pitch.cx, 0, -pitch.cy);
+  if (!along) group.rotation.y = Math.PI / 2;
+  return group;
+}
+
+function glowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgb(255 255 255 / 1)');
+  g.addColorStop(0.08, 'rgb(255 248 225 / 0.85)');
+  g.addColorStop(0.3, 'rgb(255 236 190 / 0.22)');
+  g.addColorStop(1, 'rgb(255 226 160 / 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export const lookFrom = (x: number, y: number, z: number, azimuth: number, down = 0): [THREE.Vector3, THREE.Vector3] => {
+  const eye = world([x, y, z]);
+  const reach = 30;
+  const target = world([x + Math.cos(azimuth * DEG) * reach, y + Math.sin(azimuth * DEG) * reach, z - Math.tan(down * DEG) * reach]);
+  return [eye, target];
+};

@@ -1,0 +1,481 @@
+import { useRef, type ReactNode } from 'react';
+import { aimAngles, MAX_TILT } from '../core/angles';
+import { FIFA_GRID_ID } from '../core/lighting';
+import { CUSTOM_ID } from '../core/norms';
+import { summarize, type Photometry } from '../core/photometry';
+import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
+import { mastTwins } from '../core/symmetry';
+import {
+  addMast,
+  deleteSelected,
+  editGrid,
+  gridLocked,
+  moveMast,
+  movesFor,
+  openFiles,
+  removeType,
+  setAim,
+  setCustom,
+  setGrid,
+  setLampCount,
+  setLampFlux,
+  setLampType,
+  setMaintenance,
+  setPitch,
+  setSymmetric,
+} from '../state/actions';
+import { setState, useOutcome, useStore } from '../state/store';
+import { BeamChart } from './BeamChart';
+import { lamps, masts, num, short } from './format';
+import { Icon } from './Icon';
+import { NumberField } from './NumberField';
+
+export function Inspector() {
+  const project = useStore((s) => s.project)!;
+  const selection = useStore((s) => s.selection);
+  const busy = useStore((s) => s.aiming !== null);
+  return (
+    <aside className="inspector" aria-label="Свойства" inert={busy}>
+      {selection.kind === 'lamps' ? (
+        <LampPanel project={project} ids={selection.ids} />
+      ) : selection.kind === 'mast' ? (
+        <MastPanel project={project} id={selection.id} />
+      ) : (
+        <ProjectPanel project={project} />
+      )}
+    </aside>
+  );
+}
+
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="panel">
+      <header>
+        <h2>{title}</h2>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+const clear = () => setState({ selection: { kind: 'none' } });
+
+function PanelHead({ title, note }: { title: string; note?: string }) {
+  return (
+    <div className="panel-head">
+      <button className="icon-button" onClick={clear} aria-label="К свойствам проекта" title="К свойствам проекта (Esc)">
+        <Icon name="back" />
+      </button>
+      <div>
+        <h2>{title}</h2>
+        {note && <p>{note}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Symmetry({ project, linked }: { project: Project; linked: string }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={project.symmetric} onChange={(e) => setSymmetric(e.currentTarget.checked)} />
+      <span>
+        Повторять на зеркальных мачтах
+        <small>{linked}</small>
+      </span>
+    </label>
+  );
+}
+
+/* ---------- проект ---------- */
+
+function ProjectPanel({ project }: { project: Project }) {
+  const { norm } = useOutcome()!;
+  const { pitch } = project;
+  return (
+    <>
+      <Section title="Норма">
+        <p className="note">{norm.scope}</p>
+        {norm.id === CUSTOM_ID ? <CustomNorm project={project} /> : null}
+        {norm.note && <p className="note">{norm.note}</p>}
+        {norm.url && (
+          <p className="note">
+            <a href={norm.url} target="_blank" rel="noreferrer">
+              {norm.source}
+            </a>
+          </p>
+        )}
+      </Section>
+      <Section title="Поле">
+        <div className="fields">
+          <NumberField label="Длина" unit="м" min={10} max={200} step={1} value={pitch.l} onChange={(v) => setPitch(v, pitch.w)} />
+          <NumberField label="Ширина" unit="м" min={5} max={150} step={1} value={pitch.w} onChange={(v) => setPitch(pitch.l, v)} />
+          <NumberField
+            label="Коэф. эксплуатации"
+            min={0.3}
+            max={1}
+            step={0.01}
+            value={project.maintenance}
+            onChange={setMaintenance}
+          />
+        </div>
+        <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
+      </Section>
+      <GridSection project={project} />
+      <MastList project={project} />
+      <TypeList project={project} />
+    </>
+  );
+}
+
+function CustomNorm({ project }: { project: Project }) {
+  const { custom } = project;
+  const optional = { placeholder: 'не задано' };
+  return (
+    <div className="fields">
+      <NumberField {...optional} label="Eср от" unit="лк" min={1} max={5000} step={10} value={custom.avg} onChange={(avg) => setCustom({ avg })} onClear={() => setCustom({ avg: undefined })} />
+      <NumberField {...optional} label="Eмин от" unit="лк" min={1} max={5000} step={10} value={custom.min} onChange={(min) => setCustom({ min })} onClear={() => setCustom({ min: undefined })} />
+      <NumberField {...optional} label="Eмин/Eср от" min={0.05} max={1} step={0.05} value={custom.u2} onChange={(u2) => setCustom({ u2 })} onClear={() => setCustom({ u2: undefined })} />
+      <NumberField {...optional} label="Eмин/Eмакс от" min={0.05} max={1} step={0.05} value={custom.u1} onChange={(u1) => setCustom({ u1 })} onClear={() => setCustom({ u1: undefined })} />
+      <NumberField {...optional} label="GR до" min={20} max={90} step={1} value={custom.gr} onChange={(gr) => setCustom({ gr })} onClear={() => setCustom({ gr: undefined })} />
+    </div>
+  );
+}
+
+function GridSection({ project }: { project: Project }) {
+  const locked = gridLocked(project);
+  const grid = activeGrid(project);
+  const { shown, results } = useOutcome()!;
+  if (locked) {
+    return (
+      <Section title="Расчётная сетка">
+        <p className="note">
+          {shown.nx} × {shown.ny} точек по линиям поля, высота {short(shown.z)} м. Этого требует выбранная норма.
+        </p>
+      </Section>
+    );
+  }
+  return (
+    <Section title="Расчётная сетка">
+      {project.grids.length > 1 && (
+        <select className="select" aria-label="Сетка" value={project.gridId === FIFA_GRID_ID ? grid.id : project.gridId} onChange={(e) => setGrid(e.currentTarget.value)}>
+          {project.grids.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}, {short(g.rect.l)} × {short(g.rect.w)} м
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="fields">
+        <NumberField label="Точек вдоль" min={3} max={60} digits={0} value={grid.nx} onChange={(v) => editGrid(grid.id, { nx: Math.round(v) })} />
+        <NumberField label="Точек поперёк" min={3} max={60} digits={0} value={grid.ny} onChange={(v) => editGrid(grid.id, { ny: Math.round(v) })} />
+        <NumberField label="Высота" unit="м" min={0} max={3} step={0.1} value={grid.z} onChange={(z) => editGrid(grid.id, { z })} />
+      </div>
+      {grid.dialux && (
+        <table className="compare">
+          <thead>
+            <tr>
+              <th scope="col">лк</th>
+              <th scope="col">Eср</th>
+              <th scope="col">Eмин</th>
+              <th scope="col">Eмакс</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Сейчас</th>
+              <td>{num(results.main.avg, 1)}</td>
+              <td>{num(results.main.min, 1)}</td>
+              <td>{num(results.main.max, 1)}</td>
+            </tr>
+            <tr>
+              <th scope="row">DIALux, из файла</th>
+              <td>{num(grid.dialux.avg, 1)}</td>
+              <td>{num(grid.dialux.min, 1)}</td>
+              <td>{num(grid.dialux.max, 1)}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+    </Section>
+  );
+}
+
+function MastList({ project }: { project: Project }) {
+  return (
+    <Section
+      title="Мачты"
+      action={
+        <button className="button is-small" onClick={addMast}>
+          <Icon name="plus" size={15} />
+          Добавить
+        </button>
+      }
+    >
+      <ul className="rows">
+        {project.masts.map((m) => (
+          <li key={m.id}>
+            <button onClick={() => setState({ selection: { kind: 'mast', id: m.id } })}>
+              <strong>{m.name}</strong>
+              <span>
+                {short(m.x, 1)}; {short(m.y, 1)}
+              </span>
+              <span>{short(m.h, 1)} м</span>
+              <span>{project.luminaires.filter((l) => l.mastId === m.id).length} шт.</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function TypeList({ project }: { project: Project }) {
+  const input = useRef<HTMLInputElement>(null);
+  const used = (t: Photometry) => project.luminaires.filter((l) => l.typeId === t.id).length;
+  const sorted = [...project.types].sort((a, b) => used(b) - used(a));
+  return (
+    <Section
+      title="Прожекторы"
+      action={
+        <button className="button is-small" onClick={() => input.current?.click()}>
+          <Icon name="plus" size={15} />
+          IES, LDT
+        </button>
+      }
+    >
+      <input
+        ref={input}
+        type="file"
+        accept=".ies,.ldt"
+        multiple
+        hidden
+        onChange={(e) => {
+          if (e.currentTarget.files) void openFiles([...e.currentTarget.files]);
+          e.currentTarget.value = '';
+        }}
+      />
+      <ul className="types">
+        {sorted.map((t) => (
+          <li key={t.id}>
+            <details>
+              <summary>
+                <strong>{t.name}</strong>
+                <span>{used(t) ? `${used(t)} шт.` : 'не стоит'}</span>
+              </summary>
+              <TypeCard type={t} />
+              {used(t) === 0 && (
+                <button className="button is-small" onClick={() => removeType(t.id)}>
+                  <Icon name="trash" size={15} />
+                  Убрать из проекта
+                </button>
+              )}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function TypeCard({ type }: { type: Photometry }) {
+  const s = summarize(type);
+  return (
+    <div className="type-card">
+      <BeamChart type={type} />
+      <dl className="facts">
+        <div>
+          <dt>Мощность</dt>
+          <dd>{num(type.power, type.power % 1 ? 1 : 0)} Вт</dd>
+        </div>
+        <div>
+          <dt>Поток</dt>
+          <dd>{num(type.flux)} лм</dd>
+        </div>
+        <div>
+          <dt>Отдача</dt>
+          <dd>{num(s.efficacy)} лм/Вт</dd>
+        </div>
+        <div>
+          <dt>Луч по уровню 50 %</dt>
+          <dd>
+            {num(s.beam50[0])}° × {num(s.beam50[1])}°
+          </dd>
+        </div>
+        <div>
+          <dt>Сила света</dt>
+          <dd>{num((s.peak * type.flux) / 1e6)} ккд</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+/* ---------- мачта ---------- */
+
+function MastPanel({ project, id }: { project: Project; id: string }) {
+  const mast = project.masts.find((m) => m.id === id);
+  if (!mast) return null;
+  const own = project.luminaires.filter((l) => l.mastId === id);
+  const twins = mastTwins(project, mast);
+  const typeIds = new Set(own.map((l) => l.typeId));
+  const power = own.reduce((s, l) => s + (typeOf(project, l)?.power ?? 0), 0);
+  return (
+    <>
+      <PanelHead title={`Мачта ${mast.name}`} note={`${lamps(own.length)}, ${num(power / 1000, 1)} кВт`} />
+      <Section title="Место">
+        <div className="fields">
+          <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={mast.x} onChange={(x) => moveMast(id, x, mast.y, mast.h)} />
+          <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={mast.y} onChange={(y) => moveMast(id, mast.x, y, mast.h)} />
+          <NumberField label="Высота" unit="м" min={3} max={80} step={1} value={mast.h} onChange={(h) => moveMast(id, mast.x, mast.y, h)} />
+        </div>
+        <Symmetry
+          project={project}
+          linked={twins.length ? `Зеркально стоят ${twins.map((t) => t.mast.name).join(', ')}` : 'Зеркальных мачт нет'}
+        />
+      </Section>
+      <Section title="Прожекторы">
+        <div className="fields">
+          <NumberField label="Количество" min={1} max={200} digits={0} value={own.length} onChange={(v) => setLampCount(id, Math.round(v))} />
+        </div>
+        <TypeSelect project={project} value={typeIds.size === 1 ? [...typeIds][0]! : ''} onChange={(t) => setLampType(own.map((l) => l.id), t)} />
+        <ul className="rows is-lamps">
+          {own.map((l, i) => (
+            <li key={l.id}>
+              <button onClick={() => setState({ selection: { kind: 'lamps', ids: [l.id] } })}>
+                <strong>{i + 1}</strong>
+                <span>
+                  {short(l.aim[0], 1)}; {short(l.aim[1], 1)}
+                </span>
+                <Tilt value={aimAngles(l).tilt} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <button className="button is-danger" onClick={deleteSelected} disabled={project.masts.length === 1}>
+        <Icon name="trash" />
+        {project.symmetric && twins.length ? `Удалить ${masts(twins.length + 1)}` : 'Удалить мачту'}
+      </button>
+    </>
+  );
+}
+
+const Tilt = ({ value }: { value: number }) => (
+  <span className={value > MAX_TILT ? 'is-steep' : undefined} title={value > MAX_TILT ? 'Положе 70° от вертикали: может слепить игроков' : 'Угол от вертикали'}>
+    {num(value, 1)}°
+  </span>
+);
+
+function TypeSelect({ project, value, onChange }: { project: Project; value: string; onChange: (id: string) => void }) {
+  return (
+    <select className="select" aria-label="Тип прожектора" value={value} onChange={(e) => onChange(e.currentTarget.value)}>
+      {!value && <option value="">Разные типы</option>}
+      {project.types.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.name}, {num(t.flux)} лм
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/* ---------- прожекторы ---------- */
+
+function LampPanel({ project, ids }: { project: Project; ids: string[] }) {
+  const chosen = project.luminaires.filter((l) => ids.includes(l.id));
+  const first = chosen[0];
+  if (!first) return null;
+  const single = chosen.length === 1;
+  const mast = project.masts.find((m) => m.id === first.mastId);
+  const own = project.luminaires.filter((l) => l.mastId === first.mastId);
+  const index = own.findIndex((l) => l.id === first.id);
+  const linked = movesFor({ ...project, symmetric: true }, ids).length - ids.length;
+  const typeIds = new Set(chosen.map((l) => l.typeId));
+  const type = typeOf(project, first);
+  const fluxes = new Set(chosen.map((l) => luminaireFlux(l, typeOf(project, l))));
+  const angles = aimAngles(first);
+  const select = (i: number) => setState({ selection: { kind: 'lamps', ids: [own[(i + own.length) % own.length]!.id] } });
+
+  return (
+    <>
+      <PanelHead
+        title={single ? `Прожектор ${index + 1}` : `Выбрано: ${lamps(chosen.length)}`}
+        note={single ? `Мачта ${mast?.name ?? ''}, ${type?.name ?? ''}` : 'Тяните любой крестик, чтобы сдвинуть все сразу'}
+      />
+      {single && (
+        <div className="stepper">
+          <button className="button is-small" onClick={() => select(index - 1)}>
+            <Icon name="left" size={15} />
+            Предыдущий
+          </button>
+          <button className="button is-small" onClick={() => select(index + 1)}>
+            Следующий
+            <Icon name="right" size={15} />
+          </button>
+        </div>
+      )}
+      <Section title="Куда светит">
+        {single && (
+          <>
+            <div className="fields">
+              <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={first.aim[0]} onChange={(v) => setAim(first.id, 0, v)} />
+              <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={first.aim[1]} onChange={(v) => setAim(first.id, 1, v)} />
+            </div>
+            <dl className="facts">
+              <div>
+                <dt>От вертикали</dt>
+                <dd>
+                  <Tilt value={angles.tilt} />
+                </dd>
+              </div>
+              <div>
+                <dt>Азимут от оси X</dt>
+                <dd>{num(angles.azimuth, 1)}°</dd>
+              </div>
+              <div>
+                <dt>До точки по земле</dt>
+                <dd>{num(angles.distance, 1)} м</dd>
+              </div>
+            </dl>
+            {angles.tilt > MAX_TILT && <p className="note is-warning">Луч положе 70° от вертикали. Руководства FIFA и УЕФА советуют не наводить так: это слепит игроков.</p>}
+          </>
+        )}
+        <Symmetry
+          project={project}
+          linked={linked ? `Зеркально светят ещё ${num(linked)}` : 'Зеркальных прожекторов нет'}
+        />
+      </Section>
+      <Section title="Прибор">
+        <TypeSelect project={project} value={typeIds.size === 1 ? first.typeId : ''} onChange={(t) => setLampType(ids, t)} />
+        <div className="fields">
+          <NumberField
+            label="Поток"
+            unit="лм"
+            min={100}
+            max={2_000_000}
+            step={1000}
+            digits={0}
+            placeholder="разный"
+            value={fluxes.size === 1 ? [...fluxes][0] : undefined}
+            onChange={(v) => setLampFlux(ids, v)}
+            onClear={() => setLampFlux(ids, undefined)}
+          />
+        </div>
+        {chosen.some((l) => l.flux !== undefined) && type && (
+          <p className="note">
+            Поток задан вручную, по паспорту {num(type.flux)} лм.{' '}
+            <button className="link" onClick={() => setLampFlux(ids, undefined)}>
+              Вернуть паспортный
+            </button>
+          </p>
+        )}
+        {single && type && <TypeCard type={type} />}
+      </Section>
+      <button className="button is-danger" onClick={deleteSelected}>
+        <Icon name="trash" />
+        {project.symmetric && linked ? `Удалить ${lamps(chosen.length + linked)}` : `Удалить ${lamps(chosen.length)}`}
+      </button>
+    </>
+  );
+}

@@ -1,0 +1,357 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { aimAngles, MAX_TILT } from '../core/angles';
+import { normTitle, type Criterion } from '../core/norms';
+import { summarize } from '../core/photometry';
+import { gridPoint, luminaireFlux, typeOf, type Project, type ProjectInfo } from '../core/project';
+import { drawPlan, fitCamera, lux, type PlanStyle } from '../plan/draw';
+import type { MapField } from '../plan/map-field';
+import { bandColors, css } from '../plan/palette';
+import { useMap } from '../plan/use-map';
+import { download, fileBase, projectTitle, setInfo } from '../state/actions';
+import { useOutcome, useStore, type Outcome } from '../state/store';
+import { date, lamps, masts, num, short } from '../ui/format';
+import { Icon } from '../ui/Icon';
+import { STATUS_TEXT, verdict } from '../ui/Scoreboard';
+import { aimingCsv, valuesCsv } from './csv';
+
+export default function ReportView() {
+  const project = useStore((s) => s.project)!;
+  const origin = useStore((s) => s.origin);
+  const outcome = useOutcome()!;
+  const map = useMap(project, outcome.shown.z);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const { norm, criteria, results } = outcome;
+  const { ok, text } = verdict(criteria);
+  const title = projectTitle(project, origin);
+
+  const savePlan = () => canvas.current?.toBlob((b) => b && download(`${fileBase()}, план.png`, b), 'image/png');
+
+  return (
+    <div className="report-scroll">
+      <div className="report-actions">
+        <button className="button is-primary" onClick={() => window.print()}>
+          <Icon name="print" />
+          Печать или PDF
+        </button>
+        <button className="button" onClick={() => download(`${fileBase()}, наведение.csv`, aimingCsv(project))}>
+          <Icon name="download" />
+          Таблица наведения, CSV
+        </button>
+        <button className="button" onClick={() => download(`${fileBase()}, освещённость.csv`, valuesCsv(outcome))}>
+          <Icon name="download" />
+          Точки сетки, CSV
+        </button>
+        <button className="button" onClick={savePlan}>
+          <Icon name="download" />
+          План, PNG
+        </button>
+      </div>
+
+      <article className="sheet">
+        <header className="sheet-head">
+          <h1>{title}</h1>
+          <p>Светотехнический расчёт, {date(Date.now())}</p>
+          <div className="sheet-info">
+            <InfoField name="object" label="Объект" value={project.info.object} />
+            <InfoField name="customer" label="Заказчик" value={project.info.customer} />
+            <InfoField name="author" label="Расчёт выполнил" value={project.info.author} />
+          </div>
+        </header>
+
+        <Block title={`Проверка: ${normTitle(norm)}`}>
+          <p className={`sheet-verdict ${ok ? 'is-pass' : 'is-fail'}`}>
+            <Icon name={ok ? 'check' : 'cross'} />
+            {text}
+          </p>
+          <Criteria criteria={criteria} />
+          <p className="sheet-note">
+            Источник норм: {norm.source}. {norm.note ?? ''}
+          </p>
+        </Block>
+
+        <Block title="План освещённости">
+          <PlanFigure project={project} outcome={outcome} map={map} canvas={canvas} />
+        </Block>
+
+        <Block title="Установка">
+          <dl className="sheet-facts">
+            <Fact label="Поле" value={`${short(project.pitch.l)} × ${short(project.pitch.w)} м`} />
+            <Fact label="Мачты" value={`${masts(project.masts.length)}, высота ${heights(project)} м`} />
+            <Fact label="Прожекторы" value={num(project.luminaires.length)} />
+            <Fact label="Мощность" value={`${num(results.power / 1000, 1)} кВт`} />
+            <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
+            <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
+            <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
+          </dl>
+          <TypesTable project={project} />
+        </Block>
+
+        <Block title={`Освещённость в точках сетки, лк`} wide>
+          <p className="sheet-note">
+            {outcome.shown.nx} × {outcome.shown.ny} точек, высота {short(outcome.shown.z)} м, горизонтальная плоскость.
+          </p>
+          <ValuesTable outcome={outcome} />
+        </Block>
+
+        <Block title="Наведение прожекторов">
+          <p className="sheet-note">Координаты в метрах, углы в градусах. Угол отсчитан от вертикали, азимут — от оси X против часовой стрелки.</p>
+          <AimingTables project={project} />
+        </Block>
+
+        <Block title="Как посчитано">
+          <p>
+            Освещённость в точке — сумма прямого света всех прожекторов по их кривым силы света, умноженная на коэффициент эксплуатации. Отражённый
+            свет, туман, тени от конструкций и деревьев не учитываются. Показатель GR посчитан по CIE 112 в 96 точках поля на высоте 1,75 м, взгляд
+            через каждые 15° с наклоном 2° вниз, коэффициент отражения газона 0,2.
+          </p>
+          <p>
+            Расчёт не проверяет цветопередачу, цветовую температуру, пульсацию и резервное питание. Перед согласованием результаты стоит подтвердить в
+            сертифицированной программе или замером.
+          </p>
+        </Block>
+      </article>
+    </div>
+  );
+}
+
+function Block({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <section className={`sheet-block${wide ? ' is-wide' : ''}`}>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const Fact = ({ label, value }: { label: string; value: string }) => (
+  <div>
+    <dt>{label}</dt>
+    <dd>{value}</dd>
+  </div>
+);
+
+function InfoField({ name, label, value }: { name: keyof ProjectInfo; label: string; value: string }) {
+  return (
+    <label className={value ? undefined : 'is-empty'}>
+      <span>{label}</span>
+      <input value={value} placeholder="Не указано" onChange={(e) => setInfo({ [name]: e.currentTarget.value })} />
+    </label>
+  );
+}
+
+function heights(p: Project): string {
+  const h = [...new Set(p.masts.map((m) => m.h))].sort((a, b) => a - b);
+  return h.length === 1 ? short(h[0]!) : `${short(h[0]!)}–${short(h[h.length - 1]!)}`;
+}
+
+function Criteria({ criteria }: { criteria: Criterion[] }) {
+  const groups = [...new Set(criteria.map((c) => c.group))];
+  return (
+    <table className="sheet-table">
+      <thead>
+        <tr>
+          <th scope="col">Показатель</th>
+          <th scope="col">Расчёт</th>
+          <th scope="col">Норма</th>
+          <th scope="col">Итог</th>
+        </tr>
+      </thead>
+      {groups.map((g) => (
+        <tbody key={g}>
+          <tr className="group">
+            <th scope="colgroup" colSpan={4}>
+              {g}
+            </th>
+          </tr>
+          {criteria
+            .filter((c) => c.group === g)
+            .map((c) => (
+              <tr key={c.id} className={`is-${c.status}`}>
+                <th scope="row">{c.label}</th>
+                <td>
+                  {num(c.value, c.digits)} {c.unit}
+                </td>
+                <td>{c.limit === undefined ? 'нет' : `${c.kind === 'min' ? 'от' : 'до'} ${num(c.limit, c.digits === 3 ? 2 : 0)} ${c.unit}`}</td>
+                <td>{STATUS_TEXT[c.status]}</td>
+              </tr>
+            ))}
+        </tbody>
+      ))}
+    </table>
+  );
+}
+
+function PlanFigure({ project, outcome, map, canvas }: { project: Project; outcome: Outcome; map: MapField; canvas: React.RefObject<HTMLCanvasElement | null> }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => void document.fonts.load("600 12px 'Sofia Sans Extra Condensed Variable'", '0лк').then(() => setReady(true)), []);
+  const W = 1000;
+  const H = useMemo(() => {
+    const xs = [...project.masts.map((m) => m.x), project.ground.cx - project.ground.l / 2, project.ground.cx + project.ground.l / 2];
+    const ys = [...project.masts.map((m) => m.y), project.ground.cy - project.ground.w / 2, project.ground.cy + project.ground.w / 2];
+    const ratio = (Math.max(...ys) - Math.min(...ys)) / (Math.max(...xs) - Math.min(...xs));
+    return Math.round(Math.min(1100, Math.max(420, (W - 110) * ratio + 110)));
+  }, [project]);
+  useLayoutEffect(() => {
+    const el = canvas.current!;
+    const k = 2;
+    el.width = W * k;
+    el.height = H * k;
+    const ctx = el.getContext('2d')!;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    const none: ReadonlySet<string> = new Set();
+    const style: PlanStyle = {
+      theme: 'paper',
+      layers: { map: true, lines: true, values: true, rays: false },
+      picked: none,
+      linked: none,
+      mastId: null,
+      hover: null,
+      text: 14,
+      labels: true,
+    };
+    drawPlan(ctx, W, H, fitCamera(project, W, H, 55), project, outcome, map, style);
+  }, [project, outcome, map, H, ready, canvas]);
+  const colors = bandColors(map.levels.length, 'paper');
+  return (
+    <figure>
+      <canvas ref={canvas} style={{ aspectRatio: `${W} / ${H}` }} aria-label="План поля с картой освещённости" />
+      <figcaption>
+        {colors.map((c, i) => (
+          <span key={i}>
+            <i style={{ background: css(c) }} />
+            {i === 0 ? `до ${lux(map.levels[0] ?? 0, 0)}` : `от ${short(map.levels[i - 1]!)}`}
+          </span>
+        ))}
+        <span>лк</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function TypesTable({ project }: { project: Project }) {
+  const used = project.types
+    .map((t) => ({ t, own: project.luminaires.filter((l) => l.typeId === t.id) }))
+    .filter((q) => q.own.length > 0);
+  return (
+    <table className="sheet-table">
+      <thead>
+        <tr>
+          <th scope="col">Прожектор</th>
+          <th scope="col">Штук</th>
+          <th scope="col">Мощность, Вт</th>
+          <th scope="col">Поток, лм</th>
+          <th scope="col">Луч 50 %</th>
+          <th scope="col">Файл фотометрии</th>
+        </tr>
+      </thead>
+      <tbody>
+        {used.map(({ t, own }) => {
+          const s = summarize(t);
+          const fluxes = [...new Set(own.map((l) => luminaireFlux(l, t)))].sort((a, b) => a - b);
+          return (
+            <tr key={t.id}>
+              <th scope="row">{t.name}</th>
+              <td>{own.length}</td>
+              <td>{num(t.power, t.power % 1 ? 1 : 0)}</td>
+              <td>{fluxes.length === 1 ? num(fluxes[0]!) : `${num(fluxes[0]!)}–${num(fluxes[fluxes.length - 1]!)}`}</td>
+              <td>
+                {num(s.beam50[0])}° × {num(s.beam50[1])}°
+              </td>
+              <td className="is-text">{t.source}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function ValuesTable({ outcome }: { outcome: Outcome }) {
+  const { shown: grid, shownValues: v } = outcome;
+  const { low, high } = useMemo(() => {
+    let low = 0;
+    let high = 0;
+    v.forEach((x, i) => {
+      if (x < v[low]!) low = i;
+      if (x > v[high]!) high = i;
+    });
+    return { low, high };
+  }, [v]);
+  const digits = v[high]! < 100 ? 1 : 0;
+  const columns = Array.from({ length: grid.nx }, (_, i) => i);
+  const rows = Array.from({ length: grid.ny }, (_, j) => grid.ny - 1 - j);
+  return (
+    <div className="values-scroll">
+      <table className="values">
+        <thead>
+          <tr>
+            <th scope="col">Y \ X, м</th>
+            {columns.map((i) => (
+              <th key={i} scope="col">
+                {short(gridPoint(grid, i, 0)[0], 1)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((j) => (
+            <tr key={j}>
+              <th scope="row">{short(gridPoint(grid, 0, j)[1], 1)}</th>
+              {columns.map((i) => {
+                const k = j * grid.nx + i;
+                return (
+                  <td key={i} className={k === low ? 'is-low' : k === high ? 'is-high' : undefined}>
+                    {lux(v[k]!, digits)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AimingTables({ project }: { project: Project }) {
+  const steep = project.luminaires.filter((l) => aimAngles(l).tilt > MAX_TILT).length;
+  return (
+    <>
+      {steep > 0 && <p className="sheet-note">Положе 70° от вертикали стоят {lamps(steep)}: руководства FIFA и УЕФА советуют так не наводить.</p>}
+      <div className="aiming">
+        {project.masts.map((m) => (
+          <table key={m.id} className="sheet-table">
+            <caption>
+              {m.name}: X {short(m.x, 1)}, Y {short(m.y, 1)}, высота {short(m.h, 1)}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">№</th>
+                <th scope="col">X</th>
+                <th scope="col">Y</th>
+                <th scope="col">Угол</th>
+                <th scope="col">Азимут</th>
+              </tr>
+            </thead>
+            <tbody>
+              {project.luminaires
+                .filter((l) => l.mastId === m.id)
+                .map((l, i) => {
+                  const a = aimAngles(l);
+                  return (
+                    <tr key={l.id} title={typeOf(project, l)?.name}>
+                      <th scope="row">{i + 1}</th>
+                      <td>{num(l.aim[0], 1)}</td>
+                      <td>{num(l.aim[1], 1)}</td>
+                      <td>{num(a.tilt, 1)}</td>
+                      <td>{num(a.azimuth, 1)}</td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        ))}
+      </div>
+    </>
+  );
+}

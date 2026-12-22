@@ -1,0 +1,405 @@
+import { autoAim } from '../core/autoaim';
+import { mastLuminaires } from '../core/design';
+import { nameMasts, readDlx } from '../core/dlx';
+import { readPhotometry } from '../core/ies';
+import { FIFA_GRID_ID } from '../core/lighting';
+import { NORMS, normOf, suggestNorm } from '../core/norms';
+import type { Photometry } from '../core/photometry';
+import {
+  activeGrid,
+  newId,
+  standardGridCounts,
+  type CalcGrid,
+  type Limits,
+  type Luminaire,
+  type Mast,
+  type Project,
+  type ProjectInfo,
+  type Rect,
+} from '../core/project';
+import { mastTwins, withTwins, type LampMove } from '../core/symmetry';
+import type { Vec3 } from '../core/vec';
+import { saveProject } from './storage';
+import { edit, endGesture, getState, outcomeOf, setState, subscribe } from './store';
+
+/* ---------- открытие и сохранение ---------- */
+
+export function showProject(project: Project, origin: string, key = newId('p')): void {
+  stopAim();
+  endGesture();
+  const ready = project.normId ? project : { ...project, normId: suggestNorm(project, outcomeOf(project).results) };
+  setState({
+    project: ready,
+    key,
+    origin,
+    past: [],
+    future: [],
+    selection: { kind: 'none' },
+    dialog: null,
+    view: getState().view === 'report' ? 'plan' : getState().view,
+    notice: null,
+  });
+}
+
+const extension = (name: string) => name.toLowerCase().split('.').pop() ?? '';
+
+/** Разбирает файл с диска: проект DIALux, проект Светополя или фотометрию. */
+export function parseProject(name: string, bytes: Uint8Array): Project {
+  if (extension(name) === 'dlx') return readDlx(bytes).project;
+  const data: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!isProject(data)) throw new Error('Это не проект Светополя.');
+  return data;
+}
+
+function isProject(v: unknown): v is Project {
+  const p = v as Partial<Project> | null;
+  return !!p && p.version === 1 && Array.isArray(p.types) && Array.isArray(p.masts) && Array.isArray(p.luminaires) && Array.isArray(p.grids);
+}
+
+export async function openFiles(files: Iterable<File>): Promise<void> {
+  const added: string[] = [];
+  for (const file of files) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const kind = extension(file.name);
+      if (kind === 'ies' || kind === 'ldt') {
+        const photometry = readPhotometry(bytes, file.name);
+        if (!getState().project) {
+          notify('Сначала откройте или создайте проект, потом добавьте прожектор.', 'error');
+          return;
+        }
+        addType(photometry);
+        added.push(photometry.name);
+      } else if (kind === 'dlx' || kind === 'json') {
+        showProject(parseProject(file.name, bytes), file.name);
+      } else {
+        notify(`«${file.name}» не открывается: подходят .dlx, .json, .ies и .ldt.`, 'error');
+      }
+    } catch (error) {
+      const reason = error instanceof SyntaxError ? 'файл повреждён' : error instanceof Error ? error.message : String(error);
+      notify(`«${file.name}»: ${reason}`, 'error');
+    }
+  }
+  if (added.length) notify(added.length === 1 ? `Прожектор «${added[0]}» добавлен в проект.` : `Добавлено прожекторов: ${added.length}.`);
+}
+
+export const projectTitle = (p: Project, origin: string): string =>
+  p.info.name || origin.replace(/(\.svetopole)?\.(dlx|json)$/i, '') || 'Без названия';
+
+export function download(name: string, data: Blob): void {
+  const url = URL.createObjectURL(data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  // Ссылка должна быть в документе: иначе Firefox сохраняет файл без имени.
+  link.style.display = 'none';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+export const fileBase = (): string => {
+  const { project, origin } = getState();
+  return project ? safeName(projectTitle(project, origin)) : 'Светополе';
+};
+
+export function saveToFile(): void {
+  const { project } = getState();
+  if (!project) return;
+  download(`${fileBase()}.svetopole.json`, new Blob([JSON.stringify(project)], { type: 'application/json' }));
+}
+
+let noticeTimer = 0;
+export function notify(text: string, tone: 'info' | 'error' = 'info'): void {
+  setState({ notice: { text, tone } });
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => setState({ notice: null }), tone === 'error' ? 9000 : 4000);
+}
+
+/** Сохраняет проект в браузере через полсекунды после последней правки. */
+export function startAutosave(): () => void {
+  let last: Project | null = null;
+  let timer = 0;
+  const save = () => {
+    const { project, key, origin } = getState();
+    if (!project) return;
+    saveProject({ key, project, origin, updatedAt: Date.now() }).catch(() => {
+      notify('Браузер не даёт сохранять проекты. Скачивайте файл проекта вручную.', 'error');
+    });
+  };
+  return subscribe(() => {
+    const { project, aiming, past } = getState();
+    if (project === last || aiming !== null) return;
+    last = project;
+    clearTimeout(timer);
+    // Только что открытый файл без правок не засоряет список проектов.
+    if (past.length > 0) timer = window.setTimeout(save, 500);
+  });
+}
+
+/* ---------- поле, нормы, сетка ---------- */
+
+export const setInfo = (patch: Partial<ProjectInfo>): void =>
+  edit((p) => ({ ...p, info: { ...p.info, ...patch } }), `info-${Object.keys(patch).join()}`);
+
+export const setNorm = (normId: string): void => edit((p) => ({ ...p, normId }));
+export const setCustom = (patch: Limits & { gr?: number }): void =>
+  edit((p) => ({ ...p, custom: { ...p.custom, ...patch } }), `custom-${Object.keys(patch).join()}`);
+export const setMaintenance = (maintenance: number): void => edit((p) => ({ ...p, maintenance }), 'maintenance');
+export const setGrid = (gridId: string): void => edit((p) => ({ ...p, gridId }));
+export const setSymmetric = (symmetric: boolean): void => edit((p) => ({ ...p, symmetric }));
+
+const same = (a: Rect, b: Rect) =>
+  Math.abs(a.cx - b.cx) < 0.3 && Math.abs(a.cy - b.cy) < 0.3 && Math.abs(a.l - b.l) < 0.3 && Math.abs(a.w - b.w) < 0.3;
+
+/** Меняет размеры поля; сетка по всему полю и территория следуют за ним. */
+export function setPitch(l: number, w: number): void {
+  edit((p) => {
+    const pitch = { ...p.pitch, l, w };
+    const grids = p.grids.map((g): CalcGrid => {
+      if (!same(g.rect, p.pitch)) return g;
+      const { dialux: _, ...rest } = g;
+      return { ...rest, rect: { ...pitch }, ...(g.edge ? {} : standardGridCounts(l, w)) };
+    });
+    const ground = {
+      ...p.ground,
+      l: Math.max(4, p.ground.l + l - p.pitch.l),
+      w: Math.max(4, p.ground.w + w - p.pitch.w),
+    };
+    return { ...p, pitch, ground, grids };
+  }, 'pitch');
+}
+
+export function editGrid(id: string, patch: Partial<Pick<CalcGrid, 'nx' | 'ny' | 'z'>>): void {
+  edit((p) => ({
+    ...p,
+    grids: p.grids.map((g) => {
+      if (g.id !== id) return g;
+      const { dialux: _, ...rest } = g;
+      return { ...rest, ...patch };
+    }),
+  }), `grid-${id}`);
+}
+
+/* ---------- мачты ---------- */
+
+const twinsOf = (p: Project, mast: Mast) => (p.symmetric ? mastTwins(p, mast) : []);
+
+function placeMast(p: Project, id: string, x: number, y: number, h: number): Project {
+  const mast = p.masts.find((m) => m.id === id);
+  if (!mast) return p;
+  const shift: Vec3 = [x - mast.x, y - mast.y, h - mast.h];
+  return {
+    ...p,
+    masts: p.masts.map((m) => (m.id === id ? { ...m, x, y, h } : m)),
+    luminaires: p.luminaires.map((l) =>
+      l.mastId === id ? { ...l, pos: [l.pos[0] + shift[0], l.pos[1] + shift[1], l.pos[2] + shift[2]] as Vec3 } : l,
+    ),
+  };
+}
+
+/** Переставляет мачту; точки прицеливания остаются на поле. */
+export function moveMast(id: string, x: number, y: number, h: number, tag?: string): void {
+  edit((p) => {
+    const mast = p.masts.find((m) => m.id === id);
+    if (!mast) return p;
+    const twins = twinsOf(p, mast);
+    let next = placeMast(p, id, x, y, h);
+    for (const t of twins) {
+      const tx = p.pitch.cx + (x - p.pitch.cx) * t.mirror[0];
+      const ty = p.pitch.cy + (y - p.pitch.cy) * t.mirror[1];
+      next = placeMast(next, t.mast.id, round(tx), round(ty), h);
+    }
+    return next;
+  }, tag ?? `mast-${id}`);
+}
+
+const round = (v: number) => Math.round(v * 1000) / 1000;
+
+export function addMast(): void {
+  const { project } = getState();
+  if (!project) return;
+  const sample = project.masts[0];
+  const typeId = project.luminaires[0]?.typeId ?? project.types[0]?.id;
+  if (!typeId) return;
+  const { pitch } = project;
+  // Первое свободное место у середины бровки, дальше — рядом.
+  let x = pitch.cx;
+  const y = pitch.cy + pitch.w / 2 + 8;
+  while (project.masts.some((m) => Math.hypot(m.x - x, m.y - y) < 4)) x += 8;
+  const mast: Mast = { id: newId('m'), name: '', x, y, h: sample?.h ?? 20 };
+  const count = project.luminaires.filter((l) => l.mastId === sample?.id).length || 6;
+  edit((p) => {
+    const masts = [...p.masts, mast];
+    nameMasts(masts);
+    return { ...p, masts: masts.map((m) => ({ ...m })), luminaires: [...p.luminaires, ...mastLuminaires(mast, p.pitch, typeId, count)] };
+  });
+  setState({ selection: { kind: 'mast', id: mast.id } });
+}
+
+export function removeMast(id: string): void {
+  edit((p) => {
+    const mast = p.masts.find((m) => m.id === id);
+    if (!mast) return p;
+    const gone = new Set([id, ...twinsOf(p, mast).map((t) => t.mast.id)]);
+    if (gone.size >= p.masts.length) return p;
+    const masts = p.masts.filter((m) => !gone.has(m.id)).map((m) => ({ ...m }));
+    nameMasts(masts);
+    return { ...p, masts, luminaires: p.luminaires.filter((l) => !gone.has(l.mastId)) };
+  });
+}
+
+/** Добавляет или убирает прожекторы на мачте и на зеркальных ей. */
+export function setLampCount(mastId: string, count: number): void {
+  edit((p) => {
+    const mast = p.masts.find((m) => m.id === mastId);
+    const own = p.luminaires.filter((l) => l.mastId === mastId);
+    if (!mast || count === own.length || count < 1) return p;
+    const twins = twinsOf(p, mast);
+    if (count < own.length) {
+      const dropped = own.slice(count).map((l) => l.id);
+      const gone = new Set((p.symmetric ? withTwins(p, dropped) : dropped.map((id) => ({ id }))).map((m) => m.id));
+      return { ...p, luminaires: p.luminaires.filter((l) => !gone.has(l.id)) };
+    }
+    const sample = own[own.length - 1];
+    const typeId = sample?.typeId ?? p.types[0]!.id;
+    const fresh = mastLuminaires(mast, p.pitch, typeId, count).slice(own.length);
+    const extra: Luminaire[] = fresh.map((l) => ({ ...l, ...(sample?.flux ? { flux: sample.flux } : {}) }));
+    for (const t of twins) {
+      for (const l of fresh) {
+        const aim: Vec3 = [
+          round(p.pitch.cx + (l.aim[0] - p.pitch.cx) * t.mirror[0]),
+          round(p.pitch.cy + (l.aim[1] - p.pitch.cy) * t.mirror[1]),
+          l.aim[2],
+        ];
+        extra.push({ ...l, id: newId('l'), mastId: t.mast.id, pos: [t.mast.x, t.mast.y, t.mast.h], aim, ...(sample?.flux ? { flux: sample.flux } : {}) });
+      }
+    }
+    return { ...p, luminaires: [...p.luminaires, ...extra] };
+  }, `count-${mastId}`);
+}
+
+/* ---------- прожекторы ---------- */
+
+export const movesFor = (p: Project, ids: readonly string[]): LampMove[] =>
+  p.symmetric ? withTwins(p, ids) : ids.map((id) => ({ id, mirror: [1, 1] as const }));
+
+/** Сдвигает точки прицеливания; from — положение на начало перетаскивания. */
+export function moveAims(from: Project, moves: LampMove[], dx: number, dy: number, tag: string): void {
+  const start = new Map(from.luminaires.map((l) => [l.id, l.aim]));
+  const mirrors = new Map(moves.map((m) => [m.id, m.mirror]));
+  edit((p) => ({
+    ...p,
+    luminaires: p.luminaires.map((l) => {
+      const mirror = mirrors.get(l.id);
+      const aim = start.get(l.id);
+      if (!mirror || !aim) return l;
+      return { ...l, aim: [round(aim[0] + dx * mirror[0]), round(aim[1] + dy * mirror[1]), aim[2]] as Vec3 };
+    }),
+  }), tag);
+}
+
+export function patchLamps(ids: readonly string[], change: (l: Luminaire) => Luminaire, tag?: string): void {
+  edit((p) => {
+    const all = new Set(movesFor(p, ids).map((m) => m.id));
+    return { ...p, luminaires: p.luminaires.map((l) => (all.has(l.id) ? change(l) : l)) };
+  }, tag);
+}
+
+export function setAim(id: string, axis: 0 | 1 | 2, value: number): void {
+  const { project } = getState();
+  const lamp = project?.luminaires.find((l) => l.id === id);
+  if (!project || !lamp) return;
+  if (axis === 2) {
+    patchLamps([id], (l) => ({ ...l, aim: [l.aim[0], l.aim[1], value] }), `aim-${id}-z`);
+    return;
+  }
+  const d = value - lamp.aim[axis];
+  moveAims(project, movesFor(project, [id]), axis === 0 ? d : 0, axis === 1 ? d : 0, `aim-${id}-${axis}`);
+}
+
+export function setLampFlux(ids: readonly string[], flux: number | undefined): void {
+  patchLamps(ids, (l) => {
+    const { flux: _, ...rest } = l;
+    return flux ? { ...rest, flux } : rest;
+  }, `flux-${ids.join()}`);
+}
+
+export const setLampType = (ids: readonly string[], typeId: string): void =>
+  patchLamps(ids, (l) => {
+    const { flux: _, ...rest } = l;
+    return { ...rest, typeId };
+  });
+
+export function removeLamps(ids: readonly string[]): void {
+  edit((p) => {
+    const gone = new Set(movesFor(p, ids).map((m) => m.id));
+    const luminaires = p.luminaires.filter((l) => !gone.has(l.id));
+    return luminaires.length === 0 ? p : { ...p, luminaires };
+  });
+}
+
+export function nudge(dx: number, dy: number): void {
+  const { project, selection } = getState();
+  if (!project) return;
+  if (selection.kind === 'lamps') moveAims(project, movesFor(project, selection.ids), dx, dy, `nudge-${selection.ids.join()}`);
+  if (selection.kind === 'mast') {
+    const m = project.masts.find((q) => q.id === selection.id);
+    if (m) moveMast(m.id, round(m.x + dx), round(m.y + dy), m.h);
+  }
+}
+
+export function deleteSelected(): void {
+  const { selection } = getState();
+  if (selection.kind === 'lamps') removeLamps(selection.ids);
+  if (selection.kind === 'mast') removeMast(selection.id);
+}
+
+export const addType = (t: Photometry): void => edit((p) => ({ ...p, types: [...p.types, t] }));
+export const removeType = (id: string): void =>
+  edit((p) => (p.luminaires.some((l) => l.typeId === id) ? p : { ...p, types: p.types.filter((t) => t.id !== id) }));
+
+/* ---------- автонаведение ---------- */
+
+let aimRun = 0;
+
+export function stopAim(): void {
+  aimRun++;
+  if (getState().aiming !== null) setState({ aiming: null });
+}
+
+/** Наводит прожекторы под выбранную норму; каждый проход сразу виден на плане. */
+export async function runAim(): Promise<void> {
+  const { project } = getState();
+  if (!project) return;
+  const run = ++aimRun;
+  const grid = activeGrid(project);
+  const norm = normOf(project);
+  const tag = `aim-run-${run}`;
+  setState({ aiming: 0 });
+  await frame();
+  for (const step of autoAim(project, grid, norm)) {
+    if (run !== aimRun) return;
+    edit((p) => ({ ...p, luminaires: step.luminaires }), tag);
+    setState({ aiming: step.progress });
+    await frame();
+    await frame();
+  }
+  endGesture();
+  if (run === aimRun) setState({ aiming: null });
+}
+
+const frame = () => new Promise<void>((resolve) => {
+  // В фоновой вкладке кадры не идут, поэтому есть запасной таймер.
+  const timer = setTimeout(resolve, 120);
+  requestAnimationFrame(() => {
+    clearTimeout(timer);
+    resolve();
+  });
+});
+
+/** Номер сетки для показа: у норм с обмером FIFA своя сетка. */
+export const gridLocked = (p: Project): boolean =>
+  (NORMS.find((n) => n.id === p.normId)?.grid ?? 'project') === 'fifa' || p.gridId === FIFA_GRID_ID;

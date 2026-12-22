@@ -1,0 +1,168 @@
+import { useSyncExternalStore } from 'react';
+import { Solver, FIFA_GRID_ID, fifaGrid, type Results } from '../core/lighting';
+import { check, normOf, type Criterion, type Norm } from '../core/norms';
+import { activeGrid, type CalcGrid, type Project } from '../core/project';
+
+export type View = 'plan' | 'scene' | 'report';
+export type Selection = { kind: 'none' } | { kind: 'mast'; id: string } | { kind: 'lamps'; ids: string[] };
+export type Dialog = 'projects' | 'new' | null;
+
+export interface Layers {
+  map: boolean;
+  lines: boolean;
+  values: boolean;
+  rays: boolean;
+}
+
+export interface State {
+  project: Project | null;
+  /** Ключ сохранения в браузере. */
+  key: string;
+  /** Имя файла, из которого открыт проект. */
+  origin: string;
+  past: Project[];
+  future: Project[];
+  view: View;
+  layers: Layers;
+  selection: Selection;
+  dialog: Dialog;
+  /** Идёт автонаведение: доля выполненной работы. */
+  aiming: number | null;
+  notice: { text: string; tone: 'info' | 'error' } | null;
+}
+
+let state: State = {
+  project: null,
+  key: '',
+  origin: '',
+  past: [],
+  future: [],
+  view: 'plan',
+  layers: { map: true, lines: true, values: true, rays: true },
+  selection: { kind: 'none' },
+  dialog: 'projects',
+  aiming: null,
+  notice: null,
+};
+
+const listeners = new Set<() => void>();
+
+export const getState = (): State => state;
+
+export function setState(patch: Partial<State>): void {
+  state = { ...state, ...patch };
+  for (const fn of listeners) fn();
+}
+
+export function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function useStore<T>(select: (s: State) => T): T {
+  return useSyncExternalStore(subscribe, () => select(state));
+}
+
+/* ---------- правки с отменой ---------- */
+
+let gesture: string | null = null;
+const LIMIT = 200;
+
+/**
+ * Меняет проект и запоминает прежнее состояние. Правки с одинаковым tag подряд
+ * (перетаскивание, набор числа) отменяются одним шагом.
+ */
+export function edit(change: (p: Project) => Project, tag?: string): void {
+  const { project, past, aiming } = state;
+  // Пока идёт наведение, проект меняет только оно само.
+  if (!project || (aiming !== null && !tag?.startsWith('aim-run-'))) return;
+  const next = change(project);
+  if (next === project) return;
+  const joined = tag !== undefined && tag === gesture;
+  gesture = tag ?? null;
+  setState({
+    project: next,
+    past: joined ? past : [...past.slice(-LIMIT + 1), project],
+    future: [],
+    selection: cleanSelection(next, state.selection),
+  });
+}
+
+/** Завершает серию правок: следующая начнёт новый шаг отмены. */
+export function endGesture(): void {
+  gesture = null;
+}
+
+function cleanSelection(p: Project, s: Selection): Selection {
+  if (s.kind === 'mast') return p.masts.some((m) => m.id === s.id) ? s : { kind: 'none' };
+  if (s.kind === 'lamps') {
+    const alive = new Set(p.luminaires.map((l) => l.id));
+    const ids = s.ids.filter((id) => alive.has(id));
+    return ids.length === s.ids.length ? s : ids.length ? { kind: 'lamps', ids } : { kind: 'none' };
+  }
+  return s;
+}
+
+export function undo(): void {
+  const { past, future, project } = state;
+  const previous = past[past.length - 1];
+  if (!previous || !project || state.aiming !== null) return;
+  gesture = null;
+  setState({
+    project: previous,
+    past: past.slice(0, -1),
+    future: [project, ...future],
+    selection: cleanSelection(previous, state.selection),
+  });
+}
+
+export function redo(): void {
+  const { past, future, project } = state;
+  const next = future[0];
+  if (!next || !project || state.aiming !== null) return;
+  gesture = null;
+  setState({
+    project: next,
+    past: [...past, project],
+    future: future.slice(1),
+    selection: cleanSelection(next, state.selection),
+  });
+}
+
+/* ---------- результаты ---------- */
+
+export interface Outcome {
+  results: Results;
+  norm: Norm;
+  criteria: Criterion[];
+  /** Сетка, точки которой показаны на плане: проектная или 96 точек FIFA. */
+  shown: CalcGrid;
+  shownValues: Float64Array;
+}
+
+const solver = new Solver();
+let outcomeFor: Project | null = null;
+let outcome: Outcome | null = null;
+
+export function outcomeOf(project: Project): Outcome {
+  if (outcome && outcomeFor === project) return outcome;
+  const grid = activeGrid(project);
+  const results = solver.solve(project, grid);
+  const norm = normOf(project);
+  const byFifa = norm.grid === 'fifa' || project.gridId === FIFA_GRID_ID;
+  outcomeFor = project;
+  outcome = {
+    results,
+    norm,
+    criteria: check(norm, results),
+    shown: byFifa ? fifaGrid(project.pitch) : grid,
+    shownValues: byFifa ? results.fifa.planes[0]! : results.values,
+  };
+  return outcome;
+}
+
+/** Результаты текущего проекта; пересчитываются только при его изменении. */
+export function useOutcome(): Outcome | null {
+  const project = useStore((s) => s.project);
+  return project ? outcomeOf(project) : null;
+}
