@@ -399,11 +399,13 @@ function drawPicked(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle,
 }
 
 function drawMasts(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
+  // В сценах с сотнями опор подписи превращаются в кашу: тогда только точки.
+  const labelled = style.labels && p.masts.length <= 24;
   for (const m of p.masts) {
     const [x, y] = S(m.x, m.y);
     const active = style.mastId === m.id;
     const hover = style.hover?.kind === 'mast' && style.hover.id === m.id;
-    if (!style.labels) {
+    if (!labelled) {
       ctx.beginPath();
       ctx.arc(x, y, 3.2, 0, 7);
       ctx.fillStyle = theme.mast;

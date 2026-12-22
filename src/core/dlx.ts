@@ -17,7 +17,9 @@ import { add, dot, frameFromAim, scale, type Vec3, DEG } from './vec.ts';
  * сравнением с освещённостью, которую DIALux сохранил в тех же файлах.
  */
 
-const VERSION = [0x04, 0x00, 0x16, 0x05];
+/** Метка версии после имени класса: 04 00 16 05. Средний байт зависит от сборки DIALux, поэтому проверяем его диапазоном. */
+const isVersion = (b: Uint8Array, at: number) =>
+  b[at] === 0x04 && b[at + 1] === 0x00 && b[at + 3] === 0x05 && b[at + 2]! >= 0x10 && b[at + 2]! <= 0x40;
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 export class DlxError extends Error {}
@@ -57,10 +59,13 @@ function readScene(scene: Uint8Array): Project {
 
   const types = readTypes(scene, view, objects);
   const { masts, luminaires } = readLuminaires(scene, view, records, recordOf, types);
-  if (luminaires.length === 0) throw new DlxError('В проекте нет светильников наружной сцены.');
 
   const grids = readGrids(scene, view, objects);
   const floors = readFloors(scene, objects);
+  // Файл без прожекторов всё равно открываем: поле и сетку видно, прожекторы можно добавить.
+  if (luminaires.length === 0 && floors.length === 0 && grids.length === 0) {
+    throw new DlxError('В файле нет ни поля, ни сетки, ни прожекторов — похоже, это не проект DIALux 4.');
+  }
   const pitch = pickPitch(floors, grids, luminaires);
   const ground = pickGround(floors, pitch);
   if (grids.length === 0) grids.push(defaultGrid(pitch));
@@ -97,7 +102,7 @@ export function defaultGrid(pitch: Rect, name = 'Игровое поле'): Calc
 const isAlnum = (b: number) => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
 const matches = (b: Uint8Array, at: number, pattern: number[]) => pattern.every((v, i) => b[at + i] === v);
 
-function scanRecords(b: Uint8Array, view: DataView): RecordInfo[] {
+export function scanRecords(b: Uint8Array, view: DataView): RecordInfo[] {
   const out: RecordInfo[] = [];
   const classes = new Set<string>();
   let created = 0;
@@ -128,7 +133,7 @@ function scanRecords(b: Uint8Array, view: DataView): RecordInfo[] {
       p++;
       continue;
     }
-    const versioned = matches(b, end, VERSION);
+    const versioned = isVersion(b, end);
     if (kind === 1 && (versioned || name === 'CPersistAcisBody')) {
       classes.add(name);
       out.push({ start: p, data: versioned ? end + 4 : end, name, isNew: true, index: created++ });
@@ -315,7 +320,8 @@ function readFlux(b: Uint8Array, view: DataView, from: number, to: number): numb
 function readGrids(b: Uint8Array, view: DataView, objects: RecordInfo[]): CalcGrid[] {
   const out: CalcGrid[] = [];
   objects.forEach((o) => {
-    if (o.name !== 'CUserDefinedGridWithIface') return;
+    // Сетки бывают пользовательские, уличные и спортивные: внутреннее устройство у них общее.
+    if (!/(UserDefined|Street|Sports|Standard).*Grid.*WithIface$/.test(o.name)) return;
     const name = safeString(b, o.data);
     const place = findPlacement(b, view, o.data, o.data + 4000);
     if (!place) return;
@@ -357,14 +363,14 @@ function statsOf(values: number[]) {
 /** Положение: версия, 1, центр, три оси (перед каждой 1), версия, размеры. */
 function findPlacement(b: Uint8Array, view: DataView, from: number, to: number) {
   for (let p = from; p + 160 < Math.min(to, b.length); p++) {
-    if (!matches(b, p, VERSION) || view.getUint32(p + 4, true) !== 1 || view.getUint32(p + 32, true) !== 1) continue;
+    if (!isVersion(b, p) || view.getUint32(p + 4, true) !== 1 || view.getUint32(p + 32, true) !== 1) continue;
     const r = new Reader(b, p + 8);
     const center = r.f64s(3);
     const ax = (r.u32(), r.f64s(3));
     const ay = (r.u32(), r.f64s(3));
     r.u32();
     r.f64s(3);
-    if (!matches(b, r.at, VERSION)) continue;
+    if (!isVersion(b, r.at)) continue;
     r.at += 4;
     const size = r.f64s(3);
     const aligned = Math.abs(ax[0]!) > 0.999 && Math.abs(ay[1]!) > 0.999;
@@ -409,10 +415,9 @@ interface Floor extends Rect {
 }
 
 function readFloors(b: Uint8Array, objects: RecordInfo[]): Floor[] {
-  const first = objects.findIndex((o) => o.name === 'CSimpleOutdoorFloorElemWithIface');
-  if (first < 0) return [];
+  // Основание сцены — любая поверхность-тело: газон, пол помещения, проезжая часть.
   const out: Floor[] = [];
-  for (const o of objects.slice(first)) {
+  for (const o of objects) {
     if (o.name !== 'CPersistAcisBody') continue;
     const points = acisPoints(b, o.data).filter((p) => p[2] > -0.5);
     const levels = new Set(points.map((p) => round2(p[2])));

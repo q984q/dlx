@@ -42,16 +42,24 @@ export function showProject(project: Project, origin: string, key = newId('p')):
     view: getState().view === 'report' ? 'plan' : getState().view,
     notice: null,
   });
-  explainZero(ready);
+  explainScene(ready);
 }
+
+/** Похоже ли поле на футбольное: длина 85–125 м, ширина 40–95 м. */
+const isFootball = (p: Project) => p.pitch.l >= 85 && p.pitch.l <= 125 && p.pitch.w >= 40 && p.pitch.w <= 95;
 
 /**
  * Если расчёт даёт ноль, говорим почему: чаще всего в файле нет кривой силы света у прожекторов,
  * и тогда все точки чёрные — со стороны это выглядит как «расчёт не работает».
  */
-function explainZero(project: Project): void {
+function explainScene(project: Project): void {
   const { results } = outcomeOf(project);
-  if (results.main.avg > 0) return;
+  if (results.main.avg > 0) {
+    if (!isFootball(project)) {
+      notify('Сцена не похожа на футбольное поле: показываю как есть. Нормы и подбор прожекторов к таким размерам не относятся.');
+    }
+    return;
+  }
   if (!project.luminaires.length) {
     notify('В проекте нет прожекторов: добавьте их на мачте в свойствах.', 'error');
     return;

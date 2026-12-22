@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DlxError, readDlx } from '../src/core/dlx';
+import { DlxError, readDlx, scanRecords } from '../src/core/dlx';
 import { Field, HORIZONTAL } from '../src/core/lighting';
 import { summarize } from '../src/core/photometry';
 import { gridPoints } from '../src/core/project';
@@ -48,6 +48,23 @@ describe('импорт проектов DIALux 4', () => {
 
   test('чужой файл отклоняется понятной ошибкой', () => {
     expect(() => readDlx(new Uint8Array(2048))).toThrow(DlxError);
+  });
+
+  test('метка версии записи распознаётся у разных сборок DIALux', () => {
+    // Средний байт метки зависит от сборки: 04 00 16 05, 04 00 18 05 и так далее.
+    for (const build of [0x16, 0x18, 0x1c, 0x2a]) {
+      const name = 'CProjectWithIface';
+      const bytes = new Uint8Array(64);
+      bytes[16] = 1; // новый объект
+      bytes[20] = name.length;
+      for (let i = 0; i < name.length; i++) bytes[24 + i * 2] = name.charCodeAt(i);
+      const end = 24 + name.length * 2;
+      bytes.set([0x04, 0x00, build, 0x05], end);
+      const records = scanRecords(bytes, new DataView(bytes.buffer));
+      expect(records).toHaveLength(1);
+      expect(records[0]!.name).toBe(name);
+      expect(records[0]!.data).toBe(end + 4);
+    }
   });
 });
 
