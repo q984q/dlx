@@ -584,6 +584,34 @@ a {
   font-size: 14px;
   font-weight: 600;
 }
+.section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+  padding: 3px 5px 3px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.section-toggle .icon {
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+.section-toggle:hover {
+  background: var(--raised);
+}
+.section-toggle:hover .icon {
+  color: var(--text);
+}
+.panel.is-collapsed .section-toggle .icon {
+  transform: rotate(-90deg);
+}
+.panel.is-collapsed header {
+  padding-bottom: 2px;
+}
 .panel-head {
   display: flex;
   align-items: center;
@@ -609,7 +637,7 @@ a {
 
 .fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
 }
 .field {
@@ -679,6 +707,7 @@ a {
 .field-box {
   display: flex;
   align-items: center;
+  min-width: 0;
   height: 36px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1445,6 +1474,123 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.norm-head {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+}
+.norm-head strong {
+  font-size: 14px;
+}
+.norm-head span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.norm-grid {
+  display: grid;
+  gap: 8px;
+}
+.norm-family {
+  display: grid;
+  gap: 2px;
+}
+.norm-family-name {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.norm-family .chips.is-presets {
+  gap: 4px;
+  margin: 0;
+}
+.norm-family .chips button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  height: 27px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.norm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.norm-family .chips button small {
+  color: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+.needs-more {
+  justify-self: start;
+  width: auto;
+  margin-top: -2px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.needs-more:hover {
+  color: var(--text);
+}
+.needs-list {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--raised);
+}
+.needs-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.needs-list li + li {
+  border-top: 1px solid var(--line);
+}
+.needs-list .need-name {
+  color: var(--muted);
+}
+.needs-list .need-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.needs-list .need-value small {
+  margin-left: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.needs-list .need-limit {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 62px;
+  text-align: right;
+}
+.needs-list li.is-pass .need-value {
+  color: var(--good);
+}
+.needs-list li.is-near .need-value {
+  color: var(--lamp);
+}
+.needs-list li.is-fail .need-value,
+.needs-list li.is-fail .need-limit {
+  color: var(--bad);
+}
+
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1464,10 +1610,36 @@ a {
   display: grid;
   gap: 5px;
 }
-.tools-group > span {
+.tools-group-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-self: start;
+  padding: 1px 6px 1px 0;
+  border: 0;
+  background: none;
   color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.04em;
+  text-align: left;
+}
+.tools-group-name small {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.tools-group-name:hover {
+  color: var(--text);
+}
+.tools-group-name.is-part {
+  color: var(--lamp);
+}
+.tools-group-name.is-on {
+  color: var(--text);
+}
+.tools-group-name.is-on small {
+  color: var(--lamp);
+  opacity: 1;
 }
 .tools .chips.is-presets {
   margin: 0;

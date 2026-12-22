@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Solver } from '../src/core/lighting';
-import { aimPolicy, DEFAULT_AIM, NORMS, check, lxDigits, maurFailures, normOf, suggestNorm, worstVertical } from '../src/core/norms';
+import { aimPolicy, DEFAULT_AIM, NORM_FAMILIES, NORMS, check, lxDigits, maurFailures, normOf, suggestNorm, worstVertical } from '../src/core/norms';
 import { activeGrid } from '../src/core/project';
 import { FILES, load } from './files';
 
@@ -100,5 +100,17 @@ describe('нормы и проверка', () => {
     expect(custom.gr).toBe(45);
     expect(lxDigits(99.9)).toBe(1);
     expect(lxDigits(100)).toBe(0);
+  });
+
+  test('классы разложены по семействам без потерь и повторов', () => {
+    const flat = NORM_FAMILIES.flatMap((f) => f.norms);
+    expect(flat.length).toBe(NORMS.length);
+    expect(new Set(flat.map((n) => n.id)).size).toBe(NORMS.length);
+    for (const family of NORM_FAMILIES) {
+      expect(family.norms.length).toBeGreaterThan(0);
+      for (const norm of family.norms) expect(norm.family).toBe(family.family);
+    }
+    // В семействах только настоящие классы: «свои требования» — отдельная кнопка.
+    expect(NORM_FAMILIES.map((f) => f.family)).not.toContain('Свои требования');
   });
 });

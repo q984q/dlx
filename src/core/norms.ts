@@ -228,6 +228,17 @@ export const NORMS: readonly Norm[] = [
   { ...SP, id: 'sp-1', name: 'Класс I', scope: 'Всероссийские и международные', eh: { avg: 500, u2: 0.7 } },
 ];
 
+/** Классы, собранные по семействам: так их выбирают кнопками, а не выпадающим списком. */
+export interface NormFamily {
+  family: string;
+  norms: Norm[];
+}
+
+export const NORM_FAMILIES: readonly NormFamily[] = [...new Set(NORMS.map((n) => n.family))].map((family) => ({
+  family,
+  norms: NORMS.filter((n) => n.family === family),
+}));
+
 export const CUSTOM_ID = 'custom';
 
 export function normOf(project: Project): Norm {

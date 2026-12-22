@@ -3,13 +3,13 @@ import { aimAngles, MAX_TILT } from '../core/angles';
 import { advice, mastLayout, wishHeight } from '../core/advice';
 import { zoneOf } from '../core/zones';
 import { FIFA_GRID_ID } from '../core/lighting';
-import { CUSTOM_ID, normNeeds } from '../core/norms';
+import { CUSTOM_ID, NORM_FAMILIES, normNeeds, normTitle } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
 import { FENCE_SIDES, fenceOf } from '../core/fence';
 import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
-import { TOOL_GROUPS, toolsAll, toolsOff } from '../core/tools';
+import { groupOn, TOOL_GROUPS, TOOL_IDS, toolsAll, toolsOff } from '../core/tools';
 import { calibratedScale, fitUnderlay, fromDrawing, scaleAbout, toDrawing, underlayDistance, underlayWidth } from '../core/underlay';
 import { readPlanImage } from '../plan/underlay-file';
 import { mastTwins } from '../core/symmetry';
@@ -37,10 +37,13 @@ import {
   setEvZ,
   setFence,
   setCoords,
+  setNorm,
   setSpillZone,
   setStands,
   toggleTool,
   enableAllTools,
+  disableAllTools,
+  setToolsGroup,
   setSymmetric,
   setUnderlay,
   saveVariant,
@@ -53,6 +56,8 @@ import { BeamChart } from './BeamChart';
 import { lamps, masts, num, plural, short } from './format';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
+import { STATUS_TEXT, tilesOf } from './Scoreboard';
+import { useCollapsed } from './sections';
 
 export function Inspector() {
   const project = useStore((s) => s.project)!;
@@ -71,14 +76,25 @@ export function Inspector() {
   );
 }
 
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Section({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
+  const { collapsed, toggle } = useCollapsed(id ?? title);
   return (
-    <section className="panel">
+    <section className={`panel${collapsed ? ' is-collapsed' : ''}`}>
       <header>
-        <h2>{title}</h2>
+        <h2>
+          <button
+            className="section-toggle"
+            aria-expanded={!collapsed}
+            onClick={toggle}
+            title={collapsed ? 'Развернуть раздел' : 'Свернуть раздел'}
+          >
+            <Icon name="chevron" size={15} />
+            <span>{title}</span>
+          </button>
+        </h2>
         {action}
       </header>
-      {children}
+      {!collapsed && children}
     </section>
   );
 }
@@ -133,22 +149,7 @@ function ProjectPanel({ project }: { project: Project }) {
   return (
     <>
       <ToolsSection />
-      <Section title="Норма">
-        <p className="note">{norm.scope}</p>
-        <dl className="needs">
-          <dt>Нужно для класса</dt>
-          <dd>{normNeeds(norm)}</dd>
-        </dl>
-        {norm.id === CUSTOM_ID ? <CustomNorm project={project} /> : null}
-        {norm.note && <p className="note">{norm.note}</p>}
-        {norm.url && (
-          <p className="note">
-            <a href={norm.url} target="_blank" rel="noreferrer">
-              {norm.source}
-            </a>
-          </p>
-        )}
-      </Section>
+      <NormSection project={project} />
       <Section title="Рекомендации">
         <ul className="advice-compact">
           {notes.slice(0, 3).map((a) => (
@@ -246,43 +247,164 @@ function ProjectPanel({ project }: { project: Project }) {
 function ToolsSection() {
   const tools = useStore((s) => s.tools);
   const off = toolsOff(tools);
-  const hidden = TOOL_GROUPS.flatMap((g) => g.tools)
-    .filter((tool) => !tools[tool.id])
-    .map((tool) => tool.name);
+  const hidden = TOOL_IDS.filter((id) => !tools[id])
+    .map((id) => TOOL_GROUPS.flatMap((g) => g.tools).find((t) => t.id === id)?.name ?? id);
+  const all = toolsAll(tools);
   return (
     <Section
+      id="tools"
       title="Инструменты"
       action={
-        <button className="button is-small" onClick={() => enableAllTools()} disabled={toolsAll(tools)}>
-          Включить всё
+        <button
+          className="button is-small"
+          onClick={() => (all ? disableAllTools() : enableAllTools())}
+          title={all ? 'Скрыть все разделы: останутся норма, советы и поле' : 'Вернуть все разделы панели'}
+        >
+          {all ? 'Скрыть всё' : 'Включить всё'}
         </button>
       }
     >
       <p className="note">
-        {off === 0
-          ? 'Все инструменты включены. Выключите ненужные — их разделы уйдут из панели, настройки останутся в проекте.'
-          : `Выключено (${off}): ${hidden.join(', ')}. Разделы скрыты, но настройки в проекте сохранены — включайте обратно здесь же.`}
+        {all
+          ? 'Все разделы на виду. Щёлкните по категории, чтобы убрать всю группу, или по разделу — по одному.'
+          : `Скрыто ${off} из ${TOOL_IDS.length}: ${hidden.join(', ')}. Настройки в проекте сохранены.`}
       </p>
       <div className="tools">
-        {TOOL_GROUPS.map((group) => (
-          <div className="tools-group" key={group.id}>
-            <span>{group.name}</span>
-            <div className="chips is-presets" role="group" aria-label={group.name}>
-              {group.tools.map((tool) => (
-                <button
-                  key={tool.id}
-                  aria-pressed={tools[tool.id]}
-                  title={tool.hint}
-                  onClick={() => toggleTool(tool.id)}
-                >
-                  {tool.name}
-                </button>
-              ))}
+        {TOOL_GROUPS.map((group) => {
+          const on = groupOn(tools, group);
+          const whole = on === group.tools.length;
+          return (
+            <div className="tools-group" key={group.id}>
+              <button
+                className={`tools-group-name${whole ? ' is-on' : on ? ' is-part' : ''}`}
+                onClick={() => setToolsGroup(group.id, !whole)}
+                title={whole ? `Скрыть категорию «${group.name}»` : `Включить всю категорию «${group.name}»`}
+              >
+                {group.name}
+                <small>
+                  {on}/{group.tools.length}
+                </small>
+              </button>
+              <div className="chips is-presets" role="group" aria-label={group.name}>
+                {group.tools.map((tool) => (
+                  <button
+                    key={tool.id}
+                    aria-pressed={tools[tool.id]}
+                    title={tool.hint}
+                    onClick={() => toggleTool(tool.id)}
+                  >
+                    {tool.name}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </Section>
+  );
+}
+
+/**
+ * Норма: что требуется от класса, что уже есть по расчёту и как сменить класс без выпадающего
+ * списка — кнопками по семействам, с числом люксов на каждой.
+ */
+function NormSection({ project }: { project: Project }) {
+  const outcome = useOutcome()!;
+  const { norm } = outcome;
+  const [pick, setPick] = useState(false);
+  const [allNeeds, setAllNeeds] = useState(false);
+  const tiles = tilesOf(outcome).filter((t) => t.limit !== '');
+  // На виду — четыре главных числа; остальное (перепады, все четыре плоскости) по щелчку.
+  const main = tiles.filter((t) => t.id === 'avg' || t.id === 'u2' || t.id === 'gr' || t.label === 'Eв ср');
+  const shown = allNeeds ? tiles : main;
+  const failed = tiles.filter((t) => t.status === 'fail').length;
+  return (
+    <Section
+      id="norm"
+      title="Норма"
+      action={
+        <button className="button is-small" aria-expanded={pick} onClick={() => setPick((v) => !v)}>
+          {pick ? 'Готово' : 'Сменить класс'}
+        </button>
+      }
+    >
+      <div className="norm-head">
+        <strong>{normTitle(norm)}</strong>
+        <span>{norm.scope}</span>
+      </div>
+      {pick && <NormPicker value={norm.id} onChange={setNorm} />}
+      <ul className="needs-list" aria-label="Требования класса и текущие значения">
+        {shown.map((t) => (
+          <li key={t.id} className={`is-${t.status}`} title={`${t.hint}: ${STATUS_TEXT[t.status]}`}>
+            <span className="need-name">{t.label}</span>
+            <span className="need-value">
+              {t.value}
+              {t.unit && <small>{t.unit}</small>}
+            </span>
+            <span className="need-limit">{t.limit}</span>
+          </li>
+        ))}
+      </ul>
+      {tiles.length > shown.length && (
+        <button className="button is-small needs-more" onClick={() => setAllNeeds(true)}>
+          Ещё {plural(tiles.length - shown.length, 'требование', 'требования', 'требований')}
+        </button>
+      )}
+      {allNeeds && tiles.length > main.length && (
+        <button className="button is-small needs-more" onClick={() => setAllNeeds(false)}>
+          Только главное
+        </button>
+      )}
+      <p className="note">
+        {failed === 0
+          ? 'Все требования класса выполнены.'
+          : `Не выполнено ${failed} из ${tiles.length} — что с этим делать, ниже в «Рекомендациях».`}
+      </p>
+      {norm.id === CUSTOM_ID ? <CustomNorm project={project} /> : null}
+      {norm.note && <p className="note">{norm.note}</p>}
+      {norm.url && (
+        <p className="note">
+          <a href={norm.url} target="_blank" rel="noreferrer">
+            {norm.source}
+          </a>
+        </p>
+      )}
+    </Section>
+  );
+}
+
+/** Выбор класса кнопками: семейство, класс и требуемая средняя освещённость — всё на виду. */
+function NormPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  return (
+    <div className="norm-grid">
+      {NORM_FAMILIES.map(({ family, norms }) => (
+        <div className="norm-family" key={family}>
+          <span className="norm-family-name">{family}</span>
+          <div className="chips is-presets" role="group" aria-label={family}>
+            {norms.map((n) => (
+              <button
+                key={n.id}
+                aria-pressed={n.id === value}
+                title={`${n.scope}. ${normNeeds(n)}`}
+                onClick={() => onChange(n.id)}
+              >
+                <span className="norm-name">{n.name}</span>
+                {n.eh.avg ? <small>{num(n.eh.avg, 0)} лк</small> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="norm-family">
+        <span className="norm-family-name">Техзадание</span>
+        <div className="chips is-presets">
+          <button aria-pressed={value === CUSTOM_ID} onClick={() => onChange(CUSTOM_ID)} title="Свои требования: значения задаёте вы">
+            Свои требования
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -952,7 +1074,7 @@ function MastPanel({ project, id }: { project: Project; id: string }) {
   return (
     <>
       <PanelHead title={`Мачта ${mast.name}`} note={`${lamps(own.length)}, ${num(power / 1000, 1)} кВт`} />
-      <Section title="Место">
+      <Section id="mast-place" title="Место">
         {project.underlay && <CoordSwitch value={coords} onChange={setCoords} />}
         <div className="fields">
           <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={shown.x} onChange={(x) => place(x, shown.y)} />
@@ -981,7 +1103,7 @@ function MastPanel({ project, id }: { project: Project; id: string }) {
           linked={twins.length ? `Зеркально стоят ${twins.map((t) => t.mast.name).join(', ')}` : 'Зеркальных мачт нет'}
         />
       </Section>
-      <Section title="Прожекторы">
+      <Section id="mast-lamps" title="Прожекторы">
         <div className="fields">
           <NumberField label="Количество" min={1} max={200} digits={0} value={own.length} onChange={(v) => setLampCount(id, Math.round(v))} />
         </div>
@@ -1076,7 +1198,7 @@ function LampPanel({ project, ids }: { project: Project; ids: string[] }) {
           </button>
         </div>
       )}
-      <Section title="Куда светит">
+      <Section id="lamp-aim" title="Куда светит">
         {single && (
           <>
             <div className="fields">
@@ -1111,7 +1233,7 @@ function LampPanel({ project, ids }: { project: Project; ids: string[] }) {
           linked={linked ? `Зеркально светят ещё ${num(linked)}` : 'Зеркальных прожекторов нет'}
         />
       </Section>
-      <Section title="Прибор">
+      <Section id="lamp-type" title="Прибор">
         <TypeSelect project={project} value={typeIds.size === 1 ? first.typeId : ''} onChange={(t) => setLampType(ids, t)} />
         <div className="fields">
           <NumberField

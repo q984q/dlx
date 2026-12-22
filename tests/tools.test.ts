@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TOOLS_ALL_ON, TOOL_GROUPS, TOOL_IDS, toolsAll, toolsOf, toolsOff } from '../src/core/tools';
+import { groupOn, setGroup, TOOLS_ALL_OFF, TOOLS_ALL_ON, TOOL_GROUPS, TOOL_IDS, toolsAll, toolsOf, toolsOff } from '../src/core/tools';
 
 describe('панель инструментов', () => {
   it('по умолчанию включено всё', () => {
@@ -38,5 +38,32 @@ describe('панель инструментов', () => {
         expect(tool.hint.length).toBeGreaterThan(5);
       }
     }
+  });
+
+  it('категория включается и выключается целиком', () => {
+    const build = TOOL_GROUPS.find((g) => g.id === 'build')!;
+    const off = setGroup(TOOLS_ALL_ON, build, false);
+    expect(off.stands).toBe(false);
+    expect(off.fence).toBe(false);
+    expect(off.masts).toBe(true);
+    expect(toolsOff(off)).toBe(2);
+
+    const mixed = setGroup({ ...off, masts: false }, build, true);
+    expect(mixed.stands).toBe(true);
+    expect(mixed.fence).toBe(true);
+    // Чужие категории не тронуты.
+    expect(mixed.masts).toBe(false);
+  });
+
+  it('счётчик категории показывает, сколько внутри включено', () => {
+    const light = TOOL_GROUPS.find((g) => g.id === 'light')!;
+    expect(groupOn(TOOLS_ALL_ON, light)).toBe(light.tools.length);
+    expect(groupOn({ ...TOOLS_ALL_ON, grid: false }, light)).toBe(light.tools.length - 1);
+  });
+
+  it('«скрыть всё» оставляет панель без разделов, а «включить всё» возвращает', () => {
+    expect(toolsOff(TOOLS_ALL_OFF)).toBe(TOOL_IDS.length);
+    expect(toolsAll(TOOLS_ALL_OFF)).toBe(false);
+    expect(toolsOf(TOOLS_ALL_OFF)).toEqual(TOOLS_ALL_OFF);
   });
 });

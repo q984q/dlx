@@ -82,3 +82,16 @@ export const toolsOff = (tools: Tools): number => TOOL_IDS.filter((id) => !tools
 
 /** Все ли включены. */
 export const toolsAll = (tools: Tools): boolean => toolsOff(tools) === 0;
+
+/** Ничего не включено: панель оставляет только норму, советы и поле. */
+export const TOOLS_ALL_OFF: Tools = TOOL_IDS.reduce((acc, id) => ({ ...acc, [id]: false }), {} as Tools);
+
+/** Сколько инструментов категории включено — для подписи «2 из 3». */
+export const groupOn = (tools: Tools, group: ToolGroup): number => group.tools.filter((tool) => tools[tool.id]).length;
+
+/** Включить или выключить всю категорию разом: одним щелчком, а не по одному инструменту. */
+export function setGroup(tools: Tools, group: ToolGroup, on: boolean): Tools {
+  const next = { ...tools };
+  for (const tool of group.tools) next[tool.id] = on;
+  return next;
+}

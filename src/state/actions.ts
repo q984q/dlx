@@ -10,7 +10,7 @@ import type { SpillZone } from '../core/spill';
 import { fenceOf, type Fence } from '../core/fence';
 import { alternateLayouts, betterFix } from '../core/fixplan';
 import { MIN_MAST_HEIGHT } from '../core/rules';
-import { TOOLS_ALL_ON, type ToolId } from '../core/tools';
+import { setGroup, TOOLS_ALL_OFF, TOOLS_ALL_ON, TOOL_GROUPS, type ToolId } from '../core/tools';
 import { variantOf, withVariant } from '../core/variants';
 import {
   typeOf,
@@ -212,6 +212,16 @@ export const toggleTool = (id: ToolId): void => {
 
 /** Включает все инструменты разом. */
 export const enableAllTools = (): void => setTools({ ...TOOLS_ALL_ON });
+
+/** Выключает все разделы разом: в панели остаются норма, советы и поле. */
+export const disableAllTools = (): void => setTools({ ...TOOLS_ALL_OFF });
+
+/** Включает или выключает всю категорию инструментов одним щелчком. */
+export const setToolsGroup = (groupId: string, on: boolean): void => {
+  const group = TOOL_GROUPS.find((g) => g.id === groupId);
+  if (!group) return;
+  setTools(setGroup(getState().tools, group, on));
+};
 
 /** Высота плоскостей вертикальной освещённости: 1 м по FIFA и EN 12193, 1,5 м — если так задано проектом. */
 export const setEvZ = (evZ: number): void => edit((p) => ({ ...p, evZ }));
