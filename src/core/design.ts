@@ -30,10 +30,17 @@ export function mastSpots(layout: Layout, l: number, w: number, offset: number):
 
 const HEIGHTS = [10, 12, 14, 16, 18, 20, 22, 25, 28, 30, 32, 35, 40, 45, 50];
 
-/** Высота, при которой прожекторы видны из центра поля под углом около 28° к горизонту. */
+/**
+ * Высота, при которой прожекторы видны из центра поля под углом около 28° к горизонту.
+ * В раскладках с угловыми мачтами берётся самая дальняя из них — диагональ, а не отступ по
+ * бровке: иначе «4 по углам + 4 вдоль» получает высоту боковых мачт и выходит ниже расчётной.
+ */
 export function suggestHeight(layout: Layout, l: number, w: number, offset: number): number {
   const spots = mastSpots(layout, l, w, offset);
-  const reach = layout === 'corners' ? Math.hypot(...spots[0]!) : Math.abs(spots[0]![1]);
+  const reach =
+    layout === 'corners' || layout === 'mixed8'
+      ? Math.max(...spots.map(([x, y]) => Math.hypot(x, y)))
+      : Math.abs(spots[0]![1]);
   const need = reach * Math.tan((28 * Math.PI) / 180);
   return HEIGHTS.find((h) => h >= need - 0.6) ?? 50;
 }
