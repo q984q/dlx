@@ -6,6 +6,7 @@ import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim } from '../core/vec';
 import { Legend } from '../plan/Legend';
+import { onUnderlayImage } from '../plan/underlay-image';
 import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle } from '../state/actions';
 import { setState, useOutcome, useStore, type Outcome } from '../state/store';
@@ -169,9 +170,21 @@ export default function SceneView() {
   useEffect(() => {
     const s = stage.current;
     if (!s) return;
-    s.ground.update(project.ground, project.pitch, map, results.fifa.eh.avg, project.maintenance, chart);
+    s.ground.update(project.ground, project.pitch, map, results.fifa.eh.avg, project.maintenance, chart, project.underlay);
     s.draw();
   }, [project, map, results, chart]);
+
+  // Подложка грузится асинхронно: когда пришла, поверхность и сцена перерисовываются.
+  useEffect(
+    () =>
+      onUnderlayImage(() => {
+        const s = stage.current;
+        if (!s) return;
+        s.ground.refresh();
+        s.draw();
+      }),
+    [],
+  );
 
   useEffect(() => {
     const s = stage.current;

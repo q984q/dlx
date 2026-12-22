@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { Rect } from '../core/project';
+import type { Underlay } from '../core/underlay';
 import { DEG } from '../core/vec';
 import type { MapField } from '../plan/map-field';
 import { bandColors } from '../plan/palette';
 import { pitchMarks } from '../plan/pitch-marks';
+import { imageFor } from '../plan/underlay-image';
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -44,6 +46,8 @@ export class Ground {
   private readonly apron: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private surfaceKey = '';
   private luxTexture: THREE.DataTexture | null = null;
+  /** Последние аргументы отрисовки: по ним поверхность перерисовывается, когда подложка догрузилась. */
+  private last: { ground: Rect; pitch: Rect; underlay?: Underlay } | null = null;
 
   constructor() {
     const material = new THREE.ShaderMaterial({
@@ -67,19 +71,14 @@ export class Ground {
     this.group.add(this.apron, this.mesh);
   }
 
-  update(ground: Rect, pitch: Rect, map: MapField, average: number, maintenance: number, falseColor: boolean): void {
+  update(ground: Rect, pitch: Rect, map: MapField, average: number, maintenance: number, falseColor: boolean, underlay?: Underlay): void {
     const u = this.mesh.material.uniforms;
+    this.last = { ground, pitch, underlay };
     this.apron.scale.set(ground.l * 5, ground.w * 5, 1);
     this.apron.position.set(ground.cx, -0.05, -ground.cy);
-    const key = JSON.stringify([ground, pitch]);
-    if (key !== this.surfaceKey) {
-      this.surfaceKey = key;
-      this.mesh.geometry.dispose();
-      this.mesh.geometry = new THREE.PlaneGeometry(ground.l, ground.w);
-      this.mesh.position.set(ground.cx, 0, -ground.cy);
-      (u.albedo!.value as THREE.Texture | null)?.dispose();
-      u.albedo!.value = paintSurface(ground, pitch);
-    }
+    const shown = underlay?.visible ? underlay : undefined;
+    const key = JSON.stringify([ground, pitch, shown && underlayKey(shown)]);
+    if (key !== this.surfaceKey) this.paintSurface(ground, pitch, shown);
     this.updateLux(map, maintenance);
     u.lux!.value = this.luxTexture;
     // Экспозиция подобрана по среднему уровню поля: и 80, и 2500 лк видно одинаково хорошо.
@@ -108,6 +107,23 @@ export class Ground {
     t.needsUpdate = true;
   }
 
+  /** Подложка догрузилась: перерисовать поверхность, не дожидаясь правки проекта. */
+  refresh(): void {
+    const last = this.last;
+    if (!last) return;
+    this.paintSurface(last.ground, last.pitch, last.underlay?.visible ? last.underlay : undefined);
+  }
+
+  private paintSurface(ground: Rect, pitch: Rect, underlay?: Underlay): void {
+    const u = this.mesh.material.uniforms;
+    this.surfaceKey = JSON.stringify([ground, pitch, underlay && underlayKey(underlay)]);
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = new THREE.PlaneGeometry(ground.l, ground.w);
+    this.mesh.position.set(ground.cx, 0, -ground.cy);
+    (u.albedo!.value as THREE.Texture | null)?.dispose();
+    u.albedo!.value = paintSurface(ground, pitch, underlay);
+  }
+
   dispose(): void {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
@@ -118,8 +134,13 @@ export class Ground {
   }
 }
 
+/** Отпечаток подложки для ключа: сам data URL в ключ не кладём, он весит сотни килобайт. */
+function underlayKey(u: Underlay): string {
+  return `${u.cx}|${u.cy}|${u.mPerPx}|${u.rotation}|${u.opacity}|${u.image.length}|${u.image.slice(24, 56)}`;
+}
+
 /** Газон с полосами стрижки и белой разметкой. */
-function paintSurface(ground: Rect, pitch: Rect): THREE.CanvasTexture {
+function paintSurface(ground: Rect, pitch: Rect, underlay?: Underlay): THREE.CanvasTexture {
   const k = Math.min(16, 2048 / Math.max(ground.l, ground.w));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(ground.l * k);
@@ -154,6 +175,32 @@ function paintSurface(ground: Rect, pitch: Rect): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(x, -y, 0.2, 0, 7);
     ctx.fill();
+  }
+
+  // Подложка ложится поверх газона умножением, уже после разметки: белая бумага чертежа
+  // не видна, а его линии темнеют — и на траве, и на поле.
+  const image = underlay ? imageFor(underlay.image) : null;
+  if (underlay && image) {
+    const a = (underlay.rotation * Math.PI) / 180;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const s = underlay.mPerPx;
+    const W = underlay.width;
+    const H = underlay.height;
+    const A = k * s * cos;
+    const B = -k * s * sin;
+    const C = k * s * sin;
+    const D = -k * s * cos;
+    const E = k * (underlay.cx - ground.cx + ground.l / 2) + A * (-W / 2) + C * (-H / 2);
+    const F = k * (ground.cy - underlay.cy + ground.w / 2) + B * (-W / 2) + D * (-H / 2);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = Math.max(0, Math.min(1, underlay.opacity));
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.imageSmoothingQuality = 'high';
+    ctx.setTransform(A, B, C, D, E, F);
+    ctx.drawImage(image, 0, 0, W, H);
+    ctx.restore();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

@@ -345,7 +345,8 @@ function UnderlaySection({ project }: { project: Project }) {
   return (
     <Section title="Подложка плана">
       <p className="note">
-        Растровый план участка под моделью: по нему ставят поле и мачты по факту. PDF и DXF сохраните картинкой PNG или JPG.
+        Растровый план участка под моделью: по нему ставят поле и мачты по факту. Виден на плане и на газоне в 3D. PDF и DXF
+        сохраните картинкой PNG или JPG.
       </p>
       <label className={`button is-small${busy ? ' is-busy' : ''}`}>
         <Icon name="upload" />
