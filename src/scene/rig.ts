@@ -59,12 +59,37 @@ export class Rig {
       const rowsCount = Math.ceil(own.length / cols);
       const stacked = own.every((l) => Math.hypot(l.pos[0] - mast.x, l.pos[1] - mast.y) < 0.2);
       if (own.length) {
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(cols * pitchW, Math.max(0.25, rowsCount * pitchH * 0.98), 0.12), poles);
-        frame.position.set(mast.x - Math.cos(facing) * 0.35, mast.h + ((rowsCount - 1) * pitchH) / 2, -(mast.y - Math.sin(facing) * 0.35));
-        frame.rotation.y = facing + Math.PI / 2;
-        frame.userData.mastId = mast.id;
-        this.group.add(frame);
-        this.picking.push(frame);
+        // Вместо сплошной плиты — две тонкие перекладины и стойки по краям: так рама читается и сзади.
+        const rig = new THREE.Group();
+        rig.position.set(mast.x, 0, -mast.y);
+        rig.rotation.y = facing + Math.PI / 2;
+        const width = Math.max(0.8, cols * pitchW);
+        const low = mast.h - pitchH * 0.55;
+        const high = mast.h + (rowsCount - 1) * pitchH + pitchH * 0.55;
+        const bar = (y: number, len: number) => {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(len, 0.09, 0.09), poles);
+          mesh.position.y = y;
+          mesh.userData.mastId = mast.id;
+          rig.add(mesh);
+          this.picking.push(mesh);
+        };
+        bar(low, width);
+        bar(high, width);
+        for (const x of [-width / 2, width / 2]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, Math.max(0.3, high - low), 0.08), poles);
+          post.position.set(x, (low + high) / 2, 0);
+          post.userData.mastId = mast.id;
+          rig.add(post);
+          this.picking.push(post);
+        }
+        // Узкая полка под прожекторами: по ней удобно попадать мышью.
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(width, Math.max(0.2, (high - low) * 0.9), 0.05), poles);
+        shelf.position.y = (low + high) / 2;
+        shelf.visible = false;
+        shelf.userData.mastId = mast.id;
+        rig.add(shelf);
+        this.picking.push(shelf);
+        this.group.add(rig);
       }
       own.forEach((l, i) => {
         const type = types.get(l.typeId);
@@ -135,10 +160,12 @@ export class Rig {
       const share = intensityAt(l.table, v.dot(l.dir), v.dot(l.x), v.dot(l.y)) * l.scale;
       // Зрачок сжимает яркость примерно логарифмически: 1 % силы света ещё заметен, 100 % слепит.
       const glare = share > 0 ? Math.max(0, 1 + Math.log10(share) / 3) : 0;
-      const size = (1.2 + glare * glare * 7) * Math.max(0.6, distance / 90);
+      // Сзади прожектор почти не светит в камеру, но всё равно горит — ореол должен это показать.
+      const bright = Math.max(0.16, glare);
+      const size = (1.1 + glare * glare * 7) * Math.max(0.6, distance / 90);
       m.compose(l.at, camera.quaternion, new THREE.Vector3(size, size, 1));
       halos.setMatrixAt(i, m);
-      halos.setColorAt(i, color.setScalar(0.04 + 0.9 * glare * glare));
+      halos.setColorAt(i, color.setScalar(0.05 + 0.95 * bright * bright));
     });
     halos.instanceMatrix.needsUpdate = true;
     if (halos.instanceColor) halos.instanceColor.needsUpdate = true;

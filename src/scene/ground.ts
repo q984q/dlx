@@ -38,7 +38,10 @@ const FRAGMENT = /* glsl */ `
 
 /** Газон с разметкой, на который наложена рассчитанная освещённость. */
 export class Ground {
+  readonly group = new THREE.Group();
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  /** Земля вокруг поля: уходит в темноту, чтобы газон не висел в пустоте. */
+  private readonly apron: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private surfaceKey = '';
   private luxTexture: THREE.DataTexture | null = null;
 
@@ -58,10 +61,16 @@ export class Ground {
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
     this.mesh.rotation.x = -Math.PI / 2;
+    this.apron = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#0c141a' }));
+    this.apron.rotation.x = -Math.PI / 2;
+    this.apron.position.y = -0.05;
+    this.group.add(this.apron, this.mesh);
   }
 
   update(ground: Rect, pitch: Rect, map: MapField, average: number, maintenance: number, falseColor: boolean): void {
     const u = this.mesh.material.uniforms;
+    this.apron.scale.set(ground.l * 5, ground.w * 5, 1);
+    this.apron.position.set(ground.cx, -0.05, -ground.cy);
     const key = JSON.stringify([ground, pitch]);
     if (key !== this.surfaceKey) {
       this.surfaceKey = key;
@@ -102,6 +111,8 @@ export class Ground {
   dispose(): void {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
+    this.apron.geometry.dispose();
+    this.apron.material.dispose();
     this.luxTexture?.dispose();
     (this.mesh.material.uniforms.albedo!.value as THREE.Texture | null)?.dispose();
   }

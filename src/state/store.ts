@@ -5,7 +5,7 @@ import { activeGrid, type CalcGrid, type Project } from '../core/project';
 
 export type View = 'plan' | 'scene' | 'report';
 export type Selection = { kind: 'none' } | { kind: 'mast'; id: string } | { kind: 'lamps'; ids: string[] };
-export type Dialog = 'projects' | 'new' | null;
+export type Dialog = 'projects' | 'new' | 'share' | null;
 
 export interface Layers {
   map: boolean;
@@ -28,6 +28,12 @@ export interface State {
   dialog: Dialog;
   /** Идёт автонаведение: доля выполненной работы. */
   aiming: number | null;
+  /** Показ клиенту: без свойств и правок, только поле и цифры. */
+  present: boolean;
+  /** Отметка времени: просьба сохранить снимок объёмного вида. */
+  snapshot: number | null;
+  /** Проект открыт из файла для клиента: выхода в правку нет. */
+  client: boolean;
   notice: { text: string; tone: 'info' | 'error' } | null;
 }
 
@@ -42,6 +48,9 @@ let state: State = {
   selection: { kind: 'none' },
   dialog: 'projects',
   aiming: null,
+  present: false,
+  snapshot: null,
+  client: false,
   notice: null,
 };
 

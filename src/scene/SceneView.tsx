@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { EYE_HEIGHT } from '../core/lighting';
+import { EYE_HEIGHT, type Observer } from '../core/lighting';
 import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim } from '../core/vec';
 import { Legend } from '../plan/Legend';
 import { useMap } from '../plan/use-map';
-import { setState, useOutcome, useStore } from '../state/store';
-import type { Observer } from '../core/lighting';
-import { num } from '../ui/format';
+import { download, fileBase, projectTitle } from '../state/actions';
+import { setState, useOutcome, useStore, type Outcome } from '../state/store';
+import { num, short } from '../ui/format';
+import { Icon } from '../ui/Icon';
+import { verdict } from '../ui/Scoreboard';
+import { toggleFullscreen } from '../ui/TopBar';
 import { Ground } from './ground';
 import { lookFrom, Rig, world } from './rig';
 
@@ -21,6 +24,7 @@ interface Stage {
   ground: Ground;
   rig: Rig;
   draw: () => void;
+  fly: (eye: THREE.Vector3, target: THREE.Vector3, fov: number) => void;
 }
 
 type Spot = 'overview' | 'stand' | 'player';
@@ -29,6 +33,8 @@ export default function SceneView() {
   const project = useStore((s) => s.project)!;
   const key = useStore((s) => s.key);
   const selection = useStore((s) => s.selection);
+  const present = useStore((s) => s.present);
+  const snapshot = useStore((s) => s.snapshot);
   const [chart, setChart] = useState(false);
   const [rays, setRays] = useState(false);
   const outcome = useOutcome()!;
@@ -45,23 +51,27 @@ export default function SceneView() {
     const el = host.current!;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     } catch {
       setFailed(true);
       return;
     }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.setClearColor('#070b10');
     el.prepend(renderer.domElement);
     renderer.domElement.setAttribute('aria-label', 'Объёмный вид поля. Мышью вращайте, колесом приближайте.');
     const scene = new THREE.Scene();
+    scene.background = backdrop();
+    // Дальние предметы тонут в темноте: так у газона есть горизонт, а не резкий край.
+    scene.fog = new THREE.Fog('#080e13', 380, 1100);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 3000);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.maxPolarAngle = Math.PI / 2 - 0.005;
-    controls.maxDistance = 600;
+    controls.maxDistance = 900;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
     const ground = new Ground();
     const rig = new Rig();
-    scene.add(ground.mesh, rig.group);
+    scene.add(ground.group, rig.group);
 
     let queued = 0;
     const draw = () => {
@@ -73,7 +83,37 @@ export default function SceneView() {
         renderer.render(scene, camera);
       });
     };
+
+    // Плавный перелёт между видами: камера едет, а не прыгает.
+    const flight = { on: false, from: 0, dur: 0, eye0: new THREE.Vector3(), eye1: new THREE.Vector3(), at0: new THREE.Vector3(), at1: new THREE.Vector3(), fov0: 42, fov1: 42 };
+    const step = () => {
+      if (!flight.on) return;
+      const t = Math.min(1, (performance.now() - flight.from) / flight.dur);
+      const ease = 1 - (1 - t) ** 3;
+      camera.position.lerpVectors(flight.eye0, flight.eye1, ease);
+      controls.target.lerpVectors(flight.at0, flight.at1, ease);
+      camera.fov = flight.fov0 + (flight.fov1 - flight.fov0) * ease;
+      camera.updateProjectionMatrix();
+      controls.update();
+      draw();
+      if (t < 1) requestAnimationFrame(step);
+      else flight.on = false;
+    };
+    const fly = (eye: THREE.Vector3, target: THREE.Vector3, fov: number, dur = 900) => {
+      flight.eye0.copy(camera.position);
+      flight.eye1.copy(eye);
+      flight.at0.copy(controls.target);
+      flight.at1.copy(target);
+      flight.fov0 = camera.fov;
+      flight.fov1 = fov;
+      flight.from = performance.now();
+      flight.dur = dur;
+      flight.on = true;
+      requestAnimationFrame(step);
+    };
+
     controls.addEventListener('change', draw);
+    controls.addEventListener('start', () => (flight.on = false));
     const observer = new ResizeObserver(() => {
       if (!el.clientWidth || !el.clientHeight) return;
       renderer.setSize(el.clientWidth, el.clientHeight);
@@ -99,7 +139,7 @@ export default function SceneView() {
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
 
-    stage.current = { renderer, scene, camera, controls, ground, rig, draw };
+    stage.current = { renderer, scene, camera, controls, ground, rig, draw, fly };
     return () => {
       cancelAnimationFrame(queued);
       observer.disconnect();
@@ -108,6 +148,7 @@ export default function SceneView() {
       rig.dispose();
       renderer.dispose();
       renderer.domElement.remove();
+      if (scene.background instanceof THREE.Texture) scene.background.dispose();
       stage.current = null;
     };
   }, []);
@@ -129,21 +170,62 @@ export default function SceneView() {
     s.draw();
   }, [project, selection, rays]);
 
-  const go = (to: Spot) => {
+  const go = (to: Spot, animate = true) => {
     const s = stage.current;
     if (!s) return;
     setSpot(to);
-    const [eye, target] = viewpoint(to, project, blinded, source);
-    s.camera.fov = to === 'player' ? 70 : to === 'stand' ? 54 : 50;
-    s.camera.updateProjectionMatrix();
-    s.camera.position.copy(eye);
-    s.controls.target.copy(target);
-    // Глаза игрока ниже предела вращения, поэтому камера смотрит вверх только в этом виде.
+    const [eye, target] = viewpoint(to, project, blinded, source, s.camera.aspect);
+    const fov = to === 'player' ? 70 : to === 'stand' ? 54 : 50;
     s.controls.maxPolarAngle = to === 'player' ? Math.PI * 0.62 : Math.PI / 2 - 0.005;
-    s.controls.update();
-    s.draw();
+    if (animate) s.fly(eye, target, fov);
+    else {
+      s.camera.position.copy(eye);
+      s.controls.target.copy(target);
+      s.camera.fov = fov;
+      s.camera.updateProjectionMatrix();
+      s.controls.update();
+      s.draw();
+    }
   };
-  useEffect(() => go('overview'), [key]);
+  useEffect(() => {
+    go('overview', false);
+    // При открытии камера сразу встаёт на место, дальше виды сменяются плавно.
+    const timer = setTimeout(() => go('overview', false), 60);
+    return () => clearTimeout(timer);
+  }, [key]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    // Ждём пересчёта размеров: окно уже закрылось, поле стало на весь экран.
+    const raf = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const s = stage.current;
+        const el = host.current;
+        if (!s || !el || !el.clientWidth) return;
+        // Снимок делаем в двойном разрешении: так его не стыдно вставить в презентацию.
+        const ratio = Math.min(2, window.devicePixelRatio || 1) * 2;
+        const restore = () => {
+          s.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+          s.renderer.setSize(el.clientWidth, el.clientHeight, false);
+          s.draw();
+          setState({ snapshot: null });
+        };
+        s.renderer.setPixelRatio(ratio);
+        s.renderer.setSize(el.clientWidth, el.clientHeight, false);
+        s.camera.aspect = el.clientWidth / Math.max(1, el.clientHeight);
+        s.camera.updateProjectionMatrix();
+        s.camera.updateMatrixWorld();
+        s.rig.face(s.camera);
+        s.renderer.render(s.scene, s.camera);
+        const canvas = s.renderer.domElement;
+        canvas.toBlob((blob) => {
+          if (blob) download(`${fileBase()}, 3D.png`, blob);
+          restore();
+        }, 'image/png');
+      }),
+    );
+    return () => cancelAnimationFrame(raf);
+  }, [snapshot]);
 
   if (failed) {
     return (
@@ -153,8 +235,10 @@ export default function SceneView() {
     );
   }
   return (
-    <div className="stage">
-      <div className="stage-canvas" ref={host} />
+    <div className={`stage${present ? ' is-present' : ''}`}>
+      <div className="stage-canvas" ref={host}>
+        {present && <PresentCard project={project} outcome={outcome} />}
+      </div>
       <div className="stage-bar">
         {chart && <Legend map={map} />}
         <div className="chips" role="group" aria-label="Откуда смотреть">
@@ -172,8 +256,18 @@ export default function SceneView() {
           <button aria-pressed={chart} onClick={() => setChart(!chart)}>
             Карта
           </button>
-          <button aria-pressed={rays} onClick={() => setRays(!rays)}>
-            Лучи
+          {!present && (
+            <button aria-pressed={rays} onClick={() => setRays(!rays)}>
+              Лучи
+            </button>
+          )}
+        </div>
+        <div className="chips is-end" role="group" aria-label="Экран">
+          <button onClick={() => setState({ snapshot: Date.now() })} title="Сохранить снимок" aria-label="Сохранить снимок">
+            <Icon name="camera" />
+          </button>
+          <button onClick={toggleFullscreen} title="Во весь экран" aria-label="Во весь экран">
+            <Icon name="fit" />
           </button>
         </div>
       </div>
@@ -181,7 +275,65 @@ export default function SceneView() {
   );
 }
 
-function viewpoint(to: Spot, p: Project, blinded: Observer, source: [number, number, number] | null): [THREE.Vector3, THREE.Vector3] {
+/** Карточка для клиента: что за объект и что получилось. */
+function PresentCard({ project, outcome }: { project: Project; outcome: Outcome }) {
+  const { ok, text } = verdict(outcome.criteria);
+  const pick = (id: string) => outcome.criteria.find((c) => c.id === id);
+  const avg = pick('avg') ?? pick('ev0');
+  const u2 = pick('u2');
+  const gr = pick('gr');
+  return (
+    <div className="present-card">
+      <h1>{projectTitle(project, '') || 'Футбольное поле'}</h1>
+      <p>
+        {short(project.pitch.l)} × {short(project.pitch.w)} м · {project.luminaires.length} прожекторов · {short(project.masts.length, 0)} мачты
+      </p>
+      <dl>
+        {avg && (
+          <div>
+            <dt>Освещённость</dt>
+            <dd>{num(avg.value, 0)} лк</dd>
+          </div>
+        )}
+        {u2 && (
+          <div>
+            <dt>Равномерность</dt>
+            <dd>{num(u2.value, 2)}</dd>
+          </div>
+        )}
+        {gr && (
+          <div>
+            <dt>GR</dt>
+            <dd>{num(gr.value, 0)}</dd>
+          </div>
+        )}
+      </dl>
+      <span className={`present-verdict ${ok ? 'is-pass' : 'is-fail'}`}>
+        <Icon name={ok ? 'check' : 'cross'} size={15} />
+        {text}
+      </span>
+      <span className="present-hint">Вращайте мышью, колесо — приблизить</span>
+    </div>
+  );
+}
+
+function backdrop(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const sky = ctx.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, '#0a121a');
+  sky.addColorStop(0.62, '#0b141c');
+  sky.addColorStop(1, '#050a0e');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 4, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function viewpoint(to: Spot, p: Project, blinded: Observer, source: [number, number, number] | null, aspect: number): [THREE.Vector3, THREE.Vector3] {
   const { cx, cy, l, w } = p.pitch;
   if (to === 'player') {
     // Игрок смотрит туда, где слепит сильнее всего.
@@ -192,8 +344,8 @@ function viewpoint(to: Spot, p: Project, blinded: Observer, source: [number, num
     const eye = world([cx - l * 0.04, cy - w / 2 - 22, 15]);
     return [eye, world([cx, cy - w * 0.12, 5])];
   }
-  // Обзор: камера отходит так, чтобы в кадр попали и поле, и мачты.
-  const box = new THREE.Box3();
+  // Обзор: камера отходит так, чтобы в кадр попали и поле, и мачты, и занимает кадр целиком.
+  const points: THREE.Vector3[] = [];
   const corners: [number, number][] = [
     [cx - p.ground.l / 2, cy - p.ground.w / 2],
     [cx + p.ground.l / 2, cy - p.ground.w / 2],
@@ -201,15 +353,30 @@ function viewpoint(to: Spot, p: Project, blinded: Observer, source: [number, num
     [cx + p.ground.l / 2, cy + p.ground.w / 2],
     ...p.masts.map((m): [number, number] => [m.x, m.y]),
   ];
-  for (const [x, y] of corners) {
-    box.expandByPoint(world([x, y, 0]));
-    box.expandByPoint(world([x, y, Math.max(6, mastsTop(p, x, y))]));
+  for (const [x, y] of corners) points.push(world([x, y, 0]), world([x, y, Math.max(6, mastsTop(p, x, y))]));
+  const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+  const from = new THREE.Vector3(l >= w ? -0.5 : -0.4, 0.84, l >= w ? 0.5 : 0.72).normalize();
+  return [center.clone().addScaledVector(from, fitDistance(points, center, from, 50, aspect)), center];
+}
+
+/**
+ * Насколько далеко отодвинуть камеру: считаем по восьми крайним точкам сцены, а не по описанной сфере —
+ * иначе плоское поле занимает половину кадра, а вокруг пустота.
+ */
+function fitDistance(points: THREE.Vector3[], center: THREE.Vector3, from: THREE.Vector3, fov: number, aspect: number): number {
+  const forward = from.clone().negate();
+  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  const tanV = Math.tan((fov * DEG) / 2);
+  const tanH = tanV * Math.max(0.35, aspect);
+  let far = 0;
+  for (const point of points) {
+    const v = point.clone().sub(center);
+    const z = v.dot(forward);
+    far = Math.max(far, z + Math.abs(v.dot(up)) / tanV, z + Math.abs(v.dot(right)) / tanH);
   }
-  const center = box.getCenter(new THREE.Vector3());
-  const radius = box.getSize(new THREE.Vector3()).length() / 2;
-  const from = new THREE.Vector3(l >= w ? -0.62 : -0.45, 0.5, l >= w ? 0.6 : 0.78).normalize();
-  const far = Math.max(40, (radius / Math.tan((25 * DEG))) * 0.8);
-  return [center.clone().addScaledVector(from, far), center];
+  // Небольшой запас: верх кадра занимают верхушки мачт, низ — их основания.
+  return Math.max(32, far * 0.97);
 }
 
 const mastsTop = (p: Project, x: number, y: number) => p.masts.find((m) => m.x === x && m.y === y)?.h ?? 0;

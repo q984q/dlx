@@ -157,6 +157,28 @@ a {
 .workspace.is-report {
   grid-template-areas: 'top top' 'score score' 'main main';
 }
+/* Показ клиенту: ни табло, ни свойств — поле на весь экран. */
+.workspace.is-present,
+.workspace.is-present.is-report {
+  grid-template: 'top' auto 'main' minmax(0, 1fr) / minmax(0, 1fr);
+}
+.topbar.is-present {
+  gap: 14px;
+  background: #0a1117ee;
+}
+.topbar.is-present .brand:hover {
+  background: none;
+}
+.present-title {
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.topbar.is-present .tabs {
+  margin-left: auto;
+}
 .workspace-main {
   grid-area: main;
   min-width: 0;
@@ -396,6 +418,9 @@ a {
 .chips button[aria-pressed='true'] {
   border-color: var(--lamp);
   color: var(--lamp);
+}
+.chips.is-end {
+  margin-left: auto;
 }
 .marquee {
   position: absolute;
@@ -1066,5 +1091,178 @@ a {
   .chips button,
   .thumb {
     transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  }
+}
+
+/* Показ клиенту */
+.present-card {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  max-width: 330px;
+  padding: 16px 18px 14px;
+  border: 1px solid #24323e;
+  border-radius: 14px;
+  background: #0b1219e0;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.present-card h1 {
+  font: 700 27px/1.1 var(--digits);
+}
+.present-card p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.present-card dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 14px;
+}
+.present-card dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.present-card dd {
+  font: 700 27px/1.05 var(--digits);
+  font-variant-numeric: tabular-nums;
+  color: #fff6d8;
+}
+.present-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  font-weight: 600;
+}
+.present-verdict.is-pass {
+  color: var(--good);
+}
+.present-verdict.is-fail {
+  color: var(--bad);
+}
+.present-hint {
+  display: block;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Окно «показать клиенту» */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #04080bd9;
+}
+.modal {
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 12px 14px 18px;
+}
+.modal-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.share-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  padding: 16px 18px;
+  border-top: 1px solid var(--line);
+}
+.share-row .icon {
+  margin-top: 2px;
+  color: var(--lamp);
+}
+.share-row strong {
+  display: block;
+}
+.share-row p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.share-link {
+  width: 100%;
+  height: 32px;
+  margin-top: 8px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--night);
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+}
+.modal .notice {
+  margin: 0 18px 16px;
+}
+
+@media (max-width: 860px) {
+  .present-card {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+    padding: 12px 14px;
+  }
+  .present-card h1 {
+    font-size: 20px;
+  }
+  .present-card dl {
+    gap: 6px 16px;
+    margin-top: 10px;
+  }
+  .present-card dd {
+    font-size: 20px;
+  }
+  .present-hint,
+  .present-card p {
+    display: none;
+  }
+  /* На телефоне показ занимает весь экран, а не 62 % высоты. */
+  .workspace.is-present,
+  .workspace.is-present.is-report {
+    height: 100dvh;
+    min-height: 0;
+    grid-template: 'top' auto 'main' minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .workspace.is-present .stage {
+    height: 100%;
+    min-height: 0;
+  }
+  .topbar.is-present .present-title {
+    display: none;
+  }
+  .topbar.is-present .tabs {
+    order: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .share-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+  .share-row .button {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .topbar.is-present .tabs button {
+    padding: 0 10px;
   }
 }

@@ -12,8 +12,39 @@ export function TopBar() {
   const project = useStore((s) => s.project)!;
   const origin = useStore((s) => s.origin);
   const view = useStore((s) => s.view);
+  const present = useStore((s) => s.present);
   const canUndo = useStore((s) => s.past.length > 0 && s.aiming === null);
   const canRedo = useStore((s) => s.future.length > 0 && s.aiming === null);
+  const viewing = useStore((s) => s.client);
+
+  if (present) {
+    return (
+      <header className="topbar is-present">
+        <div className="brand">
+          <Mark />
+          <span className="present-title">{projectTitle(project, origin)}</span>
+        </div>
+        <nav className="tabs" aria-label="Вид">
+          {VIEWS.filter((v) => v.id !== 'report').map((v) => (
+            <button key={v.id} aria-current={view === v.id ? 'page' : undefined} onClick={() => setState({ view: v.id })}>
+              {v.name}
+            </button>
+          ))}
+          <button aria-current={view === 'report' ? 'page' : undefined} onClick={() => setState({ view: 'report' })}>
+            Отчёт
+          </button>
+        </nav>
+        <button className="icon-button" onClick={toggleFullscreen} title="Во весь экран" aria-label="Во весь экран">
+          <Icon name="fit" />
+        </button>
+        {!viewing && (
+          <button className="button" onClick={() => setState({ present: false })}>
+            Выйти
+          </button>
+        )}
+      </header>
+    );
+  }
 
   return (
     <header className="topbar">
@@ -43,12 +74,21 @@ export function TopBar() {
           </button>
         ))}
       </nav>
+      <button className="button share-button" onClick={() => setState({ dialog: 'share' })} title="Показать клиенту">
+        <Icon name="share" />
+        <span>Клиенту</span>
+      </button>
       <button className="button save-button" onClick={saveToFile} title="Скачать файл проекта">
         <Icon name="download" />
         <span>Скачать проект</span>
       </button>
     </header>
   );
+}
+
+export function toggleFullscreen(): void {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => undefined);
 }
 
 /** Знак: прожектор и его луч на поле. */

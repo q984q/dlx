@@ -32,13 +32,35 @@ function standaloneFile(): Plugin {
   };
 }
 
+/**
+ * В режиме разработки собранная страница не отдаётся как есть: Vite правит HTML на лету.
+ * Этот маршрут возвращает файл байт в байт, чтобы «Скачать .html для клиента» работало и в разработке.
+ */
+function clientTemplate(): Plugin {
+  return {
+    name: 'svetopole:client-template',
+    configureServer(server) {
+      server.middlewares.use('/client.html', (_req, res) => {
+        try {
+          res.setHeader('content-type', 'text/html; charset=utf-8');
+          res.end(readFileSync(`${root}svetopole.html`));
+        } catch {
+          res.statusCode = 404;
+          res.end('Соберите svetopole.html: npm run build:file');
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const standalone = mode === 'standalone';
   return {
     base: './',
-    plugins: [react(), examples(), ...(standalone ? [viteSingleFile(), standaloneFile()] : [])],
+    // Обе сборки — одним файлом: страницу можно отдать клиенту как есть и открыть с диска.
+    plugins: [react(), examples(), clientTemplate(), viteSingleFile(), ...(standalone ? [standaloneFile()] : [])],
     server: { host: true, allowedHosts: true, watch: { ignored: ['**/dist/**', '**/svetopole.html'] } },
     preview: { host: true, allowedHosts: true },
-    build: { outDir: standalone ? 'dist/standalone' : 'dist/site', chunkSizeWarningLimit: 900 },
+    build: { outDir: standalone ? 'dist/standalone' : 'dist/site', chunkSizeWarningLimit: 4000 },
   };
 });

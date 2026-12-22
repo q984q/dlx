@@ -60,7 +60,8 @@ export function Scoreboard() {
   const outcome = useOutcome();
   const project = useStore((s) => s.project)!;
   const aiming = useStore((s) => s.aiming);
-  if (!outcome) return null;
+  const present = useStore((s) => s.present);
+  if (!outcome || present) return null;
   const { ok, text } = verdict(outcome.criteria);
 
   return (

@@ -140,6 +140,8 @@ export function PlanView() {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button === 2) return;
+    // В показе клиенту поле только рассматривают: правок нет.
+    const readOnly = getState().present;
     const p = place(e);
     pointers.current.set(e.pointerId, p);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -151,7 +153,7 @@ export function PlanView() {
       return;
     }
     const busy = getState().aiming !== null;
-    const { lamps, mast } = e.button === 1 || busy ? { lamps: [], mast: null } : hitAll(p.x, p.y, e.pointerType === 'touch');
+    const { lamps, mast } = e.button === 1 || busy || readOnly ? { lamps: [], mast: null } : hitAll(p.x, p.y, e.pointerType === 'touch');
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     const base = { pointer: e.pointerId, sx: p.x, sy: p.y, camera, project, tag: `drag-${++dragCount}`, moved: false, next: null };
     if (mast && !(lamps[0] && picked.has(lamps[0].id))) {
@@ -171,7 +173,7 @@ export function PlanView() {
       drag.current = { ...base, kind: 'lamps', mast: null, lead, next, moves: movesFor(project, ids) };
       return;
     }
-    drag.current = { ...base, kind: e.shiftKey ? 'box' : 'pan', mast: null, lead: null, moves: [] };
+    drag.current = { ...base, kind: e.shiftKey && !readOnly ? 'box' : 'pan', mast: null, lead: null, moves: [] };
     setGrabbing(!e.shiftKey);
   };
 

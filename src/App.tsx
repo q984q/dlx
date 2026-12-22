@@ -7,8 +7,10 @@ import { PlanView } from './plan/PlanView';
 import { Inspector } from './ui/Inspector';
 import { NewProject } from './ui/NewProject';
 import { Scoreboard } from './ui/Scoreboard';
+import { ShareDialog } from './ui/ShareDialog';
 import { StartScreen } from './ui/StartScreen';
 import { TopBar } from './ui/TopBar';
+import { readClientFile, readShared } from './share';
 
 const SceneView = lazy(() => import('./scene/SceneView'));
 const ReportView = lazy(() => import('./report/ReportView'));
@@ -17,6 +19,7 @@ export function App() {
   const hasProject = useStore((s) => s.project !== null);
   const dialog = useStore((s) => s.dialog);
   const view = useStore((s) => s.view);
+  const present = useStore((s) => s.present);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -33,15 +36,16 @@ export function App() {
       ) : dialog === 'projects' || !hasProject ? (
         <StartScreen />
       ) : (
-        <div className={`workspace is-${view}`}>
+        <div className={`workspace is-${view}${present ? ' is-present' : ''}`}>
           <TopBar />
           <Scoreboard />
           <main className="workspace-main">
             <Suspense fallback={<p className="loading">Загрузка…</p>}>{view === 'plan' ? <PlanView /> : view === 'scene' ? <SceneView /> : <ReportView />}</Suspense>
           </main>
-          {view !== 'report' && <Inspector />}
+          {view !== 'report' && !present && <Inspector />}
         </div>
       )}
+      {dialog === 'share' && <ShareDialog />}
       <DropZone />
       <Notice />
     </>
@@ -100,8 +104,12 @@ const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && t.closes
 
 function listenKeys(): () => void {
   const onKey = (e: KeyboardEvent) => {
-    const { project, dialog, view } = getState();
+    const { project, dialog, view, present } = getState();
     if (!project || dialog) return;
+    if (present) {
+      if (e.key === 'Escape' && !getState().client) setState({ present: false });
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.code === 'KeyS') {
       e.preventDefault();
@@ -150,6 +158,14 @@ function rememberOpen(): () => void {
 }
 
 async function restore(): Promise<void> {
+  // Файл для клиента и ссылка несут проект с собой: их показываем сразу в объёмном виде.
+  const client = readClientFile();
+  const shared = client ?? readShared();
+  if (shared) {
+    showProject(shared.project, shared.origin);
+    setState({ present: true, client: client !== null, view: 'scene' });
+    return;
+  }
   if (getState().project) return;
   try {
     const text = sessionStorage.getItem(OPEN);
