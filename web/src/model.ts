@@ -199,4 +199,8 @@ export interface Project {
   surface?: 'grass' | 'tartan' | 'ice' | 'parquet' | 'asphalt' | 'concrete';
   /** Ready-made 3D models standing on the site: decoration, not a part of the calculation. */
   decor?: Decor[];
+  /** Hours the light burns in a year, for the energy estimate; see calc/energy. */
+  hoursPerYear?: number;
+  /** Price of a kilowatt-hour, for the yearly bill; the currency is the user's. */
+  tariff?: number;
 }

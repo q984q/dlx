@@ -7,6 +7,7 @@ import { gridStats } from './indoor';
 import { stats, toSource } from './illuminance';
 import { blockerFor } from './occlusion';
 import { mainGrid, planeValues, verticalStats } from './planes';
+import { ugrSurvey } from './ugr';
 import type { Standard } from './standards';
 
 /** Glare rating over the pitch; `avg` is the average illuminance that lights the surroundings. */
@@ -29,7 +30,9 @@ export function lightFigures(project: Project, std: Standard | undefined): Omit<
   if (!grid) return null;
   const direct = planeValues(project, grid);
   const eh = project.room || project.shell ? gridStats(project, direct) : stats(direct);
-  return { eh, ev: std?.ev ? verticalStats(project, grid) : undefined };
+  // In a room the glare figure is UGR, and it is worth having even when the norm does not ask.
+  const ugr = project.room ? (ugrSurvey(project, project.room)?.max ?? undefined) : undefined;
+  return { eh, ev: std?.ev ? verticalStats(project, grid) : undefined, ugr };
 }
 
 export function figuresFor(project: Project, std: Standard, reflectance: number): Figures {

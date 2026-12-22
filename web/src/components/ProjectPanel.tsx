@@ -12,6 +12,7 @@ import { DEFAULT_STAND_FORM, formFrom, mastsInStands, standsFrom } from '../proj
 import { fmt, formatLux, plural, short } from '../render/colormap';
 import CourtCard from './CourtCard';
 import CustomNormFields from './CustomNormFields';
+import EnergyCard from './EnergyCard';
 import RoomCard from './RoomCard';
 import ShellCard from './ShellCard';
 import { More } from './More';
@@ -212,7 +213,7 @@ export function ProjectPanel(p: Props) {
             <More title="Что проверяется">
               <p>
                 {project.room
-                  ? 'Поддерживаемые значения по рабочей плоскости. Ослеплённость в помещениях не считается.'
+                  ? 'Поддерживаемые значения по рабочей плоскости. Ослеплённость — UGR по CIE 117.'
                   : 'Поддерживаемые значения по основной площадке.'}{' '}
                 Цветопередачу Ra ≥ {std!.ra} проверяют по паспорту {project.room ? 'светильника' : 'прожектора'}.
                 {!project.room && std!.note ? ` ${std!.note}` : ''}
@@ -236,6 +237,7 @@ export function ProjectPanel(p: Props) {
         )}
       </section>
 
+      <EnergyCard project={project} stats={stats} apply={p.apply} />
       <ShellCard project={project} apply={p.apply} />
       <CourtCard project={project} need={std?.eh ?? null} standard={std} apply={p.apply} />
 

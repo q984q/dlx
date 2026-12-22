@@ -3,12 +3,14 @@ import { ArrowLeft, Download, Printer, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { beamAngle, efficacy, peakIntensity } from '../calc/beam';
 import { checkStandard, passes } from '../calc/check';
+import { energyOf, kwhText, usualHours } from '../calc/energy';
 import type { GlareSurvey } from '../calc/glare';
 import { stats as statsOf, type Stats } from '../calc/illuminance';
 import { roomLight } from '../calc/indoor';
 import { aimPoint, orientationOf } from '../calc/orientation';
 import { EV_HEIGHT, mainGrid, planeNormal, planeValues, VERTICAL, verticalStats } from '../calc/planes';
 import { standardById, standardFor, type Standard } from '../calc/standards';
+import { ugrSurvey } from '../calc/ugr';
 import { isTypical } from '../design/library';
 import type { Grid, Project, Vec3 } from '../model';
 import { groundHeight, masts as mastsOf, type Mast } from '../project/edit';
@@ -278,11 +280,18 @@ export default function Report({ project, results, standard, glare, unchanged, o
     () => (chosen?.ev ? verticalStats(project, gridOf(main.id)) : undefined),
     [project, chosen, main.id],
   );
-  const judge = (std: Standard) => checkStandard(std, { eh: main.stats, ev: std.ev ? ev : undefined, gr: glare?.max });
+  const ugr = useMemo(() => (project.room ? ugrSurvey(project, project.room) : null), [project]);
+  const energy = energyOf(project, main.stats.avg, project.hoursPerYear ?? usualHours(project));
+  const judge = (std: Standard) =>
+    checkStandard(std, { eh: main.stats, ev: std.ev ? ev : undefined, gr: glare?.max, ugr: ugr?.max });
   const classes = ['en3', 'en2', 'en1'].map((id) => standardById(id)!);
   // Without a chosen standard, the highest EN 12193 class the pitch meets.
   const best = [...classes].reverse().find((std) => passes(judge(std)));
-  const std = chosen ?? best ?? classes[0];
+  // A room is never judged by the pitch classes: without a chosen norm it falls back to an office.
+  const fallbackRoom = standardById('in-office')!;
+  const std = chosen ?? (project.room ? fallbackRoom : best ?? classes[0]);
+  const noNormPitch = !chosen && !project.room;
+  const noNormRoom = !chosen && !!project.room;
   const checks = judge(std);
   const met = passes(checks);
   const failed = checks.filter((c) => c.ok !== true);
@@ -477,12 +486,14 @@ export default function Report({ project, results, standard, glare, unchanged, o
           <div className="summary">
             <div className={met ? 'verdict ok' : 'verdict bad'}>
               <b>
-                {!chosen && !best
+                {noNormPitch && !best
                   ? 'Не достигает требований класса III по EN 12193'
                   : `${met ? 'Соответствует' : 'Не соответствует'}: ${std.name}`}
               </b>
               <span>
-                {std.about}.{!chosen && ' Норма не выбрана — показан высший выполняемый класс.'}
+                {std.about}.
+                {noNormPitch && ' Норма не выбрана — показан высший выполняемый класс.'}
+                {noNormRoom && ' Норма не выбрана — проверка показана для офиса 300 лк; выберите норму помещения в панели.'}
                 {!met && ` Не выполняется: ${failed.map((c) => `${c.label.replace(', лк', '')} ${c.value} (норма ${c.need})`).join(', ')}.`}
               </span>
             </div>
@@ -509,9 +520,9 @@ export default function Report({ project, results, standard, glare, unchanged, o
               </tbody>
             </table>
             <p className="note">
-              {std.id.startsWith('en') &&
+              {!project.room && std.id.startsWith('en') &&
                 `Классы EN 12193: ${classes.map((c) => `${c.name.replace('EN 12193, ', '')} — ${passes(judge(c)) ? 'выполняется' : 'нет'}`).join(', ')}. `}
-              Цветопередача Ra ≥ {std.ra} проверяется по паспорту прожектора. {std.note} Пороги сверяются с действующей редакцией
+              Цветопередача Ra ≥ {std.ra} проверяется по паспорту {project.room ? 'светильника' : 'прожектора'}. {std.note} Пороги сверяются с действующей редакцией
               документа, на который ссылается договор.
             </p>
 
@@ -581,8 +592,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
                 <>
                   Помещение {project.room.length} × {project.room.width} × {project.room.height} м, рабочая плоскость{' '}
                   {project.room.plane} м. Учтён и свет, отражённый от стен, потолка и пола: его средняя величина
-                  распределена по всему помещению. Форма отражённых пятен и мебель не моделируются; ослеплённость
-                  для помещений не считается.
+                  распределена по всему помещению. Форма отражённых пятен и мебель не моделируются.
+                  {ugr ? ` Ослеплённость UGR — ${fmt(ugr.max)} по CIE 117, худшее из положений наблюдателя (глаз 1,2 м, у стены лицом внутрь).` : ''}
                 </>
               ) : (
                 <>
@@ -595,6 +606,10 @@ export default function Report({ project, results, standard, glare, unchanged, o
               по точкам сетки — {main ? formatLux(main.stats.min) : '—'} лк. Если пятно света уже шага сетки, растр находит его
               раньше точек.
               Фактические значения после монтажа зависят от точности прицеливания, напряжения сети и чистоты оптики.
+              Энергия: {fmt(energy.power / 1000, 2)} кВт установленной мощности, {fmt(energy.density, 1)} Вт/м²
+              {energy.perLux === null ? '' : ` (${fmt(energy.perLux, 1)} Вт/м² на 100 лк)`} — {kwhText(energy.kwh)} кВт·ч в год
+              при {kwhText(energy.hours)} ч горения, {kwhText(energy.cost)} в год по тарифу {fmt(energy.tariff, 0)} за кВт·ч
+              {energy.leni === null ? '' : `; LENI ${fmt(energy.leni, 1)} кВт·ч/м² за год (EN 15193, без датчиков)`}.
               {check &&
                 ` Значения сверены с расчётом DIALux, сохранённым в файле проекта: расхождение по средней освещённости — не более ${fmt(Math.max(0.1, check.avg), 1)} %, в отдельных точках — не более ${Math.max(1, Math.ceil(check.point))} лк.`}
             </p>

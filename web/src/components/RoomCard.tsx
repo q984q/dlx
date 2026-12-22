@@ -1,11 +1,13 @@
 import { Grid2x2, Lightbulb, Rows3, Trash2 } from 'lucide-react';
 import { useMemo } from 'react';
-import { ROOM_STANDARDS } from '../calc/standards';
+import { ROOM_STANDARDS, standardById } from '../calc/standards';
 import { TYPICAL } from '../design/library';
 import { roomIndex, roomLight } from '../calc/indoor';
+import { ugrSurvey } from '../calc/ugr';
 import { fmt, formatLux } from '../render/colormap';
 import type { Project, Room } from '../model';
 import { placeLuminaires, usualPlacement } from '../project/room';
+import { More } from './More';
 import { NumberField } from './NumberField';
 import { useState } from 'react';
 
@@ -24,6 +26,7 @@ interface Props {
 export default function RoomCard({ project, standard, filled, need, apply }: Props) {
   const room = project.room;
   const light = useMemo(() => (room ? roomLight(project, room) : null), [project, room]);
+  const ugr = useMemo(() => (room ? ugrSurvey(project, room) : null), [project, room]);
   const [place, setPlace] = useState<{ cols: number; rows: number; height: number } | null>(null);
   const [pick, setPick] = useState('');
   const types = project.types;
@@ -116,12 +119,34 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
           <span>На пол / поток</span>
           <b>{light ? `${fmt(light.utilization * 100, 0)} %` : '—'}</b>
         </div>
+        <div
+          className="metric"
+          title={
+            ugr
+              ? `Хуже всего — ${ugr.at[0].toFixed(1).replace('.', ',')}; ${ugr.at[1].toFixed(1).replace('.', ',')} м, фон ${fmt(ugr.background, 1)} кд/м²`
+              : 'Нужны светильники'
+          }
+        >
+          <span>Ослеплённость UGR</span>
+          <b>
+            {ugr ? fmt(ugr.max) : '—'}
+            {ugr && standardById(standard)?.ugr !== undefined && <small> / {standardById(standard)!.ugr}</small>}
+          </b>
+        </div>
       </div>
-      <p className="muted small">
-        Отражённый свет — средняя по помещению величина: поток, попавший на стены, потолок и пол,
-        распределяется по всем поверхностям и суммируется рядом отражений. Форма пятен отражённого
-        света и мебель не моделируются.
-      </p>
+      <More title="Отражённый свет и UGR">
+        <p>
+          Отражённый свет — средняя по помещению величина: поток, попавший на стены, потолок и пол,
+          распределяется по всем поверхностям и суммируется рядом отражений. Форма пятен отражённого
+          света и мебель не моделируются.
+        </p>
+        <p>
+          UGR считается по CIE 117 для наблюдателя с глазом на 1,2 м: у каждой стены лицом внутрь и в
+          середине помещения; в карточке — худшее из положений. Чем меньше светящая площадь
+          светильника и чем выше его яркость, тем больше UGR. Предел берётся из нормы помещения
+          (офис 19, чертёжный зал 16, коридор 25). С DIALux значение не сверялось.
+        </p>
+      </More>
 
       <h4 className="sub">
         <Grid2x2 size={14} /> Светильники

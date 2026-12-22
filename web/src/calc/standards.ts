@@ -22,6 +22,8 @@ export interface Standard {
   ev?: Requirement;
   /** Highest glare rating. */
   gr: number;
+  /** Highest UGR indoors (EN 12464-1); GR and UGR are different scales and never replace each other. */
+  ugr?: number;
   /** Lowest colour rendering index; lamp data, not calculated. */
   ra: number;
   /** Rooms are checked by illuminance and evenness only: GR is not a room figure. */
@@ -64,19 +66,21 @@ export const STANDARDS: Standard[] = [
     eh: { avg: 20, u2: 0.25 }, gr: 60, ra: 20,
     note: 'Санитарные правила РК для объектов образования: на территории вечером не менее 10 лк при лампах накаливания и 20 лк при газоразрядных (светодиодных) — это освещение территории, а не спортивной площадки.',
   },
-  // Rooms. The figures are the usual task levels of EN 12464-1 (СП 52.13330 agrees with them);
-  // evenness is set at the practice level for the task, glare for rooms is not calculated.
-  { id: 'in-office', group: ROOMS, name: 'Офис, 300 лк', about: 'работа с бумагами и экраном', eh: { avg: 300, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-draw', group: ROOMS, name: 'Чертёжный зал, 500 лк', about: 'чертежи, мелкая работа', eh: { avg: 500, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-class', group: ROOMS, name: 'Класс, 300 лк', about: 'школа, аудитория', eh: { avg: 300, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-hall', group: ROOMS, name: 'Коридор, 100 лк', about: 'проходы, лестницы', eh: { avg: 100, u2: 0.4 }, gr: 0, ra: 40, indoor: true },
-  { id: 'in-warehouse', group: ROOMS, name: 'Склад, 150 лк', about: 'хранение, погрузка', eh: { avg: 150, u2: 0.4 }, gr: 0, ra: 60, indoor: true },
-  { id: 'in-workshop', group: ROOMS, name: 'Производство, 300 лк', about: 'станки, сборка', eh: { avg: 300, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-shop', group: ROOMS, name: 'Торговый зал, 300 лк', about: 'витрины, касса', eh: { avg: 300, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-gym', group: ROOMS, name: 'Спортзал, 300 лк', about: 'тренировки в зале', eh: { avg: 300, u2: 0.5 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-gym-pro', group: ROOMS, name: 'Спортзал, соревнования, 500 лк', about: 'матчи в закрытом зале', eh: { avg: 500, u2: 0.6 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-pool', group: ROOMS, name: 'Бассейн, 300 лк', about: 'ванна и дорожки', eh: { avg: 300, u2: 0.5 }, gr: 0, ra: 80, indoor: true },
-  { id: 'in-med', group: ROOMS, name: 'Медкабинет, 500 лк', about: 'осмотр, процедуры', eh: { avg: 500, u2: 0.6 }, gr: 0, ra: 90, indoor: true },
+  // Rooms. The figures are the usual task levels and UGR limits of EN 12464-1 (СП 52.13330 agrees
+  // with them); evenness is set at the practice level for the task. UGR is the room glare scale:
+  // office 19, drawing office 16, classroom 19, corridor 25, warehouse 25, workshop 22,
+  // shop 22, sports hall 22, pool 22, medical 19.
+  { id: 'in-office', group: ROOMS, name: 'Офис, 300 лк', about: 'работа с бумагами и экраном', eh: { avg: 300, u2: 0.6 }, gr: 0, ugr: 19, ra: 80, indoor: true },
+  { id: 'in-draw', group: ROOMS, name: 'Чертёжный зал, 500 лк', about: 'чертежи, мелкая работа', eh: { avg: 500, u2: 0.6 }, gr: 0, ugr: 16, ra: 80, indoor: true },
+  { id: 'in-class', group: ROOMS, name: 'Класс, 300 лк', about: 'школа, аудитория', eh: { avg: 300, u2: 0.6 }, gr: 0, ugr: 19, ra: 80, indoor: true },
+  { id: 'in-hall', group: ROOMS, name: 'Коридор, 100 лк', about: 'проходы, лестницы', eh: { avg: 100, u2: 0.4 }, gr: 0, ugr: 25, ra: 40, indoor: true },
+  { id: 'in-warehouse', group: ROOMS, name: 'Склад, 150 лк', about: 'хранение, погрузка', eh: { avg: 150, u2: 0.4 }, gr: 0, ugr: 25, ra: 60, indoor: true },
+  { id: 'in-workshop', group: ROOMS, name: 'Производство, 300 лк', about: 'станки, сборка', eh: { avg: 300, u2: 0.6 }, gr: 0, ugr: 22, ra: 80, indoor: true },
+  { id: 'in-shop', group: ROOMS, name: 'Торговый зал, 300 лк', about: 'витрины, касса', eh: { avg: 300, u2: 0.6 }, gr: 0, ugr: 22, ra: 80, indoor: true },
+  { id: 'in-gym', group: ROOMS, name: 'Спортзал, 300 лк', about: 'тренировки в зале', eh: { avg: 300, u2: 0.5 }, gr: 0, ugr: 22, ra: 80, indoor: true },
+  { id: 'in-gym-pro', group: ROOMS, name: 'Спортзал, соревнования, 500 лк', about: 'матчи в закрытом зале', eh: { avg: 500, u2: 0.6 }, gr: 0, ugr: 22, ra: 80, indoor: true },
+  { id: 'in-pool', group: ROOMS, name: 'Бассейн, 300 лк', about: 'ванна и дорожки', eh: { avg: 300, u2: 0.5 }, gr: 0, ugr: 22, ra: 80, indoor: true },
+  { id: 'in-med', group: ROOMS, name: 'Медкабинет, 500 лк', about: 'осмотр, процедуры', eh: { avg: 500, u2: 0.6 }, gr: 0, ugr: 19, ra: 90, indoor: true },
   {
     id: 'kff2', group: KFF, name: 'КФФ, категория 2', about: 'молодёжные команды ПЛ, первой и второй лиг',
     eh: { avg: 800, u1: 0.4, u2: 0.5 }, ev: { avg: 350, u1: 0.35, u2: 0.45 }, gr: 50, ra: 65, note: BORROWED,

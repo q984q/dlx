@@ -9,6 +9,8 @@ export interface Figures {
   ev?: Record<VerticalPlane, Stats>;
   /** Highest glare rating, if it has been calculated. */
   gr?: number;
+  /** Worst UGR indoors, if it has been calculated. */
+  ugr?: number;
 }
 
 export interface Check {
@@ -54,6 +56,20 @@ export function checkStandard(std: Standard, figures: Figures): Check[] {
     if (std.ev.u2) row('ev-u2', 'Eв мин/ср', (s) => s.u0, std.ev.u2, ratio);
   }
 
+  // Indoors the glare scale is UGR: a different figure from the outdoor GR, both never together.
+  if (std.ugr !== undefined) {
+    const ugr = figures.ugr;
+    const ok = ugr === undefined ? null : Math.round(ugr) <= std.ugr;
+    checks.push({
+      id: 'ugr',
+      label: 'Ослеплённость UGR',
+      need: `≤ ${std.ugr}`,
+      value: ugr === undefined ? '…' : fmt(ugr),
+      ok,
+      short: ok === false ? (ugr! - std.ugr) / std.ugr : 0,
+    });
+  }
+
   if (std.indoor) return checks;
   const gr = figures.gr;
   const ok = gr === undefined ? null : Math.round(gr) <= std.gr;
@@ -79,5 +95,12 @@ export function describeStandard(std: Standard): string {
     const extra = [r.min && `мин. ${r.min} лк`, uniformity(r)].filter(Boolean).join(' · ');
     return `${name} ≥ ${r.avg} лк${extra ? ` (${extra})` : ''}`;
   };
-  return [part('Eг', std.eh), std.ev && part('Eв', std.ev), !std.indoor && `GR ≤ ${std.gr}`, `Ra ≥ ${std.ra}`].filter(Boolean).join(', ');
+  return [
+    part('Eг', std.eh),
+    std.ev && part('Eв', std.ev),
+    std.indoor ? std.ugr && `UGR ≤ ${std.ugr}` : `GR ≤ ${std.gr}`,
+    `Ra ≥ ${std.ra}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
