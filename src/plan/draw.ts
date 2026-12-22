@@ -124,7 +124,7 @@ export function drawPlan(
   const veiled = !!(underlay?.visible && imageFor(underlay.image) !== null);
   if (underlay?.visible) drawUnderlay(ctx, underlay, camera, width, height, theme);
   drawGround(ctx, project, map, style, theme, S, veiled);
-  drawStands(ctx, project, style, theme, S);
+  if (!hallOf(project)) drawStands(ctx, project, style, theme, S);
   // В зале ограда по участку не нужна: её место занимают стены.
   if (!hallOf(project)) drawFence(ctx, project, theme, S);
   drawHall(ctx, project, theme, S);

@@ -23,6 +23,16 @@ const PRESETS = [
   { id: 'eight', name: 'Футбол 8 × 8', l: 60, w: 40, offset: 4 },
   { id: 'mini', name: 'Мини-футбол', l: 42, w: 22, offset: 2 },
 ];
+/**
+ * Школьные залы: ходовые размеры площадки и высоты. Высота — типовая практика
+ * (в школьных залах чаще 6…10 м до ферм), а не требование нормы: её меняют в поле выше.
+ */
+const HALL_PRESETS = [
+  { id: 'm24', name: '24 × 12', l: 24, w: 12, h: 6 },
+  { id: 'm30', name: '30 × 18', l: 30, w: 18, h: 8 },
+  { id: 'm36', name: '36 × 18', l: 36, w: 18, h: 8 },
+  { id: 'm42', name: '42 × 24', l: 42, w: 24, h: 10 },
+];
 const AUTO = 'auto';
 
 /** Отступ опор по умолчанию: у большого поля дальше, у площадки в зале — вплотную к стене. */
@@ -121,6 +131,25 @@ export function NewProject() {
 
         <fieldset>
           <legend>{sport.place === 'hall' ? 'Площадка' : 'Поле'}</legend>
+          {sport.place === 'hall' && (
+            <div className="chips" role="group" aria-label="Размеры школьного зала">
+              {HALL_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={size.l === p.l && size.w === p.w}
+                  title={`Типовой школьный зал: площадка ${p.l} × ${p.w} м, высота до ферм ${p.h} м`}
+                  onClick={() => {
+                    setSize({ l: p.l, w: p.w });
+                    setOffset(offsetFor(p.l, true));
+                    setHallH(p.h);
+                  }}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          )}
           {sport.id === 'football' && (
           <div className="chips">
             {PRESETS.map((p) => (

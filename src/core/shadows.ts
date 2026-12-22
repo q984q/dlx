@@ -1,6 +1,7 @@
 import { fenceOf, fenceSpans } from './fence';
 import type { Project } from './project';
 import { standBands } from './stands';
+import { hallOf } from './hall';
 import type { Vec3 } from './vec';
 
 /**
@@ -23,6 +24,8 @@ const FENCE_THICKNESS = 0.15;
 /** Что мешает свету: короб трибуны на всю длину поля и стены глухого забора. */
 export function obstaclesOf(project: Project): Obstacle[] {
   const out: Obstacle[] = [];
+  // В зале ни трибун, ни забора нет: свет держат стены, а они за пределами площадки.
+  if (hallOf(project)) return out;
   // Трибуны: каждая полоса — короб от земли до верхнего ряда. Полосы берутся из одного места —
   // того же, по которому рисуются план и объёмный вид.
   for (const band of standBands(project)) {

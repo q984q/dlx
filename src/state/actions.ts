@@ -1,12 +1,12 @@
 import { mastLayout, mastOffset, wishHeight } from '../core/advice';
 import { autoAim } from '../core/autoaim';
-import { LAYOUTS, mastLuminaires, mastSpots, suggestHeight, type Layout } from '../core/design';
+import { hallSpots, LAYOUTS, mastLuminaires, mastSpots, suggestHeight, type Layout } from '../core/design';
 import { nameMasts, readDlx } from '../core/dlx';
 import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import { applySport } from '../core/sports';
-import { hallOf, makeHall, MOUNT_GAP } from '../core/hall';
+import { hallOf, makeHall, MOUNT_GAP, mountHeight, roofAt } from '../core/hall';
 import type { Hall } from '../core/project';
 import type { Photometry } from '../core/photometry';
 import type { SpillZone } from '../core/spill';
@@ -333,6 +333,15 @@ const twinsOf = (p: Project, mast: Mast) => (p.symmetric ? mastTwins(p, mast) : 
 function placeMast(p: Project, id: string, x: number, y: number, h: number): Project {
   const mast = p.masts.find((m) => m.id === id);
   if (!mast) return p;
+  // В зале точка установки не может выйти за стены и подняться выше перекрытия.
+  const room = hallOf(p);
+  if (room) {
+    const g = p.ground;
+    const half = 0.3;
+    x = Math.min(g.cx + g.l / 2 - half, Math.max(g.cx - g.l / 2 + half, x));
+    y = Math.min(g.cy + g.w / 2 - half, Math.max(g.cy - g.w / 2 + half, y));
+    h = Math.min(roofSafe(room, p, x, y), Math.max(3, h));
+  }
   const shift: Vec3 = [x - mast.x, y - mast.y, h - mast.h];
   return {
     ...p,
@@ -360,6 +369,10 @@ export function moveMast(id: string, x: number, y: number, h: number, tag?: stri
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Насколько высоко можно поднять прожектор под перекрытием в этой точке, м. */
+const roofSafe = (hall: ReturnType<typeof makeHall>, project: Project, x: number, y: number): number =>
+  Math.max(3, Math.round((roofAt(hall, project.ground, x, y) - 0.4) * 10) / 10);
 
 export function addMast(): void {
   const { project } = getState();
@@ -559,7 +572,13 @@ export async function bringToNorm(): Promise<void> {
   const before = tally(start);
   if (!locked && tallest + 0.5 < wish) {
     liftTo(wish);
-    notify(`Мачты подняты с ${num(tallest, 0)} до ${num(wish, 0)} м: с такой высоты свет ложится на поле, а не уходит мимо.`, 'info', 8000);
+    notify(
+      start.hall
+        ? `Подвесы опущены с ${num(tallest, 1)} до ${num(wish, 1)} м — до расчётной высоты под перекрытием.`
+        : `Мачты подняты с ${num(tallest, 0)} до ${num(wish, 0)} м: с такой высоты свет ложится на поле, а не уходит мимо.`,
+      'info',
+      8000,
+    );
     await runAim();
     if (getState().aiming !== null) return;
   }
@@ -738,9 +757,14 @@ function projectWithLayout(project: Project, layout: Layout, heightFactor = 1): 
   // последним рядом, иначе прожекторы бьют в спины зрителям, а не на поле.
   const stand = project.stands;
   const outOfStand = stand ? stand.gap + stand.rows * stand.tread + 2 : 0;
-  const offset = Math.max(10, outOfStand, mastOffset(project));
-  const spots = mastSpots(layout, pitch.l, pitch.w, offset);
-  const height = Math.max(MIN_MAST_HEIGHT, Math.round(suggestHeight(layout, pitch.l, pitch.w, offset) * heightFactor));
+  const hall = hallOf(project);
+  // В зале отступ считается внутрь площадки, а высота упирается в перекрытие.
+  const offset = hall ? Math.max(1, mastOffset(project)) : Math.max(10, outOfStand, mastOffset(project));
+  const spots = hall ? hallSpots(layout, pitch.l, pitch.w, offset) : mastSpots(layout, pitch.l, pitch.w, offset);
+  const raw = Math.round(suggestHeight(layout, pitch.l, pitch.w, offset) * heightFactor);
+  const height = hall
+    ? Math.min(mountHeight(hall), Math.max(3, raw))
+    : Math.max(MIN_MAST_HEIGHT, raw);
   const perMast = Math.max(1, Math.round(project.luminaires.length / spots.length));
   const masts: Mast[] = spots.map(([x, y]) => ({ id: newId('m'), name: '', x: pitch.cx + x, y: pitch.cy + y, h: height }));
   nameMasts(masts);

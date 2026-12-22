@@ -254,6 +254,9 @@ function ProjectPanel({ project }: { project: Project }) {
               ))}
             </div>
             <p className="note">
+              Трибуны и ограда к залу не относятся: раздел «Трибуны и ограда» скрыт, стены и перекрытие рисуются по помещению.
+            </p>
+            <p className="note">
               {hall.mount === 'mast'
                 ? 'Опоры стоят на полу: так делают высокие залы и арены.'
                 : hall.mount === 'wall'
@@ -352,7 +355,8 @@ function ProjectPanel({ project }: { project: Project }) {
           </p>
         </Section>
       )}
-      {(tools.stands || tools.fence) && <BarrierSection project={project} />}
+      {/* Трибуны и ограда — атрибуты открытой площадки: в зале их заменяют стены. */}
+      {(tools.stands || tools.fence) && !hall && <BarrierSection project={project} />}
       {tools.variants && <VariantsSection project={project} />}
       {tools.underlay && <UnderlaySection project={project} />}
       {tools.grid && <GridSection project={project} />}
@@ -1020,7 +1024,7 @@ function MastList({ project }: { project: Project }) {
   };
   return (
     <Section
-      title="Мачты"
+      title={hallOf(project) ? 'Точки установки' : 'Мачты'}
       action={
         <button className="button is-small" onClick={addMast}>
           <Icon name="plus" size={15} />
@@ -1036,7 +1040,7 @@ function MastList({ project }: { project: Project }) {
       </p>
       <div className="coord-table" role="table" aria-label="Координаты мачт">
         <div className="coord-row is-head" role="row">
-          <span role="columnheader">Мачта</span>
+          <span role="columnheader">{hallOf(project) ? 'Точка' : 'Мачта'}</span>
           <span role="columnheader">X, м</span>
           <span role="columnheader">Y, м</span>
           <span role="columnheader">Выс.</span>
@@ -1194,20 +1198,24 @@ function MastPanel({ project, id }: { project: Project; id: string }) {
   };
   const toGoal = Math.abs(mast.x - pitch.cx) - pitch.l / 2;
   const toSide = Math.abs(mast.y - pitch.cy) - pitch.w / 2;
+  const room = hallOf(project);
   return (
     <>
-      <PanelHead title={`Мачта ${mast.name}`} note={`${lamps(own.length)}, ${num(power / 1000, 1)} кВт`} />
+      <PanelHead
+        title={room ? `Точка установки ${mast.name}` : `Мачта ${mast.name}`}
+        note={`${lamps(own.length)}, ${num(power / 1000, 1)} кВт`}
+      />
       <Section id="mast-place" title="Место">
         {project.underlay && <CoordSwitch value={coords} onChange={setCoords} />}
         <div className="fields">
           <NumberField label="X" unit="м" min={-300} max={400} step={0.5} value={shown.x} onChange={(x) => place(x, shown.y)} />
           <NumberField label="Y" unit="м" min={-300} max={400} step={0.5} value={shown.y} onChange={(y) => place(shown.x, y)} />
           <NumberField
-            label="Высота"
+            label={room ? 'Подвес' : 'Высота'}
             unit="м"
             min={3}
-            max={80}
-            step={1}
+            max={room ? Math.max(3.5, room.h) : 80}
+            step={room ? 0.5 : 1}
             value={mast.h}
             onChange={(h) => moveMast(id, mast.x, mast.y, h)}
           />
@@ -1216,9 +1224,11 @@ function MastPanel({ project, id }: { project: Project; id: string }) {
           {drawing
             ? 'X и Y — метры от левого нижнего угла подложки вдоль её сторон, как на чертеже.'
             : 'X — вдоль длины поля, Y — поперёк; 0; 0 — центр поля.'}{' '}
-          {toGoal >= 0 && toSide >= 0
-            ? `От лицевой линии ${short(toGoal, 1)} м, от боковой ${short(toSide, 1)} м.`
-            : 'Мачта стоит над полем — опоры выносят за линии.'}{' '}
+          {room
+            ? `Высота подвеса ограничена перекрытием: ${short(Math.max(3, room.h - 0.4), 1)} м при зале ${short(room.h, 1)} м. Точка не выходит за стены.`
+            : toGoal >= 0 && toSide >= 0
+              ? `От лицевой линии ${short(toGoal, 1)} м, от боковой ${short(toSide, 1)} м.`
+              : 'Мачта стоит над полем — опоры выносят за линии.'}{' '}
           Стрелки двигают на 0,5 м, с Shift — на 5 м.
         </p>
         <Symmetry

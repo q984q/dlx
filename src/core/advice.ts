@@ -1,12 +1,12 @@
 import { aimAngles } from './angles';
-import { mastSpots, suggestHeight, type Layout } from './design';
+import { hallSpots, mastSpots, suggestHeight, type Layout } from './design';
 import type { Results } from './lighting';
 import { aimPolicy, check, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
 import { summarize } from './photometry';
 import { typeOf, type Project } from './project';
 import { mastIssues } from './rules';
 import { zoneOf } from './zones';
-import { hallOf } from './hall';
+import { hallOf, mountHeight } from './hall';
 
 /**
  * Рекомендации по проекту: что именно не сходится с нормой и что с этим делать.
@@ -77,11 +77,15 @@ export function wishHeight(project: Project, norm?: Norm): number {
   const layout = layoutOf(project);
   const offset = offsetOf(project);
   const base = suggestHeight(layout, project.pitch.l, project.pitch.w, offset);
-  if (!norm?.ev) return base;
-  const spot = mastSpots(layout, project.pitch.l, project.pitch.w, offset)[0]!;
+  // В зале выше перекрытия прожектор не повесить: желаемая высота упирается в потолок или свод.
+  const hall = hallOf(project);
+  const ceiling = hall ? mountHeight(hall) : 50;
+  if (!norm?.ev) return Math.min(base, ceiling);
+  const spots = hall ? hallSpots(layout, project.pitch.l, project.pitch.w, offset) : mastSpots(layout, project.pitch.l, project.pitch.w, offset);
+  const spot = spots[0]!;
   const reach = layout === 'corners' || layout === 'mixed8' ? Math.hypot(...spot) : Math.abs(spot[1]);
   const tall = Math.ceil((reach * Math.tan((40 * Math.PI) / 180)) / 5) * 5;
-  return Math.min(50, Math.max(base, tall));
+  return Math.min(ceiling, Math.max(base, tall));
 }
 
 export function advice(project: Project, norm: Norm, results: Results, criteria: Criterion[]): Advice[] {

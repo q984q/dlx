@@ -134,7 +134,7 @@ export default function ReportView() {
             <Fact label="Удельная мощность" value={`${num((results.power / (project.pitch.l * project.pitch.w) / Math.max(1, outcome.results.main.avg)) * 100, 2)} Вт/м² на 100 лк`} />
             <Fact label="Коэффициент эксплуатации" value={short(project.maintenance)} />
             <Fact label="Плоскости Eв" value={`${short(project.evZ ?? 1)} м над ${sport.place === 'hall' ? 'полом' : 'покрытием'}`} />
-            {project.stands ? (
+            {project.stands && !hall ? (
               <Fact
                 label="Трибуны"
                 value={
@@ -163,7 +163,7 @@ export default function ReportView() {
         </Block>
 
         <Block title="Слепящее действие для игроков">
-          <Glare results={results} norm={norm} />
+          <Glare results={results} norm={norm} hall={!!hall} />
         </Block>
 
         {hall ? null : (
@@ -696,7 +696,7 @@ function Advice({ items }: { items: ReturnType<typeof advice> }) {
   );
 }
 
-function Glare({ results, norm }: { results: Results; norm: Norm }) {
+function Glare({ results, norm, hall }: { results: Results; norm: Norm; hall: boolean }) {
   const observers = results.observers;
   const limit = norm.gr;
   const worst = observers.reduce((a, b) => (b.gr > a.gr ? b : a), observers[0]!);
@@ -739,8 +739,11 @@ function Glare({ results, norm }: { results: Results; norm: Norm }) {
         </tbody>
       </table>
       <p className="sheet-note">
-        GR по CIE 112: игрок стоит в точке поля, глаза на 1,75 м, взгляд поворачивается через 15° с наклоном 2° вниз. Показатель растёт, когда прожектор
-        светит в сторону смотрящего; в руководстве УЕФА предел для игровых полей — 50.
+        GR по CIE 112: игрок стоит в точке площадки, глаза на 1,75 м, взгляд поворачивается через 15° с наклоном 2° вниз. Показатель растёт, когда прожектор
+        светит в сторону смотрящего.{' '}
+        {hall
+          ? 'Классы EN 12193 для залов слепящее действие не ограничивают, а ВСН 1-73 его не нормирует: значение приведено справочно. Ориентир для залов — GR до 50.'
+          : 'В руководстве УЕФА предел для игровых полей — 50.'}
       </p>
     </>
   );

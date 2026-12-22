@@ -198,7 +198,7 @@ export class Rig {
       const barrier = fence(project);
       if (barrier) this.group.add(barrier);
     }
-    if (detail.stands) this.group.add(stands(project));
+    if (detail.stands && !room) this.group.add(stands(project));
   }
 
   /** Поворачивает ореолы к камере; яркость — по силе света прожектора в её сторону. */

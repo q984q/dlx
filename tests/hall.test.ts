@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { hallHeightFor, hallOf, makeHall, mountHeight, roofAt } from '../src/core/hall';
 import { createProject, hallSpots } from '../src/core/design';
-import { normFamilies, normsFor } from '../src/core/norms';
+import { normFamilies, normsFor, normOf } from '../src/core/norms';
+import { obstaclesOf } from '../src/core/shadows';
+import { wishHeight } from '../src/core/advice';
 import library from '../src/library/luminaires.json';
 import type { Rect } from '../src/core/project';
 import type { Photometry } from '../src/core/photometry';
@@ -57,6 +59,24 @@ describe('зал над площадкой', () => {
     expect(kz!.eh.avg).toBeUndefined();
     expect(normFamilies('futsal').map((f) => f.family)).toContain('СН РК / ВСН 1-73');
     expect(normsFor('tennis').some((n) => n.id.endsWith('-kz'))).toBe(false);
+  });
+
+  it('желаемая высота в зале не выходит за перекрытие', () => {
+    const project = createProject(
+      { name: 'Футзал', sport: 'futsal', l: 40, w: 20, layout: 'sides4', offset: 3, height: 20, type: sport, perMast: 4, normId: 'futsal-ii', maintenance: 0.8 },
+      [],
+    );
+    // У открытого футбола та же раскладка просит высокие мачты, у зала — не выше подвеса.
+    expect(wishHeight(project, normOf(project))).toBeLessThanOrEqual(project.hall!.h);
+  });
+
+  it('в зале нет теней от трибун и забора', () => {
+    const project = createProject(
+      { name: 'Футзал', sport: 'futsal', l: 40, w: 20, layout: 'sides4', offset: 3, height: 20, type: sport, perMast: 2, normId: 'futsal-ii', maintenance: 0.8 },
+      [],
+    );
+    const withBarriers = { ...project, fence: { enabled: true, height: 3, offset: 2, sides: { near: true, far: true, left: true, right: true }, opaque: true } };
+    expect(obstaclesOf(withBarriers)).toHaveLength(0);
   });
 
   it('высота по умолчанию зависит от вида', () => {
