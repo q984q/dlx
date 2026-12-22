@@ -6,6 +6,7 @@ import type { MapField } from '../plan/map-field';
 import { bandColors } from '../plan/palette';
 import { pitchMarks } from '../plan/pitch-marks';
 import { imageFor } from '../plan/underlay-image';
+import { findSport } from '../core/sports';
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -153,6 +154,7 @@ function underlayKey(u: Underlay): string {
 
 /** Газон с полосами стрижки и белой разметкой. */
 function paintSurface(ground: Rect, pitch: Rect, sport = 'football', underlay?: Underlay): THREE.CanvasTexture {
+  const place = findSport(sport).place;
   const court = sport !== 'football' && sport !== 'futsal';
   const k = Math.min(16, 2048 / Math.max(ground.l, ground.w));
   const canvas = document.createElement('canvas');
@@ -163,10 +165,11 @@ function paintSurface(ground: Rect, pitch: Rect, sport = 'football', underlay?: 
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
   const marks = pitchMarks(length, width, sport);
-  // Газон — зелёный с полосами стрижки; пол в зале — тёплое дерево без полос.
+  // Газон — зелёный с полосами стрижки; пол в зале — тёплое дерево, на открытой площадке — тартан.
+  const base = place === 'hall' ? [158, 116, 74] : [86, 104, 118];
   const grass = (light: number) =>
     court
-      ? `rgb(${Math.round(158 * light)} ${Math.round(116 * light)} ${Math.round(74 * light)})`
+      ? `rgb(${base.map((c) => Math.round(c * light)).join(' ')})`
       : `rgb(${Math.round(44 * light)} ${Math.round(92 * light)} ${Math.round(42 * light)})`;
   ctx.fillStyle = grass(0.72);
   ctx.fillRect(0, 0, canvas.width, canvas.height);

@@ -42,8 +42,10 @@ export interface Theme {
   ground: string;
   turf: string;
   turfStripe: string;
-  /** Покрытие зала или открытой площадки: доски, тартан, хард. */
+  /** Покрытие зала: доски. */
   court: string;
+  /** Открытая площадка без газона: тартан, хард. */
+  hard: string;
   chalk: string;
   chalkEdge: string;
   ink: string;
@@ -64,6 +66,7 @@ export const THEMES: Record<ThemeName, Theme> = {
     turf: '#1c4a31',
     turfStripe: '#205438',
     court: '#8a6236',
+    hard: '#33465a',
     chalk: 'rgb(255 255 255 / 0.92)',
     chalkEdge: 'rgb(8 14 20 / 0.45)',
     ink: '#f3f6f1',
@@ -82,6 +85,7 @@ export const THEMES: Record<ThemeName, Theme> = {
     turf: '#dfeadf',
     turfStripe: '#d6e4d7',
     court: '#e3d3b8',
+    hard: '#cfd8dd',
     chalk: 'rgb(20 34 26 / 0.85)',
     chalkEdge: 'rgb(255 255 255 / 0.6)',
     ink: '#14221a',

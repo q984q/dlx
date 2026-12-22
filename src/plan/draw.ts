@@ -306,7 +306,8 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
   const along = pitch.l >= pitch.w;
   const length = along ? pitch.l : pitch.w;
   const width = along ? pitch.w : pitch.l;
-  const marks = pitchMarks(length, width, sportOf(p).id);
+  const sport = sportOf(p);
+  const marks = pitchMarks(length, width, sport.id);
   const [cx, cy] = S(pitch.cx, pitch.cy);
   const k = camera.scale;
   ctx.save();
@@ -322,8 +323,8 @@ function drawPitch(ctx: CanvasRenderingContext2D, p: Project, camera: Camera, th
         ctx.fillRect((-length / 2 + i * step) * k, (-width / 2) * k, step * k + 0.5, width * k);
       }
     } else {
-      // Зал или открытая площадка: дощатый пол / покрытие, полос нет.
-      ctx.fillStyle = theme.court;
+      // Зал — доски, открытая площадка — тартан, полос стрижки нет.
+      ctx.fillStyle = sport.place === 'hall' ? theme.court : theme.hard;
       ctx.fillRect((-length / 2) * k, (-width / 2) * k, length * k, width * k);
     }
     ctx.globalAlpha = 1;
