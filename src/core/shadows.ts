@@ -1,5 +1,6 @@
 import { fenceOf, fenceSpans } from './fence';
 import type { Project } from './project';
+import { standBands } from './stands';
 import type { Vec3 } from './vec';
 
 /**
@@ -22,20 +23,14 @@ const FENCE_THICKNESS = 0.15;
 /** Что мешает свету: короб трибуны на всю длину поля и стены глухого забора. */
 export function obstaclesOf(project: Project): Obstacle[] {
   const out: Obstacle[] = [];
-  const { pitch } = project;
-  const stand = project.stands;
-  if (stand && stand.rows >= 1) {
-    const halfLength = pitch.l / 2 + 8;
-    const inner = pitch.w / 2 + stand.gap;
-    const outer = inner + stand.rows * stand.tread;
-    const top = stand.rows * stand.rise;
-    for (const side of [-1, 1]) {
-      out.push({
-        min: [pitch.cx - halfLength, pitch.cy + (side > 0 ? inner : -outer), 0] as Vec3,
-        max: [pitch.cx + halfLength, pitch.cy + (side > 0 ? outer : -inner), top] as Vec3,
-        label: 'трибуна',
-      });
-    }
+  // Трибуны: каждая полоса — короб от земли до верхнего ряда. Полосы берутся из одного места —
+  // того же, по которому рисуются план и объёмный вид.
+  for (const band of standBands(project)) {
+    out.push({
+      min: [band.from[0], band.from[1], 0] as Vec3,
+      max: [band.to[0], band.to[1], band.top] as Vec3,
+      label: 'трибуна',
+    });
   }
   // Глухой забор держит свет; сетка — нет.
   const cfg = fenceOf(project);

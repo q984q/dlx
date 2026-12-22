@@ -117,10 +117,12 @@ export interface Stands {
   rows: number;
   /** Глубина ряда, м. */
   tread: number;
-  /** Подъём ряда, м. */
+  /** Подъём ряда, м. Высота трибуны — это rows × rise, её можно задать и напрямую. */
   rise: number;
   /** Отступ от бровки до первого ряда, м. */
   gap: number;
+  /** Ещё две трибуны за воротами, той же высоты и глубины. */
+  behindGoals?: boolean;
 }
 
 let counter = 0;

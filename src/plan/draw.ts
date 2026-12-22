@@ -3,6 +3,7 @@ import { intensityAt, tableOf } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '../core/project';
 import { MAST_BAND } from '../core/rules';
 import { fenceOf, fenceSpans } from '../core/fence';
+import { standBands } from '../core/stands';
 import { underlayBounds, underlayCorners, type Underlay } from '../core/underlay';
 import { DEG, frameFromAim } from '../core/vec';
 import type { Layers, Outcome } from '../state/store';
@@ -58,12 +59,11 @@ export function planBounds(p: Project): { x0: number; y0: number; x1: number; y1
     y0 = Math.min(y0, m.y);
     y1 = Math.max(y1, m.y);
   }
-  if (p.stands && p.stands.rows >= 1) {
-    const outer = p.pitch.w / 2 + p.stands.gap + p.stands.rows * p.stands.tread;
-    y0 = Math.min(y0, p.pitch.cy - outer);
-    y1 = Math.max(y1, p.pitch.cy + outer);
-    x0 = Math.min(x0, p.pitch.cx - p.pitch.l / 2 - 5);
-    x1 = Math.max(x1, p.pitch.cx + p.pitch.l / 2 + 5);
+  for (const band of standBands(p)) {
+    x0 = Math.min(x0, band.from[0]);
+    x1 = Math.max(x1, band.to[0]);
+    y0 = Math.min(y0, band.from[1]);
+    y1 = Math.max(y1, band.to[1]);
   }
   for (const span of fenceSpans(p)) {
     for (const [x, y] of [span.from, span.to]) {
@@ -244,38 +244,33 @@ function tracePath(ctx: CanvasRenderingContext2D, loop: Loop, map: MapField, S: 
   if (!skipBorder) ctx.closePath();
 }
 
-/** Трибуны на плане: полоса вдоль бровки от первого ряда до последнего. */
+/** Трибуны на плане: полосы от первого ряда до последнего — вдоль бровок и за воротами. */
 function drawStands(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
-  const cfg = p.stands;
-  if (!cfg || cfg.rows < 1) return;
-  const length = p.pitch.l + 10;
-  const depth = cfg.rows * cfg.tread;
+  const bands = standBands(p);
+  if (bands.length === 0) return;
   ctx.save();
-  for (const side of [-1, 1]) {
-    const inner = p.pitch.w / 2 + cfg.gap;
-    const outer = inner + depth;
-    const yA = p.pitch.cy + side * inner;
-    const yB = p.pitch.cy + side * outer;
-    const xA = p.pitch.cx - length / 2;
-    const xB = p.pitch.cx + length / 2;
-    const [x0, y0] = S(xA, Math.max(yA, yB));
-    const [x1, y1] = S(xB, Math.min(yA, yB));
+  for (const band of bands) {
+    const [x0, y0] = S(band.from[0], band.to[1]);
+    const [x1, y1] = S(band.to[0], band.from[1]);
+    const w = x1 - x0;
+    const h = y1 - y0;
     ctx.fillStyle = theme.ink;
     ctx.globalAlpha = 0.08;
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillRect(x0, y0, w, h);
     ctx.globalAlpha = 0.4;
     ctx.strokeStyle = theme.ink;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
-    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeRect(x0, y0, w, h);
     ctx.setLineDash([]);
-    if (style.labels && style.text >= 11) {
+    // Подпись ставим только на длинных полосах: у ворот она мешала бы читать разметку.
+    if (band.along === 'x' && style.labels && style.text >= 11) {
       ctx.globalAlpha = 0.55;
       ctx.fillStyle = theme.ink;
       ctx.font = `600 ${Math.max(9, style.text - 3)}px ${NUMBERS}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`трибуны, ${cfg.rows} рядов`, x0 + 4, (y0 + y1) / 2);
+      ctx.fillText(band.name, x0 + 4, (y0 + y1) / 2);
     }
   }
   ctx.restore();

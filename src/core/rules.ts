@@ -1,4 +1,5 @@
 import type { Project } from './project';
+import { standBands } from './stands';
 
 /**
  * Правила расстановки опор, по которым считают все — от пособия FIFA до СП 440:
@@ -53,16 +54,16 @@ export function mastIssues(project: Project): MastIssue[] {
     }
     if (m.h < MIN_MAST_HEIGHT) problems.push(`высота ${Math.round(m.h)} м — ниже ${MIN_MAST_HEIGHT} м для игры не применяют`);
     if (m.h + 0.5 < needHeight) problems.push(`до 25° от центра поля нужно ${Math.round(needHeight)} м`);
-    const stand = project.stands;
-    if (stand) {
-      const top = stand.rows * stand.rise;
-      const inner = pitch.w / 2 + stand.gap;
-      const outer = inner + stand.rows * stand.tread;
-      const alongPitch = Math.abs(m.x - pitch.cx) <= pitch.l / 2 + 6;
-      const depth = Math.abs(m.y - pitch.cy);
-      if (alongPitch && depth > inner - 0.5 && depth < outer + 0.5) {
+    const bands = standBands(project);
+    if (bands.length) {
+      const band = bands.find(
+        (b) => m.x >= b.from[0] - 0.5 && m.x <= b.to[0] + 0.5 && m.y >= b.from[1] - 0.5 && m.y <= b.to[1] + 0.5,
+      );
+      const top = Math.max(...bands.map((b) => b.top));
+      const outer = Math.max(...bands.map((b) => Math.max(Math.abs(b.from[0] - pitch.cx), Math.abs(b.from[1] - pitch.cy))));
+      if (band) {
         problems.push('стоит в трибуне: опору ставят за последним рядом или на кромке крыши');
-      } else if (alongPitch && depth >= outer && m.h < top + 1) {
+      } else if (m.h < top + 1 && Math.max(Math.abs(m.x - pitch.cx), Math.abs(m.y - pitch.cy)) >= outer) {
         problems.push(`прожекторы ниже кромки трибуны (${Math.round(top * 10) / 10} м): трибуна закроет часть поля`);
       }
     }

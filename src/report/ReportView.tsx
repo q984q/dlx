@@ -6,6 +6,7 @@ import { check, NORMS, normTitle, type Criterion, type Norm } from '../core/norm
 import { activeGrid } from '../core/project';
 import { SPILL_ZONES } from '../core/spill';
 import { FENCE_SIDES, fenceOf } from '../core/fence';
+import { standHeight } from '../core/stands';
 import { heightLabel, metricsOf } from '../core/variants';
 import { Solver, type Results } from '../core/lighting';
 import { summarize } from '../core/photometry';
@@ -107,7 +108,10 @@ export default function ReportView() {
             {project.stands ? (
               <Fact
                 label="Трибуны"
-                value={`${project.stands.rows} рядов по ${short(project.stands.tread, 2)} м, отступ ${short(project.stands.gap, 0)} м`}
+                value={
+                  `${project.stands.rows} рядов по ${short(project.stands.tread, 2)} м, высота ${short(standHeight(project.stands), 2)} м, ` +
+                  `отступ ${short(project.stands.gap, 0)} м${project.stands.behindGoals ? ', ещё за воротами' : ''}`
+                }
               />
             ) : null}
             {fence.enabled ? (

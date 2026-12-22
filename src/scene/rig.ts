@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fenceOf, fenceSpans } from '../core/fence';
+import { standBands, standsOf } from '../core/stands';
 import { intensityAt, summarize, tableOf } from '../core/photometry';
 import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim, type Vec3 } from '../core/vec';
@@ -302,39 +303,58 @@ function latticeMast(mast: { x: number; y: number; h: number }): THREE.LineSegme
 }
 
 /**
- * Трибуны вдоль бровок: ступени, сиденья и ограждение первого ряда. Размеры берутся из
- * проекта, поэтому подъём ряда и отступ видно так же, как в задании. В расчёт не входят.
+ * Трибуны: ступени, сиденья и ограждение первого ряда. Полосы берутся из проекта — вдоль бровок
+ * и, если отмечено, за воротами, поэтому высота и подъём видны так же, как в задании.
+ * Первый ряд стоит у самой бровки, дальше ряды уходят от поля и поднимаются.
  */
-function stands({ pitch, stands }: Project): THREE.Group {
+function stands(project: Project): THREE.Group {
   const group = new THREE.Group();
-  const cfg = stands ?? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 };
-  const { rows, tread, rise, gap } = cfg;
-  const length = pitch.l + 10;
-  const step = new THREE.BoxGeometry(length, 1, tread);
-  const seat = new THREE.BoxGeometry(length * 0.98, 0.16, tread * 0.42);
-  const steps = new THREE.InstancedMesh(step, new THREE.MeshBasicMaterial({ color: '#414c58' }), rows * 2);
-  const seats = new THREE.InstancedMesh(seat, new THREE.MeshBasicMaterial({ color: '#57646f' }), rows * 2);
+  const bands = standBands(project);
+  const { rows, tread, rise } = standsOf(project);
+  if (bands.length === 0) return group;
+  const stepGeometry = new THREE.BoxGeometry(1, 1, tread);
+  const seatGeometry = new THREE.BoxGeometry(1, 0.16, tread * 0.42);
+  const steps = new THREE.InstancedMesh(stepGeometry, new THREE.MeshBasicMaterial({ color: '#414c58' }), rows * bands.length);
+  const seats = new THREE.InstancedMesh(seatGeometry, new THREE.MeshBasicMaterial({ color: '#57646f' }), rows * bands.length);
   const railBars: number[] = [];
   const matrix = new THREE.Matrix4();
+  const turned = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const straight = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const spot = new THREE.Vector3();
   let i = 0;
-  for (const side of [-1, 1]) {
+  for (const band of bands) {
+    const alongY = band.along === 'y';
+    const across = alongY ? band.to[1] - band.from[1] : band.to[0] - band.from[0];
+    const low = alongY ? band.from[0] : band.from[1];
+    const high = alongY ? band.to[0] : band.to[1];
+    const centre = alongY ? project.pitch.cy : project.pitch.cx;
+    // Кромка первого ряда — та, что ближе к полю; ряды уходят от поля и поднимаются.
+    const front = Math.abs(low - centre) < Math.abs(high - centre) ? low : high;
+    const inward = Math.sign(centre - front);
+    const middle = alongY ? (band.from[1] + band.to[1]) / 2 : (band.from[0] + band.to[0]) / 2;
+    const q = alongY ? turned : straight;
     for (let r = 0; r < rows; r++) {
-      const offset = pitch.w / 2 + gap + r * tread;
       const top = (r + 1) * rise;
-      // Каждый ряд — ступень от земли до своей высоты: так видно подъём трибуны.
-      matrix.makeScale(1, top, 1).setPosition(pitch.cx, top / 2, -(pitch.cy + side * offset));
+      const row = front - inward * (r * tread + tread / 2);
+      spot.set(alongY ? row : middle, top / 2, -(alongY ? middle : row));
+      matrix.compose(spot, q, scale.set(across, top, 1));
       steps.setMatrixAt(i, matrix);
-      matrix.makeTranslation(pitch.cx, top + 0.08, -(pitch.cy + side * (offset - tread * 0.2)));
+      const seat = row + inward * tread * 0.2;
+      spot.set(alongY ? seat : middle, top + 0.08, -(alongY ? middle : seat));
+      matrix.compose(spot, q, scale.set(across * 0.98, 1, 1));
       seats.setMatrixAt(i, matrix);
       i++;
     }
     // Ограждение перед первым рядом.
-    const edge = pitch.w / 2 + gap - 0.35;
-    const y0 = 1.05;
-    for (let x = -length / 2; x < length / 2; x += 2.5) {
-      railBars.push(pitch.cx + x, 0, -(pitch.cy + side * edge), pitch.cx + x, y0, -(pitch.cy + side * edge));
+    const rail = front + inward * 0.35;
+    for (let d = -across / 2; d < across / 2; d += 2.5) {
+      const x = alongY ? rail : middle + d;
+      const y = alongY ? middle + d : rail;
+      railBars.push(x, 0, -y, x, 1.05, -y);
     }
-    railBars.push(pitch.cx - length / 2, y0, -(pitch.cy + side * edge), pitch.cx + length / 2, y0, -(pitch.cy + side * edge));
+    if (alongY) railBars.push(rail, 1.05, -(middle - across / 2), rail, 1.05, -(middle + across / 2));
+    else railBars.push(middle - across / 2, 1.05, -rail, middle + across / 2, 1.05, -rail);
   }
   group.add(steps, seats);
   const rails = new THREE.BufferGeometry();

@@ -7,6 +7,7 @@ import { CUSTOM_ID, normNeeds } from '../core/norms';
 import { summarize, type Photometry } from '../core/photometry';
 import { activeGrid, luminaireFlux, typeOf, type Project } from '../core/project';
 import { FENCE_SIDES, fenceOf } from '../core/fence';
+import { STANDS_DEFAULT, standDepth, standHeight } from '../core/stands';
 import { SPILL_ZONES, SPILL_ZONE_IDS, spillZoneOf, type SpillZone } from '../core/spill';
 import { calibratedScale, fitUnderlay, scaleAbout, underlayDistance, underlayWidth } from '../core/underlay';
 import { readPlanImage } from '../plan/underlay-file';
@@ -45,7 +46,7 @@ import {
 } from '../state/actions';
 import { endGesture, setState, useOutcome, useStore } from '../state/store';
 import { BeamChart } from './BeamChart';
-import { lamps, masts, num, short } from './format';
+import { lamps, masts, num, plural, short } from './format';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 
@@ -236,57 +237,91 @@ function BarrierSection({ project }: { project: Project }) {
   const fence = fenceOf(project);
   const stands = project.stands;
   const sideCount = FENCE_SIDES.filter((x) => fence.sides[x.id]).length;
+  const height = stands ? standHeight(stands) : 0;
+  const depth = stands ? standDepth(stands) : 0;
+  const setRise = (rise: number) => stands && setStands({ ...stands, rise: Math.round(rise * 1000) / 1000 });
+  const oddRise = stands ? stands.rise > 0.8 || stands.rise < 0.2 : false;
   return (
     <Section title="Трибуны и ограда">
       <label className="check">
         <input
           type="checkbox"
           checked={!!stands}
-          onChange={(e) => setStands(e.currentTarget.checked ? { rows: 8, tread: 0.9, rise: 0.4, gap: 8 } : undefined)}
+          onChange={(e) => setStands(e.currentTarget.checked ? { ...STANDS_DEFAULT } : undefined)}
         />
         <span>
           Трибуны вдоль бровок
-          <small>Восемь рядов по 0,9 м, подъём 0,4 м, отступ 8 м: так по умолчанию. Затеняют поле и проверяются при расстановке опор.</small>
+          <small>Затеняют поле и проверяются при расстановке опор: опора не должна стоять в трибуне.</small>
         </span>
       </label>
       {stands && (
-        <div className="fields">
-          <NumberField
-            label="Рядов"
-            min={2}
-            max={30}
-            digits={0}
-            value={stands.rows}
-            onChange={(rows) => setStands({ ...stands, rows: Math.round(rows) })}
-          />
-          <NumberField
-            label="Отступ"
-            unit="м"
-            min={5}
-            max={30}
-            step={0.5}
-            value={stands.gap}
-            onChange={(gap) => setStands({ ...stands, gap })}
-          />
-          <NumberField
-            label="Глубина ряда"
-            unit="м"
-            min={0.5}
-            max={1.4}
-            step={0.05}
-            value={stands.tread}
-            onChange={(tread) => setStands({ ...stands, tread })}
-          />
-          <NumberField
-            label="Подъём ряда"
-            unit="м"
-            min={0.2}
-            max={0.8}
-            step={0.05}
-            value={stands.rise}
-            onChange={(rise) => setStands({ ...stands, rise })}
-          />
-        </div>
+        <>
+          <div className="fields">
+            <NumberField
+              label="Рядов"
+              min={2}
+              max={40}
+              digits={0}
+              value={stands.rows}
+              onChange={(rows) => setStands({ ...stands, rows: Math.round(rows) })}
+            />
+            <NumberField
+              label="Отступ"
+              unit="м"
+              min={5}
+              max={40}
+              step={0.5}
+              value={stands.gap}
+              onChange={(gap) => setStands({ ...stands, gap })}
+            />
+            {/* Высота и подъём — одно и то же: высота = ряды × подъём. Меняйте любое поле. */}
+            <NumberField
+              label="Высота трибуны"
+              unit="м"
+              min={0.5}
+              max={40}
+              step={0.1}
+              value={height}
+              onChange={(h) => setRise(h / stands.rows)}
+            />
+            <NumberField
+              label="Подъём ряда"
+              unit="м"
+              min={0.15}
+              max={1.2}
+              step={0.05}
+              value={stands.rise}
+              onChange={setRise}
+            />
+            <NumberField
+              label="Глубина ряда"
+              unit="м"
+              min={0.5}
+              max={1.4}
+              step={0.05}
+              value={stands.tread}
+              onChange={(tread) => setStands({ ...stands, tread })}
+            />
+          </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!stands.behindGoals}
+              onChange={(e) => setStands({ ...stands, behindGoals: e.currentTarget.checked })}
+            />
+            <span>
+              Ещё две трибуны за воротами
+              <small>Та же высота и глубина, отступ — от лицевой линии. Тень от них тоже входит в расчёт.</small>
+            </span>
+          </label>
+          <p className={`note${oddRise ? ' is-warning' : ''}`}>
+            {plural(stands.rows, 'ряд', 'ряда', 'рядов')} по {short(stands.tread, 2)} м: высота{' '}
+            {short(height, 2)} м, глубина {short(depth, 1)} м, первый ряд в {short(stands.gap, 1)} м от бровки.
+            {oddRise
+              ? ' Подъём ряда выше 0,8 м или ниже 0,2 м — так не строят: для такой высоты обычно берут другое число рядов.'
+              : ''}
+          </p>
+        </>
       )}
       <label className="check">
         <input type="checkbox" checked={fence.enabled} onChange={(e) => setFence({ enabled: e.currentTarget.checked })} />
