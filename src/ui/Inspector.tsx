@@ -189,10 +189,36 @@ function ProjectPanel({ project }: { project: Project }) {
   );
 }
 
+/** Уровни, которые чаще всего пишут в техзадании заказчика. */
+const PRESETS: { lux: number; u2: number; u1: number; note: string }[] = [
+  { lux: 250, u2: 0.6, u1: 0.4, note: 'тренировки, любительские игры' },
+  { lux: 500, u2: 0.7, u1: 0.5, note: 'игра, режим «игра» регламента КФФ' },
+  { lux: 750, u2: 0.7, u1: 0.5, note: 'национальный чемпионат по пособию FIFA' },
+  { lux: 1000, u2: 0.7, u1: 0.5, note: 'матчи с трансляцией, режим «игра» КФФ' },
+  { lux: 1400, u2: 0.7, u1: 0.5, note: 'телетрансляция, категории 4 и 5 КФФ' },
+];
+
 function CustomNorm({ project }: { project: Project }) {
   const { custom } = project;
   const optional = { placeholder: 'не задано' };
   return (
+    <>
+    <div className="chips is-presets" role="group" aria-label="Готовые уровни из техзадания">
+      {PRESETS.map((p) => (
+        <button
+          key={p.lux}
+          aria-pressed={custom.avg === p.lux}
+          title={p.note}
+          onClick={() => setCustom({ avg: p.lux, u2: p.u2, u1: p.u1, gr: 50 })}
+        >
+          {p.lux} лк
+        </button>
+      ))}
+    </div>
+    <p className="note">
+      250 лк — тренировки и любительские игры, 500 — игра (режим «игра» регламента КФФ), 750 — национальный чемпионат по пособию FIFA,
+      1000–1400 — матчи с трансляцией. После выбора нажмите «Довести светом» — число прожекторов подберётся под цель.
+    </p>
     <div className="fields">
       <NumberField {...optional} label="Eср от" unit="лк" min={1} max={5000} step={10} value={custom.avg} onChange={(avg) => setCustom({ avg })} onClear={() => setCustom({ avg: undefined })} />
       <NumberField {...optional} label="Eмин от" unit="лк" min={1} max={5000} step={10} value={custom.min} onChange={(min) => setCustom({ min })} onClear={() => setCustom({ min: undefined })} />
@@ -200,6 +226,7 @@ function CustomNorm({ project }: { project: Project }) {
       <NumberField {...optional} label="Eмин/Eмакс от" min={0.05} max={1} step={0.05} value={custom.u1} onChange={(u1) => setCustom({ u1 })} onClear={() => setCustom({ u1: undefined })} />
       <NumberField {...optional} label="GR до" min={20} max={90} step={1} value={custom.gr} onChange={(gr) => setCustom({ gr })} onClear={() => setCustom({ gr: undefined })} />
     </div>
+    </>
   );
 }
 

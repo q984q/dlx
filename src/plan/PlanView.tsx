@@ -100,6 +100,7 @@ export function PlanView() {
       hover: hover ? { kind: hover.kind, id: hover.kind === 'lamp' ? hover.lamp.id : hover.mast.id } : null,
       text: clamp(camera.scale * 1.7, 11, 16),
       labels: true,
+      zone: true,
     };
     drawPlan(ctx, size.w, size.h, camera, project, outcome, map, style);
   }, [size, camera, project, outcome, map, layers, picked, linked, selection, hover, fontsReady]);

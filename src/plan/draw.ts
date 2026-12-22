@@ -1,6 +1,7 @@
 import type { Loop } from '../core/contour';
 import { intensityAt, tableOf } from '../core/photometry';
 import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '../core/project';
+import { MAST_BAND } from '../core/rules';
 import { DEG, frameFromAim } from '../core/vec';
 import type { Layers, Outcome } from '../state/store';
 import type { MapField } from './map-field';
@@ -28,6 +29,8 @@ export interface PlanStyle {
   text: number;
   /** false — миниатюра без подписей. */
   labels: boolean;
+  /** Показать полосу 5 м вокруг поля, где опоры ставить нельзя. */
+  zone?: boolean;
 }
 
 export const NUMBERS = "'Sofia Sans Extra Condensed Variable', 'Arial Narrow', sans-serif";
@@ -79,6 +82,7 @@ export function drawPlan(
 
   drawGround(ctx, project, map, style, theme, S);
   drawPitch(ctx, project, camera, theme, S, !style.layers.map);
+  if (style.zone) drawMastBand(ctx, project, style, theme, S);
   if (style.layers.lines) drawContours(ctx, map, style, theme, S);
   if (style.layers.rays) drawRays(ctx, project, theme, S, style.text);
   if (style.layers.values && outcome) drawValues(ctx, outcome, map, camera, style, S);
@@ -88,6 +92,40 @@ export function drawPlan(
 }
 
 type Project2 = (x: number, y: number) => [number, number];
+
+/**
+ * Полоса 5 м вокруг поля: по правилам FIFA и СП 440 опоры в ней ставить нельзя —
+ * игрок выбегает за линию и налетает на мачту.
+ */
+function drawMastBand(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
+  const { pitch } = p;
+  const band = MAST_BAND;
+  const [x0, y0] = S(pitch.cx - pitch.l / 2 - band, pitch.cy + pitch.w / 2 + band);
+  const [x1, y1] = S(pitch.cx + pitch.l / 2 + band, pitch.cy - pitch.w / 2 - band);
+  const [ix0, iy0] = S(pitch.cx - pitch.l / 2, pitch.cy + pitch.w / 2);
+  const [ix1, iy1] = S(pitch.cx + pitch.l / 2, pitch.cy - pitch.w / 2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.rect(ix0, iy0, ix1 - ix0, iy1 - iy0);
+  ctx.fillStyle = theme.pickSoft;
+  ctx.globalAlpha = 0.18;
+  ctx.fill('evenodd');
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = theme.pick;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (style.labels && style.text >= 11) {
+    ctx.fillStyle = theme.pick;
+    ctx.font = `600 ${Math.max(10, style.text - 3)}px ${NUMBERS}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`зона ${band} м: опоры нельзя`, x0 + 6, y0 - 4);
+  }
+  ctx.restore();
+}
 
 function drawGround(ctx: CanvasRenderingContext2D, p: Project, map: MapField, style: PlanStyle, theme: Theme, S: Project2) {
   const g = p.ground;

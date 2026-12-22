@@ -32,9 +32,11 @@ export interface RigDetail {
   lattice: boolean;
   /** Ограда по периметру участка. */
   fence: boolean;
+  /** Трибуны вдоль бровок. */
+  stands: boolean;
 }
 
-export const DEFAULT_DETAIL: RigDetail = { lattice: false, fence: true };
+export const DEFAULT_DETAIL: RigDetail = { lattice: false, fence: true, stands: false };
 
 /** Мачты, прожекторы, лучи и ореолы. Собирается заново при каждой правке: деталей мало. */
 export class Rig {
@@ -165,6 +167,7 @@ export class Rig {
     if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
     this.group.add(goals(project));
     if (detail.fence) this.group.add(fence(project));
+    if (detail.stands) this.group.add(stands(project));
   }
 
   /** Поворачивает ореолы к камере; яркость — по силе света прожектора в её сторону. */
@@ -292,6 +295,41 @@ function latticeMast(mast: { x: number; y: number; h: number }): THREE.LineSegme
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#8b98a5', transparent: true, opacity: 0.95 }));
+}
+
+/**
+ * Трибуны вдоль бровок: восемь рядов по 0,9 м глубины и 0,4 м подъёма, отступ 8 м от поля.
+ * Это не расчётная часть, а объём для показа заказчику: тени и переотражения от трибун
+ * в светотехнический расчёт не входят.
+ */
+function stands({ pitch }: Project): THREE.Group {
+  const group = new THREE.Group();
+  const rows = 8;
+  const tread = 0.9;
+  const rise = 0.4;
+  const gap = 8;
+  const length = pitch.l + 10;
+  const geometry = new THREE.BoxGeometry(length, rise, tread);
+  const seats = new THREE.MeshBasicMaterial({ color: '#4a5663' });
+  const fronts = new THREE.MeshBasicMaterial({ color: '#3a4552' });
+  const mesh = new THREE.InstancedMesh(geometry, seats, rows * 2);
+  const front = new THREE.InstancedMesh(new THREE.BoxGeometry(length, rise + 0.12, 0.12), fronts, rows * 2);
+  const matrix = new THREE.Matrix4();
+  let i = 0;
+  for (const side of [-1, 1]) {
+    for (let r = 0; r < rows; r++) {
+      const offset = pitch.w / 2 + gap + r * tread;
+      const y = (r + 0.5) * rise;
+      // world(): x → x, y → −z, z → y.
+      matrix.makeTranslation(pitch.cx, y, -(pitch.cy + side * offset));
+      mesh.setMatrixAt(i, matrix);
+      matrix.makeTranslation(pitch.cx, y, -(pitch.cy + side * (offset - tread / 2)));
+      front.setMatrixAt(i, matrix);
+      i++;
+    }
+  }
+  group.add(mesh, front);
+  return group;
 }
 
 /** Ограда по периметру участка: столбы, три нитки и полупрозрачная сетка. */

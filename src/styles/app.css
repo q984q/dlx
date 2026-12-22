@@ -1331,3 +1331,14 @@ a {
   padding-inline: 8px;
   font-size: 12px;
 }
+
+.chips.is-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.chips.is-presets button {
+  padding: 5px 10px;
+  font-size: 12px;
+}

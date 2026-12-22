@@ -295,6 +295,15 @@ export default function SceneView() {
               Ограда
             </button>
           )}
+          {!present && (
+            <button
+              aria-pressed={detail.stands}
+              onClick={() => setDetail({ ...detail, stands: !detail.stands })}
+              title="Трибуны вдоль бровок: восемь рядов. Показ, в расчёт не входят"
+            >
+              Трибуны
+            </button>
+          )}
         </div>
         <div className="chips is-end" role="group" aria-label="Экран">
           <button onClick={() => setState({ snapshot: Date.now() })} title="Сохранить снимок" aria-label="Сохранить снимок">

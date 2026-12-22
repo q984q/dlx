@@ -4,6 +4,7 @@ import type { Results } from './lighting';
 import { aimPolicy, check, NORMS, normTitle, suggestNorm, type Criterion, type Norm } from './norms';
 import { summarize } from './photometry';
 import { typeOf, type Project } from './project';
+import { mastIssues } from './rules';
 import { zoneOf } from './zones';
 
 /**
@@ -39,6 +40,7 @@ const plural = (n: number, forms: [string, string, string]) => {
 };
 const lamps = (n: number) => plural(n, ['прожектор', 'прожектора', 'прожекторов']);
 const lampsGen = (n: number) => plural(n, ['прожектора', 'прожекторов', 'прожекторов']);
+const mastsWord = (n: number) => plural(n, ['мачта', 'мачты', 'мачт']);
 
 /** Раскладка мачт — чтобы понять, как поднимать установку. */
 function layoutOf(project: Project): Layout {
@@ -217,6 +219,21 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
         (locked
           ? 'Поднимать мачты нельзя, поэтому сначала переведите лучи ближе к полю: при той же высоте это главный способ убрать слепящее действие.'
           : 'Подъём мачт и наклон лучей круче к полю снижают GR сильнее всего.'),
+    });
+  }
+
+  // Правила расстановки опор: 5 м от поля, 25° от центра, не ниже 15 м.
+  const issues = mastIssues(project);
+  if (issues.length > 0) {
+    const first = issues[0]!;
+    out.push({
+      id: 'mast-rules',
+      tone: 'warn',
+      title: `Расстановка опор: ${issues.length} ${mastsWord(issues.length)} не по правилам`,
+      body:
+        `${first.name}: ${first.problems.join(', ')}. ` +
+        'Правила простые: опоры — не ближе 5 м от поля, мачты — не ниже 15 м, а угол от центра поля до нижнего прожектора — не меньше 25°. ' +
+        'Чем ниже опора, тем круче лучи и тем сильнее слепящее действие; зато каждая лишняя пара метров высоты стоит денег.',
     });
   }
 
