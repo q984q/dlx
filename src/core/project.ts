@@ -2,7 +2,7 @@ import type { Photometry } from './photometry.ts';
 import type { SpillZone } from './spill.ts';
 import type { Underlay } from './underlay.ts';
 import type { Variant } from './variants.ts';
-import type { Fence } from './fence.ts';
+import type { Fence, FenceSide } from './fence.ts';
 import type { Vec3 } from './vec.ts';
 
 /** Прямоугольник на плане, стороны вдоль осей x и y, метры. */
@@ -112,6 +112,37 @@ export interface Project {
   underlay?: Underlay;
   /** Снимки вариантов установки: по ним в отчёте строится сравнение. */
   variants?: Variant[];
+  /** Зал над площадкой: высота, форма перекрытия, крепление прожекторов, окна. */
+  hall?: Hall;
+}
+
+/** Крепление прожекторов. На мачтах — открытая площадка, на стене или на своде — зал. */
+export type Mount = 'mast' | 'wall' | 'ceiling';
+
+/** Окна в зале: низ и верх проёма и стены, где они есть. */
+export interface HallWindows {
+  sides: Record<FenceSide, boolean>;
+  /** Низ проёма от пола, м. */
+  sill: number;
+  /** Верх проёма от пола, м. */
+  top: number;
+}
+
+/**
+ * Помещение над площадкой.
+ *
+ * `flat` — обычный зал: стены и плоский потолок. `dome` — надувной свод (air dome):
+ * вертикальная стена до `wall` и круговой свод до конька `h`. Дневной свет не считается:
+ * окна нужны, чтобы их было видно и чтобы не ставить прожекторы вплотную к остеклению.
+ */
+export interface Hall {
+  /** Высота: у зала — до потолка, у свода — до конька, м. */
+  h: number;
+  kind: 'flat' | 'dome';
+  mount: Mount;
+  /** Высота вертикальной стены у свода, м. */
+  wall?: number;
+  windows?: HallWindows;
 }
 
 export interface Stands {

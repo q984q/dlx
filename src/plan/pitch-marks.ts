@@ -36,7 +36,7 @@ const circle = (x: number, y: number, r: number) => ({ x, y, r, from: 0, to: 360
 
 /* ---------- футбол ---------- */
 
-function footballMarks(length: number, width: number): PitchMarks {
+function footballMarks(length: number, width: number, turf = true): PitchMarks {
   const L = length / 2;
   const W = width / 2;
   const lines: [number, number][][] = [rect(L, W), [[0, -W], [0, W]]];
@@ -62,14 +62,14 @@ function footballMarks(length: number, width: number): PitchMarks {
     arcs.push({ x: L - 11, y: 0, r: 9.15, from: 180 - a, to: 180 + a }, { x: -L + 11, y: 0, r: 9.15, from: -a, to: a });
     spots.push([L - 11, 0], [-L + 11, 0]);
     corner(1);
-    return { lines, dashed: [], arcs, spots, goal: { width: 7.32, depth: 2, height: 2.44 }, stripes: Math.round(length / 5.8) };
+    return { lines, dashed: [], arcs, spots, goal: { width: 7.32, depth: 2, height: 2.44 }, stripes: turf ? Math.round(length / 5.8) : 0 };
   }
   if (length >= 50) {
     box(10, Math.min(W - 3, 12));
     arcs.push(circle(0, 0, 6));
     spots.push([L - 8, 0], [-L + 8, 0]);
     corner(0.8);
-    return { lines, dashed: [], arcs, spots, goal: { width: 5, depth: 1.6, height: 2 }, stripes: Math.round(length / 5) };
+    return { lines, dashed: [], arcs, spots, goal: { width: 5, depth: 1.6, height: 2 }, stripes: turf ? Math.round(length / 5) : 0 };
   }
   // Мини-футбол: штрафная из четвертей окружности от стоек ворот.
   const r = Math.min(6, L * 0.35);
@@ -84,7 +84,8 @@ function footballMarks(length: number, width: number): PitchMarks {
   }
   arcs.push(circle(0, 0, 3));
   corner(0.25);
-  return { lines, dashed: [], arcs, spots, goal: { width: 3, depth: 1, height: 2 }, stripes: Math.round(length / 3) };
+  // Футзал играют в зале на паркете или тартане: полос стрижки нет.
+  return { lines, dashed: [], arcs, spots, goal: { width: 3, depth: 1, height: 2 }, stripes: turf ? Math.round(length / 3) : 0 };
 }
 
 /* ---------- баскетбол ---------- */
@@ -257,8 +258,9 @@ function handballMarks(length: number, width: number): PitchMarks {
 export function pitchMarks(length: number, width: number, sport = 'football'): PitchMarks {
   switch (sport) {
     case 'football':
-    case 'futsal':
       return footballMarks(length, width);
+    case 'futsal':
+      return footballMarks(length, width, false);
     case 'basketball':
     case 'basketball-open':
       return basketballMarks(length, width);

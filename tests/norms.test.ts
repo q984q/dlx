@@ -20,7 +20,8 @@ describe('нормы и проверка', () => {
     expect(NORMS.length).toBeGreaterThanOrEqual(18);
     for (const norm of NORMS) {
       expect(norm.source.length).toBeGreaterThan(5);
-      expect(norm.eh.avg).toBeGreaterThan(0);
+      // Требование задаётся средней или наименьшей освещённостью: ВСН 1-73 задаёт только наименьшую.
+      expect((norm.eh.avg ?? 0) > 0 || (norm.eh.min ?? 0) > 0).toBe(true);
       if (norm.eh.u2 !== undefined) expect(norm.eh.u2).toBeLessThanOrEqual(1);
       if (norm.gr !== undefined) expect(norm.gr).toBeLessThanOrEqual(100);
     }

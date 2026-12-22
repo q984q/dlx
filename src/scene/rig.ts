@@ -6,6 +6,8 @@ import { luminaireFlux, type Project } from '../core/project';
 import { DEG, frameFromAim, type Vec3 } from '../core/vec';
 import { pitchMarks } from '../plan/pitch-marks';
 import { sportOf } from '../core/sports';
+import { hallOf } from '../core/hall';
+import { roomMesh, roofHere } from './room';
 
 /** Проект считает z вверх, а three.js — y вверх. */
 export const world = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -p[1]);
@@ -57,19 +59,39 @@ export class Rig {
     const boxes: { matrix: THREE.Matrix4; glass: THREE.Matrix4; id: string }[] = [];
     const rayPoints: number[] = [];
     const pickPoints: number[] = [];
+    const room = hallOf(project);
 
     for (const mast of project.masts) {
       const own = project.luminaires.filter((l) => l.mastId === mast.id);
       const facing = Math.atan2(project.pitch.cy - mast.y, project.pitch.cx - mast.x);
       const radius = Math.max(0.14, mast.h * 0.014);
+      const mount = room?.mount ?? 'mast';
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.55, radius, mast.h, 10), poles);
       pole.position.set(mast.x, mast.h / 2, -mast.y);
       pole.userData.mastId = mast.id;
       // У решётчатой мачты труба остаётся невидимой опорой: по ней удобно попадать мышью.
-      pole.visible = !detail.lattice;
+      pole.visible = mount === 'mast' && !detail.lattice;
       this.group.add(pole);
       this.picking.push(pole);
-      if (detail.lattice) {
+      if (mount !== 'mast') {
+        // В зале опор нет: подвес идёт к перекрытию, кронштейн — к ближайшей стене.
+        const top = mount === 'ceiling' ? Math.max(mast.h + 0.2, roofHere(project, mast.x, mast.y)) : mast.h;
+        const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, Math.max(0.3, top - mast.h), 6), poles);
+        hanger.position.set(mast.x, (mast.h + top) / 2, -mast.y);
+        hanger.userData.mastId = mast.id;
+        this.group.add(hanger);
+        this.picking.push(hanger);
+        if (mount === 'wall') {
+          const wall = nearestWall(project, mast.x, mast.y);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(wall[0] - mast.x, wall[1] - mast.y), 0.09, 0.09), poles);
+          arm.position.set((wall[0] + mast.x) / 2, mast.h, -(wall[1] + mast.y) / 2);
+          arm.rotation.y = -Math.atan2(wall[1] - mast.y, wall[0] - mast.x);
+          arm.userData.mastId = mast.id;
+          this.group.add(arm);
+          this.picking.push(arm);
+        }
+      }
+      if (mount === 'mast' && detail.lattice) {
         const mesh = latticeMast(mast);
         mesh.userData.mastId = mast.id;
         this.group.add(mesh);
@@ -166,10 +188,13 @@ export class Rig {
       this.halos.renderOrder = 3;
       this.group.add(this.halos);
     }
+    const shell = roomMesh(project);
+    if (shell) this.group.add(shell);
     if (rays && rayPoints.length) this.group.add(lines(rayPoints, '#ffffff', 0.13));
     if (pickPoints.length) this.group.add(lines(pickPoints, '#ff4fa0', 0.95));
     this.group.add(goals(project), hoops(project), courtNet(project));
-    if (detail.fence) {
+    // В зале ограды по периметру нет: стены и перекрытие уже нарисованы.
+    if (detail.fence && !room) {
       const barrier = fence(project);
       if (barrier) this.group.add(barrier);
     }
@@ -353,6 +378,24 @@ function courtNet(project: Project): THREE.Group {
  * Решётчатая мачта: четыре пояса, кольца жёсткости и раскосы. Рисуется линиями — на ночном фоне
  * так читается силуэт, а не сплошная труба, и это стоит копейки по сравнению с сотнями цилиндров.
  */
+/** Точка на ближайшей стене пола зала: к ней идёт кронштейн. */
+function nearestWall(project: Project, x: number, y: number): [number, number] {
+  const { ground } = project;
+  const x0 = ground.cx - ground.l / 2;
+  const x1 = ground.cx + ground.l / 2;
+  const y0 = ground.cy - ground.w / 2;
+  const y1 = ground.cy + ground.w / 2;
+  const options: [number, number, number][] = [
+    [Math.min(x1, Math.max(x0, x)), y0, Math.abs(y - y0)],
+    [Math.min(x1, Math.max(x0, x)), y1, Math.abs(y1 - y)],
+    [x0, Math.min(y1, Math.max(y0, y)), Math.abs(x - x0)],
+    [x1, Math.min(y1, Math.max(y0, y)), Math.abs(x1 - x)],
+  ];
+  options.sort((a, b) => a[2] - b[2]);
+  const best = options[0]!;
+  return [best[0], best[1]];
+}
+
 function latticeMast(mast: { x: number; y: number; h: number }): THREE.LineSegments {
   const width = Math.min(2.2, Math.max(0.6, mast.h * 0.055));
   const half = width / 2;

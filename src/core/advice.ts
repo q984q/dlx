@@ -6,6 +6,7 @@ import { summarize } from './photometry';
 import { typeOf, type Project } from './project';
 import { mastIssues } from './rules';
 import { zoneOf } from './zones';
+import { hallOf } from './hall';
 
 /**
  * Рекомендации по проекту: что именно не сходится с нормой и что с этим делать.
@@ -85,6 +86,7 @@ export function wishHeight(project: Project, norm?: Norm): number {
 
 export function advice(project: Project, norm: Norm, results: Results, criteria: Criterion[]): Advice[] {
   const out: Advice[] = [];
+  const hall = hallOf(project) !== null;
   const fifa = norm.grid === 'fifa';
   const eh = fifa ? results.fifa.eh : results.main;
   const failed = (id: string) => criteria.find((c) => c.id === id)?.status === 'fail';
@@ -250,7 +252,8 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
   }
 
   // Засветка за границей участка: CIE 150, зону выбирает проектировщик в свойствах проекта.
-  const spill = results.spill;
+  // В зале засветки за участком нет: свет остаётся внутри помещения, проверять нечего.
+  const spill = hall ? undefined : results.spill;
   if (spill && spill.over) {
     const digits = spill.limit < 10 ? 1 : 0;
     out.push({
@@ -266,7 +269,8 @@ export function advice(project: Project, norm: Norm, results: Results, criteria:
   }
 
   // Правила расстановки опор: 5 м от поля, 25° от центра, не ниже 15 м.
-  const issues = mastIssues(project);
+  // В зале опор нет и правила про них не действуют.
+  const issues = hall ? [] : mastIssues(project);
   if (issues.length > 0) {
     const first = issues[0]!;
     out.push({

@@ -18,6 +18,7 @@ import { useMap } from '../plan/use-map';
 import { download, fileBase, projectTitle, setInfo, setNorm } from '../state/actions';
 import { sportOf } from '../core/sports';
 import { pitchKit, pitchMarks } from '../plan/pitch-marks';
+import { hallOf, mountName } from '../core/hall';
 import { useOutcome, useStore, type Outcome } from '../state/store';
 import { date, lamps, masts, num, short } from '../ui/format';
 import { Icon } from '../ui/Icon';
@@ -35,6 +36,7 @@ export default function ReportView() {
   const { ok, text } = verdict(criteria);
   const title = projectTitle(project, origin);
   const sport = sportOf(project);
+  const hall = hallOf(project);
   const along = project.pitch.l >= project.pitch.w;
   const kit = pitchKit(pitchMarks(along ? project.pitch.l : project.pitch.w, along ? project.pitch.w : project.pitch.l, sport.id), sport.id);
   const shadedPoints = results.shade ? Array.from(results.shade).filter((v) => v > 0.5).length : 0;
@@ -112,7 +114,20 @@ export default function ReportView() {
           <dl className="sheet-facts">
             <Fact label="Площадка" value={`${sport.name}: ${short(project.pitch.l)} × ${short(project.pitch.w)} м`} />
             <Fact label="Разметка" value={kit} />
-            <Fact label="Мачты" value={`${masts(project.masts.length)}, высота ${heights(project)} м`} />
+            {hall ? (
+              <Fact
+                label="Помещение"
+                value={
+                  `${hall.kind === 'dome' ? 'свод' : 'зал'}, ${short(hall.h, 1)} м до ${hall.kind === 'dome' ? 'конька' : 'потолка'}, ` +
+                  `${mountName(hall.mount).toLowerCase()}` +
+                  (hall.windows ? `, окна ${short(hall.windows.sill, 1)}–${short(hall.windows.top, 1)} м` : ', без окон')
+                }
+              />
+            ) : null}
+            <Fact
+              label={hall ? 'Точки установки' : 'Мачты'}
+              value={hall ? `${num(project.masts.length)} шт., высота ${heights(project)} м` : `${masts(project.masts.length)}, высота ${heights(project)} м`}
+            />
             <Fact label="Прожекторы" value={num(project.luminaires.length)} />
             <Fact label="Мощность" value={`${num(results.power / 1000, 1)} кВт`} />
             <Fact label="Световой поток" value={`${num(results.flux / 1e6, 2)} Млм`} />
@@ -128,7 +143,7 @@ export default function ReportView() {
                 }
               />
             ) : null}
-            {fence.enabled ? (
+            {fence.enabled && !hall ? (
               <Fact
                 label="Ограда"
                 value={`${short(fence.height, 1)} м, отступ ${short(fence.offset, 1)} м, ${fence.opaque ? 'глухой забор' : 'сетка'}, сторон: ${
@@ -137,10 +152,12 @@ export default function ReportView() {
               />
             ) : null}
             {shadedPoints > 0 ? <Fact label={shadedBy} value={`${num(shadedPoints)} точек`} /> : null}
-            <Fact
-              label="За участком"
-              value={`${num(results.spill.max, results.spill.limit < 10 ? 1 : 0)} лк, предел ${results.spill.zone} — ${num(results.spill.limit)} лк`}
-            />
+            {hall ? null : (
+              <Fact
+                label="За участком"
+                value={`${num(results.spill.max, results.spill.limit < 10 ? 1 : 0)} лк, предел ${results.spill.zone} — ${num(results.spill.limit)} лк`}
+              />
+            )}
           </dl>
           <TypesTable project={project} />
         </Block>
@@ -149,9 +166,11 @@ export default function ReportView() {
           <Glare results={results} norm={norm} />
         </Block>
 
-        <Block title="Засветка за пределами участка">
-          <SpillTable results={results} />
-        </Block>
+        {hall ? null : (
+          <Block title="Засветка за пределами участка">
+            <SpillTable results={results} />
+          </Block>
+        )}
 
         <Block title="Режимы и резервное освещение">
           <Modes project={project} results={results} norm={norm} />

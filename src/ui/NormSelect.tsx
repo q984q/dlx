@@ -28,7 +28,7 @@ export function NormSelect({ value, onChange, label, id, withCustom = true, spor
         <optgroup key={family} label={family}>
           {norms.map((n) => (
             <option key={n.id} value={n.id}>
-              {`${family}, ${n.name[0]!.toLowerCase()}${n.name.slice(1)} — ${num(n.eh.avg ?? 0)} лк`}
+              {`${family}, ${n.name[0]!.toLowerCase()}${n.name.slice(1)} — ${num(n.eh.avg ?? n.eh.min ?? 0)} лк${n.eh.avg ? '' : ' (наименьшая)'}`}
             </option>
           ))}
         </optgroup>

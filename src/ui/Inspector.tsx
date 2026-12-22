@@ -37,6 +37,8 @@ import {
   setHeightLocked,
   setEvZ,
   setFence,
+  setHall,
+  setHallOn,
   setCoords,
   setNorm,
   setSport,
@@ -59,6 +61,7 @@ import { lamps, masts, num, plural, short } from './format';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import { SportPicker } from './SportPicker';
+import { defaultWindows, hallOf, MIN_HALL, MOUNTS } from '../core/hall';
 import { STATUS_TEXT, tilesOf } from './Scoreboard';
 import { useCollapsed } from './sections';
 
@@ -138,6 +141,7 @@ function ProjectPanel({ project }: { project: Project }) {
   const { pitch } = project;
   const aiming = useStore((s) => s.aiming) !== null;
   const sport = sportOf(project);
+  const hall = hallOf(project);
   const notes = advice(project, norm, results, criteria);
   const wish = wishHeight(project, norm);
   const tallest = Math.max(...project.masts.map((m) => m.h));
@@ -210,6 +214,113 @@ function ProjectPanel({ project }: { project: Project }) {
           />
         </div>
         <p className="note">Какая доля света останется к концу срока между чистками. FIFA и УЕФА берут 0,9 для светодиодов.</p>
+        {hall ? (
+          <div className="hall-box">
+            <div className="fields">
+              <NumberField
+                label="Высота зала"
+                unit="м"
+                min={MIN_HALL}
+                max={40}
+                step={0.5}
+                value={hall.h}
+                onChange={(h) => setHall({ h })}
+              />
+              {hall.kind === 'dome' ? (
+                <NumberField
+                  label="Стена у свода"
+                  unit="м"
+                  min={0}
+                  max={Math.max(1, hall.h - 1)}
+                  step={0.5}
+                  value={hall.wall ?? 2}
+                  onChange={(wall) => setHall({ wall })}
+                />
+              ) : null}
+            </div>
+            <div className="chips" role="group" aria-label="Форма перекрытия">
+              <button aria-pressed={hall.kind === 'flat'} onClick={() => setHall({ kind: 'flat' })} title="Обычный зал: стены и плоский потолок">
+                Зал
+              </button>
+              <button aria-pressed={hall.kind === 'dome'} onClick={() => setHall({ kind: 'dome' })} title="Надувной свод: стена и круговой купол над площадкой">
+                Купол
+              </button>
+            </div>
+            <div className="chips" role="group" aria-label="Крепление прожекторов">
+              {MOUNTS.map((m) => (
+                <button key={m.id} aria-pressed={hall.mount === m.id} onClick={() => setHall({ mount: m.id })} title={m.hint}>
+                  {m.name}
+                </button>
+              ))}
+            </div>
+            <p className="note">
+              {hall.mount === 'mast'
+                ? 'Опоры стоят на полу: так делают высокие залы и арены.'
+                : hall.mount === 'wall'
+                  ? 'Кронштейны на стенах: обычная схема верхнебокового света для зала 8 м и ниже. Мачт нет.'
+                  : 'Подвесы к перекрытию: прожекторы висят рядами над площадкой, мачт нет.'}{' '}
+              Высота подвеса — {short(Math.max(3, hall.h - 1.5), 1)} м при зале {short(hall.h, 1)} м.
+            </p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!hall.windows}
+                onChange={(e) => setHall({ windows: e.currentTarget.checked ? defaultWindows() : undefined })}
+              />
+              <span>
+                В зале есть окна
+                <small>Ленты остекления видно в 3D и на плане: к ним не ставят прожекторы вплотную. Дневной свет расчёт не учитывает — проверяется только искусственное освещение.</small>
+              </span>
+            </label>
+            {hall.windows ? (
+              <>
+                <div className="chips" role="group" aria-label="Стены с окнами">
+                  {FENCE_SIDES.map((side) => (
+                    <button
+                      key={side.id}
+                      aria-pressed={hall.windows!.sides[side.id]}
+                      onClick={() =>
+                        setHall({
+                          windows: { ...hall.windows!, sides: { ...hall.windows!.sides, [side.id]: !hall.windows!.sides[side.id] } },
+                        })
+                      }
+                    >
+                      {side.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="fields">
+                  <NumberField
+                    label="Низ окна"
+                    unit="м"
+                    min={0}
+                    max={Math.max(1, hall.h - 1)}
+                    step={0.1}
+                    value={hall.windows.sill}
+                    onChange={(sill) => setHall({ windows: { ...hall.windows!, sill } })}
+                  />
+                  <NumberField
+                    label="Верх окна"
+                    unit="м"
+                    min={0.5}
+                    max={hall.h}
+                    step={0.1}
+                    value={hall.windows.top}
+                    onChange={(top) => setHall({ windows: { ...hall.windows!, top } })}
+                  />
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : (
+          <label className="check">
+            <input type="checkbox" checked={!!project.hall} onChange={(e) => setHallOn(e.currentTarget.checked)} />
+            <span>
+              Над площадкой есть здание: зал или купол
+              <small>Стены и перекрытие ограничат высоту подвеса, прожекторы можно ставить на стены и свод. Дневной свет не считается.</small>
+            </span>
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={!!project.heightLocked} onChange={(e) => setHeightLocked(e.currentTarget.checked)} />
           <span>
@@ -402,7 +513,7 @@ function NormPicker({ sport, value, onChange }: { sport: string; value: string; 
                 onClick={() => onChange(n.id)}
               >
                 <span className="norm-name">{n.name}</span>
-                {n.eh.avg ? <small>{num(n.eh.avg, 0)} лк</small> : null}
+                {n.eh.avg || n.eh.min ? <small>{num(n.eh.avg ?? n.eh.min ?? 0, 0)} лк</small> : null}
               </button>
             ))}
           </div>

@@ -6,6 +6,8 @@ import { readPhotometry } from '../core/ies';
 import { FIFA_GRID_ID } from '../core/lighting';
 import { aimPolicy, NORMS, normOf, suggestNorm, type Criterion } from '../core/norms';
 import { applySport } from '../core/sports';
+import { hallOf, makeHall, MOUNT_GAP } from '../core/hall';
+import type { Hall } from '../core/project';
 import type { Photometry } from '../core/photometry';
 import type { SpillZone } from '../core/spill';
 import { fenceOf, type Fence } from '../core/fence';
@@ -225,6 +227,31 @@ export const setToolsGroup = (groupId: string, on: boolean): void => {
 };
 
 /** Высота плоскостей вертикальной освещённости: 1 м по FIFA и EN 12193, 1,5 м — если так задано проектом. */
+/** Зал: высота, форма перекрытия, крепление прожекторов, окна. */
+export const setHall = (patch: Partial<Hall>): void =>
+  edit((p) => {
+    const base = hallOf(p) ?? makeHall(p.sport ?? 'futsal');
+    const hall: Hall = { ...base, ...patch };
+    // Прожекторы не должны оказаться выше перекрытия: подрезаем точки установки.
+    const masts = p.masts.map((m) => (m.h > hall.h - 0.4 ? { ...m, h: Math.max(3, Math.round((hall.h - MOUNT_GAP) * 10) / 10) } : m));
+    const luminaires = p.luminaires.map((l) => {
+      const m = masts.find((x) => x.id === l.mastId);
+      if (!m || l.pos[2] <= m.h + 0.001) return l;
+      return { ...l, pos: [l.pos[0], l.pos[1], m.h] as Vec3 };
+    });
+    return { ...p, hall, masts, luminaires };
+  });
+
+/** Включить зал у открытой площадки (или убрать его). */
+export const setHallOn = (on: boolean): void =>
+  edit((p) => {
+    if (!on) {
+      const { hall: _, ...rest } = p;
+      return rest;
+    }
+    return { ...p, hall: makeHall(p.sport ?? 'futsal') };
+  });
+
 export const setEvZ = (evZ: number): void => edit((p) => ({ ...p, evZ }));
 
 /** Зона окружения по CIE 150: по ней проверяется засветка за границей участка. */

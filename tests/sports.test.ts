@@ -54,10 +54,12 @@ describe('виды объектов', () => {
     expect(class2.ev).toBeUndefined();
   });
 
-  it('у футбола остаются свои пять семейств, у баскетбола — одно', () => {
+  it('у футбола свои пять семейств, у зала — EN 12193 и нормы РК', () => {
     expect(normFamilies('football').length).toBeGreaterThanOrEqual(5);
-    expect(normFamilies('basketball').map((f) => f.family)).toEqual(['EN 12193 · баскетбол, зал']);
-    expect(normsFor('basketball')).toHaveLength(3);
+    expect(normFamilies('basketball').map((f) => f.family)).toEqual(['EN 12193 · баскетбол, зал', 'СН РК / ВСН 1-73']);
+    expect(normsFor('basketball')).toHaveLength(4);
+    // У открытой площадки казахстанского класса нет: ВСН 1-73 говорит про залы.
+    expect(normFamilies('tennis').map((f) => f.family)).not.toContain('СН РК / ВСН 1-73');
     expect(normsFor(undefined)).toEqual(normsFor('football'));
   });
 

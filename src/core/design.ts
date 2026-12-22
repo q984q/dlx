@@ -4,6 +4,8 @@ import { check, type Norm } from './norms';
 import { gridPoints, luminaireFlux, newId, rectBounds, type CalcGrid, type Luminaire, type Mast, type Project, type Rect } from './project';
 import { defaultGrid, nameMasts } from './dlx';
 import { findSport, gridFor } from './sports';
+import { makeHall, mountHeight } from './hall';
+import type { Hall } from './project';
 import { summarize, type Photometry } from './photometry';
 import type { Vec3 } from './vec';
 
@@ -30,6 +32,27 @@ export function mastSpots(layout: Layout, l: number, w: number, offset: number):
 }
 
 const HEIGHTS = [10, 12, 14, 16, 18, 20, 22, 25, 28, 30, 32, 35, 40, 45, 50];
+
+/**
+ * Точки установки в зале: ряды подвесов над площадкой и по краям, без опор от пола.
+ *
+ * Схемы те же, что у открытого поля, но отступ берётся внутрь от бровки: подвес стоит
+ * над полом зала, а не на газоне вокруг. Угловые схемы для зала не годятся — там
+ * прожекторы уходят в стены, поэтому «4 по углам» превращается в «4 над углами площадки».
+ */
+export function hallSpots(layout: Layout, l: number, w: number, offset: number): [number, number][] {
+  const inset = Math.max(0.8, Math.min(offset, Math.min(l, w) * 0.12));
+  const x = l / 2 - inset;
+  const y = w / 2 - inset;
+  if (layout === 'corners') return [-1, 1].flatMap((sx) => [-1, 1].map((sy): [number, number] => [sx * x, sy * y]));
+  if (layout === 'mixed8') {
+    const corners = [-1, 1].flatMap((sx) => [-1, 1].map((sy): [number, number] => [sx * x, sy * y]));
+    const sides = [-1, 1].flatMap((sy) => [-1, 1].map((sx): [number, number] => [sx * x * 0.35, sy * y]));
+    return [...corners, ...sides];
+  }
+  const shares = { sides4: [-0.45, 0.45], sides6: [-0.62, 0, 0.62], sides8: [-0.7, -0.24, 0.24, 0.7] }[layout];
+  return [-1, 1].flatMap((sy) => shares.map((k): [number, number] => [k * x, sy * y]));
+}
 
 /**
  * Высота, при которой прожекторы видны из центра поля под углом около 28° к горизонту.
@@ -60,13 +83,18 @@ export interface DesignInput {
   perMast: number;
   normId: string;
   maintenance: number;
+  /** Зал, если проект создаётся в помещении: высота, форма, крепление. */
+  hall?: Hall;
 }
 
 export function createProject(input: DesignInput, library: Photometry[]): Project {
   const sport = findSport(input.sport);
   const pitch: Rect = { cx: 0, cy: 0, l: input.l, w: input.w };
-  const spots = mastSpots(input.layout, input.l, input.w, input.offset);
-  const masts: Mast[] = spots.map(([x, y]) => ({ id: newId('m'), name: '', x: cm(x), y: cm(y), h: input.height }));
+  // В зале точки установки — подвесы под сводом, а не мачты от пола: высота ограничена перекрытием.
+  const hall = input.hall ?? (sport.place === 'hall' ? makeHall(sport.id) : undefined);
+  const spots = hall ? hallSpots(input.layout, input.l, input.w, input.offset) : mastSpots(input.layout, input.l, input.w, input.offset);
+  const height = hall ? Math.min(input.height || 0, mountHeight(hall)) || mountHeight(hall) : input.height;
+  const masts: Mast[] = spots.map(([x, y]) => ({ id: newId('m'), name: '', x: cm(x), y: cm(y), h: cm(height) }));
   nameMasts(masts);
   const luminaires = masts.flatMap((m) => mastLuminaires(m, pitch, input.type.id, input.perMast));
   // Сетка расчёта — по виду: у залов своя плотность точек, у футбола остаётся стандартная.
@@ -74,7 +102,6 @@ export function createProject(input: DesignInput, library: Photometry[]): Projec
   const grid = { ...defaultGrid(pitch), nx: counts.nx, ny: counts.ny };
   const margin = Math.max(3, Math.min(8, input.w * 0.1));
   // В зале освещаемая территория — пол зала: площадка с зоной безопасности, а не участок.
-  const hall = sport.place === 'hall';
   const ground: Rect = hall
     ? { ...pitch, l: sport.ta?.l ?? input.l + 2, w: sport.ta?.w ?? input.w + 2 }
     : { ...pitch, l: input.l + margin * 2, w: input.w + margin * 2 };
@@ -88,6 +115,7 @@ export function createProject(input: DesignInput, library: Photometry[]): Projec
     types: [input.type, ...library.filter((t) => t.id !== input.type.id)],
     masts,
     luminaires,
+    hall,
     grids: [grid],
     gridId: grid.id,
     normId: input.normId,
@@ -140,11 +168,12 @@ export function estimateCount(
   height: number,
   maintenance: number,
   average: number,
+  hall = false,
 ): number {
   const pitch: Rect = { cx: 0, cy: 0, l, w };
   const grid: CalcGrid = { ...defaultGrid(pitch), nx: 11, ny: 7 };
   const points = gridPoints(grid);
-  const spots = mastSpots(layout, l, w, offset);
+  const spots = hall ? hallSpots(layout, l, w, offset) : mastSpots(layout, l, w, offset);
   let sum = 0;
   let samples = 0;
   for (const [x, y] of spots) {
@@ -180,7 +209,11 @@ export function* suggestDesign(
   const { layout, l, w, offset, height, maintenance } = input;
   const candidates = library
     .filter((t) => summarize(t).beam50[0] < 90)
-    .map((type) => ({ type, n: estimateCount(type, layout, l, w, offset, height, maintenance, norm.eh.avg ?? 200) }))
+    .map((type) => ({
+      type,
+      // Норма может задавать только наименьшую освещённость (ВСН 1-73): тогда целимся в среднюю по запасy 0,6.
+      n: estimateCount(type, layout, l, w, offset, height, maintenance, norm.eh.avg ?? Math.round((norm.eh.min ?? 200) / 0.6), !!input.hall),
+    }))
     .filter((c) => c.n <= 60);
   let best: (Suggestion & { score: number }) | null = null;
   for (let i = 0; i < candidates.length; i++) {

@@ -4,6 +4,7 @@ import { gridPoint, luminaireFlux, typeOf, type Luminaire, type Project } from '
 import { MAST_BAND } from '../core/rules';
 import { fenceOf, fenceSpans } from '../core/fence';
 import { standBands } from '../core/stands';
+import { hallOf } from '../core/hall';
 import { underlayBounds, underlayCorners, type Underlay } from '../core/underlay';
 import { DEG, frameFromAim } from '../core/vec';
 import type { Layers, Outcome } from '../state/store';
@@ -124,9 +125,12 @@ export function drawPlan(
   if (underlay?.visible) drawUnderlay(ctx, underlay, camera, width, height, theme);
   drawGround(ctx, project, map, style, theme, S, veiled);
   drawStands(ctx, project, style, theme, S);
-  drawFence(ctx, project, theme, S);
+  // В зале ограда по участку не нужна: её место занимают стены.
+  if (!hallOf(project)) drawFence(ctx, project, theme, S);
+  drawHall(ctx, project, theme, S);
   drawPitch(ctx, project, camera, theme, S, !style.layers.map, veiled);
-  if (style.zone) drawMastBand(ctx, project, style, theme, S);
+  // Полоса «опоры нельзя» нужна только там, где опоры вообще есть: в зале её нет.
+  if (style.zone && !hallOf(project)) drawMastBand(ctx, project, style, theme, S);
   if (style.layers.lines) drawContours(ctx, map, style, theme, S);
   if (style.layers.rays) drawRays(ctx, project, theme, S, style.text);
   if (style.layers.values && outcome) drawValues(ctx, outcome, map, camera, style, S);
@@ -298,6 +302,49 @@ function drawFence(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: P
     ctx.lineTo(x1, y1);
   }
   ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Зал: контур стен и ленты остекления. Стены не светотехника, но по ним видно габарит
+ * помещения, а по окнам — куда нельзя ставить прожекторы вплотную.
+ */
+function drawHall(ctx: CanvasRenderingContext2D, p: Project, theme: Theme, S: Project2) {
+  const hall = hallOf(p);
+  if (!hall) return;
+  const { ground } = p;
+  const x0 = ground.cx - ground.l / 2;
+  const x1 = ground.cx + ground.l / 2;
+  const y0 = ground.cy - ground.w / 2;
+  const y1 = ground.cy + ground.w / 2;
+  const [ax, ay] = S(x0, y0);
+  const [bx, by] = S(x1, y1);
+  ctx.save();
+  ctx.strokeStyle = theme.mastEdge;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  ctx.strokeStyle = theme.chalk;
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  if (hall.windows) {
+    const win = hall.windows;
+    ctx.strokeStyle = '#8fc6e8';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([9, 5]);
+    const band = (from: [number, number], to: [number, number]) => {
+      const [fx, fy] = S(from[0], from[1]);
+      const [tx, ty] = S(to[0], to[1]);
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+    };
+    if (win.sides.near) band([x0, y1], [x1, y1]);
+    if (win.sides.far) band([x0, y0], [x1, y0]);
+    if (win.sides.left) band([x0, y0], [x0, y1]);
+    if (win.sides.right) band([x1, y0], [x1, y1]);
+    ctx.setLineDash([]);
+  }
   ctx.restore();
 }
 
@@ -665,6 +712,8 @@ function drawPicked(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle,
 function drawMasts(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, theme: Theme, S: Project2) {
   // В сценах с сотнями опор подписи превращаются в кашу: тогда только точки.
   const labelled = style.labels && p.masts.length <= 24;
+  // В зале без мачт точки установки — подвесы: квадрат вместо круга.
+  const hung = hallOf(p) !== null && hallOf(p)!.mount !== 'mast';
   for (const m of p.masts) {
     const [x, y] = S(m.x, m.y);
     const active = style.mastId === m.id;
@@ -676,6 +725,20 @@ function drawMasts(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, 
       ctx.fill();
       continue;
     }
+    if (hung) {
+      const r = active || hover ? 7 : 6;
+      ctx.beginPath();
+      ctx.rect(x - r, y - r, r * 2, r * 2);
+      ctx.fillStyle = active ? theme.pick : theme.mast;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = hover && !active ? theme.pick : theme.mastEdge;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 1.8, 0, 7);
+      ctx.fillStyle = theme.mastEdge;
+      ctx.fill();
+    } else {
     ctx.beginPath();
     ctx.arc(x, y, active || hover ? 9 : 7.5, 0, 7);
     ctx.fillStyle = active ? theme.pick : theme.mast;
@@ -687,6 +750,7 @@ function drawMasts(ctx: CanvasRenderingContext2D, p: Project, style: PlanStyle, 
     ctx.arc(x, y, 2.4, 0, 7);
     ctx.fillStyle = theme.mastEdge;
     ctx.fill();
+    }
 
     // Подпись уходит от поля, чтобы не закрывать карту.
     const dx = m.x - p.pitch.cx;

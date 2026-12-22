@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { createProject, LAYOUTS, mastSpots, suggestDesign, suggestHeight, type DesignInput, type Layout } from '../core/design';
+import { createProject, hallSpots, LAYOUTS, mastSpots, suggestDesign, suggestHeight, type DesignInput, type Layout } from '../core/design';
+import { hallHeightFor, makeHall, MOUNTS, mountHeight } from '../core/hall';
+import type { Hall } from '../core/project';
 import { NORMS } from '../core/norms';
 import { defaultNormOf, findSport } from '../core/sports';
 import type { Photometry } from '../core/photometry';
@@ -34,6 +36,9 @@ export function NewProject() {
   const [layout, setLayout] = useState<Layout>('sides4');
   const [offset, setOffset] = useState(offsetFor(sport.pa.l, sport.place === 'hall'));
   const [height, setHeight] = useState<number | null>(null);
+  const [hallH, setHallH] = useState<number | null>(null);
+  const [hallKind, setHallKind] = useState<Hall['kind']>('flat');
+  const [mount, setMount] = useState<Hall['mount']>('ceiling');
   const [normId, setNormId] = useState('en-1');
   const [maintenance, setMaintenance] = useState(0.8);
   const [typeId, setTypeId] = useState(AUTO);
@@ -41,10 +46,16 @@ export function NewProject() {
   const [progress, setProgress] = useState<number | null>(null);
   const cancelled = useRef(false);
 
-  const h = height ?? suggestHeight(layout, size.l, size.w, offset);
-  const base = { ...size, sport: sportId, layout, offset, height: h, normId, maintenance };
-  const draft = useMemo(() => createProject({ ...base, name, type: LIBRARY[0]!, perMast: 1 }, []), [size, layout, offset, h]);
-  const elevation = Math.atan2(h, Math.min(...mastSpots(layout, size.l, size.w, offset).map(([x, y]) => (layout === 'corners' ? Math.hypot(x, y) : Math.abs(y))))) / DEG;
+  const inHall = sport.place === 'hall';
+  // В зале высота задаётся потолком, а прожекторы висят ниже него на подвесе.
+  const hall: Hall | undefined = inHall
+    ? { ...makeHall(sportId), h: hallH ?? hallHeightFor(sportId, 'hall'), kind: hallKind, mount }
+    : undefined;
+  const h = inHall && hall ? mountHeight(hall) : (height ?? suggestHeight(layout, size.l, size.w, offset));
+  const base = { ...size, sport: sportId, layout, offset, height: h, normId, maintenance, hall };
+  const draft = useMemo(() => createProject({ ...base, name, type: LIBRARY[0]!, perMast: 1 }, []), [size, layout, offset, h, hallH, hallKind, mount]);
+  const spots = hall ? hallSpots(layout, size.l, size.w, offset) : mastSpots(layout, size.l, size.w, offset);
+  const elevation = Math.atan2(h, Math.min(...spots.map(([x, y]) => (layout === 'corners' ? Math.hypot(x, y) : Math.abs(y))))) / DEG;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -138,7 +149,43 @@ export function NewProject() {
         </fieldset>
 
         <fieldset>
-          <legend>Мачты</legend>
+          <legend>{inHall ? 'Зал и точки установки' : 'Мачты'}</legend>
+          {inHall ? (
+            <>
+              <div className="chips" role="group" aria-label="Форма перекрытия">
+                <button type="button" aria-pressed={hallKind === 'flat'} onClick={() => setHallKind('flat')}>
+                  Зал
+                </button>
+                <button type="button" aria-pressed={hallKind === 'dome'} onClick={() => setHallKind('dome')}>
+                  Купол
+                </button>
+              </div>
+              <div className="chips" role="group" aria-label="Крепление прожекторов">
+                {MOUNTS.map((m) => (
+                  <button type="button" key={m.id} aria-pressed={mount === m.id} onClick={() => setMount(m.id)} title={m.hint}>
+                    {m.name}
+                  </button>
+                ))}
+              </div>
+              <div className="fields">
+                <NumberField
+                  label={hallKind === 'dome' ? 'Высота до конька' : 'Высота зала'}
+                  unit="м"
+                  min={4}
+                  max={40}
+                  step={0.5}
+                  value={hallH ?? hallHeightFor(sportId, 'hall')}
+                  onChange={setHallH}
+                  onClear={() => setHallH(null)}
+                />
+                <NumberField label="Отступ от площадки" unit="м" min={0.5} max={60} value={offset} onChange={setOffset} />
+              </div>
+              <p className="note">
+                Прожекторы висят на {num(h)} м: ниже перекрытия на 1,5 м. Схема — {LAYOUTS.find((o) => o.id === layout)?.name.toLowerCase()}, точки стоят над полом зала,
+                а не на газоне вокруг площадки. Дневной свет не считается: окна нужны, чтобы не ставить прожекторы вплотную к остеклению.
+              </p>
+            </>
+          ) : null}
           <div className="layouts">
             {LAYOUTS.map((o) => (
               <label key={o.id} className="layout">
@@ -148,14 +195,17 @@ export function NewProject() {
               </label>
             ))}
           </div>
-          <div className="fields">
-            <NumberField label="Отступ от площадки" unit="м" min={0.5} max={60} value={offset} onChange={setOffset} />
-            <NumberField label="Высота" unit="м" min={4} max={60} value={h} onChange={setHeight} onClear={() => setHeight(null)} />
-          </div>
-          <p className={`note${elevation < 24.5 ? ' is-warning' : ''}`}>
-            Из центра площадки прожекторы видны под углом {num(elevation)}° к горизонту.
-            {sport.place === 'hall'
-              ? ' В зале высоту ограничивают фермы: выше них прожекторы не повесить.'
+          {!inHall ? (
+            <div className="fields">
+              <NumberField label="Отступ от площадки" unit="м" min={0.5} max={60} value={offset} onChange={setOffset} />
+              <NumberField label="Высота" unit="м" min={4} max={60} value={h} onChange={setHeight} onClear={() => setHeight(null)} />
+            </div>
+          ) : null}
+          <p className={`note${!inHall && elevation < 24.5 ? ' is-warning' : ''}`}>
+            {inHall ? 'Из центра площадки прожекторы видны под углом ' : 'Из центра площадки прожекторы видны под углом '}
+            {num(elevation)}° к горизонту.
+            {inHall
+              ? ' В зале высоту ограничивают перекрытие и крепление: выше них прожекторы не повесить, зато и слепящее действие считается по GR.'
               : sport.id === 'football'
                 ? elevation < 24.5
                   ? ' УЕФА советует от 25°: ниже будет слепить.'

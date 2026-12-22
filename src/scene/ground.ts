@@ -155,7 +155,8 @@ function underlayKey(u: Underlay): string {
 /** Газон с полосами стрижки и белой разметкой. */
 function paintSurface(ground: Rect, pitch: Rect, sport = 'football', underlay?: Underlay): THREE.CanvasTexture {
   const place = findSport(sport).place;
-  const court = sport !== 'football' && sport !== 'futsal';
+  // Футзал играют в зале: пол зала, а не газон.
+  const court = place === 'hall' || (sport !== 'football' && sport !== 'futsal');
   const k = Math.min(16, 2048 / Math.max(ground.l, ground.w));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(ground.l * k);
