@@ -75,6 +75,12 @@ export default function ReportView() {
           <p className="sheet-note">
             Источник норм: {norm.source}. {norm.note ?? ''}
           </p>
+          {(project.evZ ?? 1) !== 1 && (
+            <p className="sheet-note">
+              Вертикальные плоскости посчитаны на {short(project.evZ ?? 1)} м над газоном — так задано в свойствах проекта; горизонталь
+              по-прежнему на 1 м.
+            </p>
+          )}
         </Block>
 
         <Block title="Рекомендации">
