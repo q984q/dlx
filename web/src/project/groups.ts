@@ -251,12 +251,15 @@ export function layoutGroup(project: Project, groupId: string, kind: LayoutKind,
   const clamp = (u: number, v: number): [number, number] => [u, v];
   const lums = [...group.lums];
   const n = lums.length;
+  // A group that stands on one mast is a bunch of lamps at a single point: a figure for it is made
+  // at the size of the mast head, not at the size of the pitch, or the row would fly 60 m away.
+  const bunch = group.lums.every((l) => Math.hypot(l.pos[0] - group.x, l.pos[1] - group.y) <= 2.5);
   const spots = new Map<number, [number, number]>();
 
   if (kind === 'line') {
     const along = opts.axis !== 'short';
     const size = along ? frame.length : frame.width;
-    const span = Math.min(size * 0.9, opts.step ? Math.abs(opts.step) * (n - 1) : size * 0.8);
+    const span = opts.step ? Math.abs(opts.step) * (n - 1) : bunch ? Math.max(1, 1.3 * (n - 1)) : size * 0.8;
     const gap = n > 1 ? span / (n - 1) : 0;
     // In the order they already stand along the line, so a row is never shuffled by a redraw.
     const ordered = [...lums].sort((a, b) => {
@@ -275,7 +278,7 @@ export function layoutGroup(project: Project, groupId: string, kind: LayoutKind,
     const radius =
       opts.radius && opts.radius > 0
         ? opts.radius
-        : Math.max(1, (aroundArea ? 0.6 * frame.length : 0.32 * Math.min(frame.length, frame.width)));
+        : Math.max(1, aroundArea ? 0.6 * frame.length : bunch ? 0.4 * Math.sqrt(n) : 0.32 * Math.min(frame.length, frame.width));
     const sweep = kind === 'circle' ? 360 : Math.max(1, Math.abs(opts.degrees ?? 180));
     // Start from the mean direction of the group so the ring does not spin between two layouts.
     const angles = lums.map((l) => {
@@ -297,7 +300,11 @@ export function layoutGroup(project: Project, groupId: string, kind: LayoutKind,
     const cols = Math.max(1, Math.min(n, Math.round(opts.cols || Math.ceil(Math.sqrt(n)))));
     const rows = Math.ceil(n / cols);
     const step =
-      opts.step && opts.step > 0 ? opts.step : Math.min((frame.length * 0.8) / cols, (frame.width * 0.8) / Math.max(1, rows));
+      opts.step && opts.step > 0
+        ? opts.step
+        : bunch
+          ? 1.3
+          : Math.min((frame.length * 0.8) / cols, (frame.width * 0.8) / Math.max(1, rows));
     const ordered = [...lums].sort((a, b) => {
       const [ua, va] = toLocal(a);
       const [ub, vb] = toLocal(b);

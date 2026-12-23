@@ -155,6 +155,20 @@ describe('laying a group out', () => {
     expect(spread).toBeGreaterThan(60);
   });
 
+  it('draws the figure of a bunch of lamps at the size of its mast, not of the pitch', () => {
+    const project = splitByMast(fourMasts());
+    const ring = layoutGroup(project, 'g1', 'circle');
+    const lums = ring.lums.filter((l) => l.group === 'g1');
+    const centre = { x: -60, y: -40 };
+    for (const l of lums) {
+      const r = Math.hypot(l.pos[0] - centre.x, l.pos[1] - centre.y);
+      expect(r).toBeLessThan(2);
+      expect(r).toBeGreaterThan(0.2);
+    }
+    // And the mast keeps its lamps: a ring on the head is still one mast.
+    expect(masts(ring)).toHaveLength(4);
+  });
+
   it('lays a ring around the lit area itself when asked', () => {
     const project = splitByCount(fourMasts(), 4);
     const area = project.field!;
