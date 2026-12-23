@@ -1,10 +1,11 @@
 import { Box, ChevronRight, Clock, FilePlus2, FileText, FolderOpen, Play, ShieldCheck, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { NewObjectDialog, type ObjectKind } from './NewObjectDialog';
 import { stats } from '../calc/illuminance';
 import { planeValues } from '../calc/planes';
 import { niceScale } from '../render/colormap';
-import { SPORTS } from '../calc/sports';
 import { demoProject } from '../project/demo';
+import type { Room } from '../model';
 import type { SavedProject } from '../project/library';
 import { buildTitle, VERSION } from '../version';
 import { Logo } from './Logo';
@@ -19,7 +20,7 @@ interface Props {
   onDesign: () => void;
   onOpen: () => void;
   onNew: (sportId: string) => void;
-  onRoom: () => void;
+  onRoom: (room?: Room) => void;
   /** A ready-made stadium, so that the first visit has something to look at. */
   onDemo: () => void;
   onExample: (name: string) => void;
@@ -36,7 +37,8 @@ export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, on
     const grid = demo.grids[0];
     return grid ? stats(planeValues(demo, grid)) : null;
   }, [demo]);
-  const [sport, setSport] = useState(SPORTS[0].id);
+  // Окно выбора: площадка или помещение. Обе кнопки открывают его на своей вкладке.
+  const [dialog, setDialog] = useState<ObjectKind | null>(null);
   return (
     <div className="welcome">
       <div className="welcome-scene" aria-hidden="true">
@@ -66,35 +68,25 @@ export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, on
           <Play size={14} /> Посмотреть пример: стадион 105 × 68
         </button>
 
-        <div className="start-row">
+        <div className="start-row three">
           <div className="start-option">
-            <button className="large" onClick={onOpen}>
-              <Upload size={17} /> Открыть проект
+            <button className="large" onClick={onOpen} title=".dlx из DIALux, .json этого приложения, IES/LDT, DXF">
+              <Upload size={17} /> Открыть
             </button>
-            <p className="hint">.dlx из DIALux, .json этого приложения, IES/LDT, DXF</p>
+            <p className="hint">.dlx, .json, IES/LDT</p>
           </div>
           <div className="start-option">
-            <button className="large" onClick={onRoom}>
-              <Box size={17} /> Новое помещение
+            <button className="large" onClick={() => setDialog('pitch')} title="Вид спорта, размер поля, разметка и инвентарь — в окне выбора">
+              <FilePlus2 size={17} /> Площадка
             </button>
-            <p className="hint">комната, зал, склад: стены, потолок, ряды светильников</p>
+            <p className="hint">футбол, волейбол, теннис…</p>
           </div>
-        </div>
-
-        <div className="new-object">
           <div className="start-option">
-            <select value={sport} onChange={(e) => setSport(e.target.value)} aria-label="Вид площадки">
-              {SPORTS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <p className="hint">пустое поле: мачты ставите сами</p>
+            <button className="large" onClick={() => setDialog('room')} title="Комната, зал, склад: стены, потолок, ряды светильников">
+              <Box size={17} /> Помещение
+            </button>
+            <p className="hint">офис, зал, склад…</p>
           </div>
-          <button className="large" onClick={() => onNew(sport)}>
-            <FilePlus2 size={17} /> Новая площадка
-          </button>
         </div>
 
         {library.length > 0 && (
@@ -145,6 +137,20 @@ export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, on
           Версия {VERSION}
         </p>
       </div>
+      {dialog && (
+        <NewObjectDialog
+          mode={dialog}
+          onClose={() => setDialog(null)}
+          onCreatePitch={(id) => {
+            setDialog(null);
+            onNew(id);
+          }}
+          onCreateRoom={(room) => {
+            setDialog(null);
+            onRoom(room);
+          }}
+        />
+      )}
     </div>
   );
 }

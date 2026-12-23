@@ -15,6 +15,8 @@ import { pitchFrame } from '../project/frame';
 import { short } from '../render/colormap';
 import { shellTopAt } from '../dlx/acis';
 import { standCorners } from '../render/drawPlan';
+import { markingOfSport } from '../render/markings';
+import { sportEquipment } from './equipment';
 import { type Land, glowTexture, grainTexture, labelSprite, paintGround, paintRoom, rampTexture, random, runOff, skyTexture } from './textures';
 import { LIGHT_FUNCTIONS, LIGHT_UNIFORMS, LightSet } from './lighting';
 import { isSurface, type SurfaceKind, surfaceOf } from './surfaces';
@@ -632,7 +634,10 @@ export class Stadium {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(rays, 3));
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.28 })));
     }
-    if (!project.room) group.add(goals(field, level));
+    // Инвентарь по виду спорта: ворота у футбола и гандбола, сетка у волейбола и тенниса, щиты у
+    // баскетбола, H-стойки у регби. Раньше здесь стояли футбольные ворота на любом объекте.
+    // Вид спорта важнее разметки по умолчанию: бассейн не должен получить ворота футбола.
+    if (!project.room) group.add(sportEquipment(markingOfSport(project.marking ?? project.sport), field, level));
     // The calculation planes are drawn even when there is only one: a click inside a plane picks
     // it, and what can be picked has to be seen. The plane the numbers are about is the bright one.
     group.add(planeFrames(project.grids, view.grid?.id));
@@ -1325,60 +1330,6 @@ function planeFrames(grids: Grid[], selected?: string): THREE.Group {
     sheet.position.set(g.center[0], g.center[1], g.center[2] + 0.07);
     group.add(sheet);
   }
-  return group;
-}
-
-/** Goals with nets and corner flags. */
-function goals(field: Area, level: number) {
-  const group = new THREE.Group();
-  const long = field.width >= field.height;
-  const [ax, ay] = long ? [field.ax, field.ay] : [field.ay, field.ax];
-  const length = Math.max(field.width, field.height);
-  const width = Math.min(field.width, field.height);
-  const full = length >= 60;
-  const [half, height, depth] = full ? [3.66, 2.44, 2] : [1.5, 2, 1];
-  const at = (u: number, v: number, z: number) =>
-    new THREE.Vector3(field.center[0] + ax[0] * u + ay[0] * v, field.center[1] + ax[1] * u + ay[1] * v, level + z);
-  const white = new THREE.MeshBasicMaterial({ color: '#e6ecf5' });
-  const post = (a: THREE.Vector3, b: THREE.Vector3, radius: number) => {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), 8), white);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    group.add(mesh);
-  };
-  const net: number[] = [];
-  const line = (a: THREE.Vector3, b: THREE.Vector3) => net.push(...a.toArray(), ...b.toArray());
-  for (const end of [-1, 1]) {
-    const front = (end * length) / 2;
-    const back = front + end * depth;
-    post(at(front, -half, 0), at(front, -half, height), 0.08);
-    post(at(front, half, 0), at(front, half, height), 0.08);
-    post(at(front, -half, height), at(front, half, height), 0.08);
-    for (let k = 0; k <= 16; k++) {
-      const v = -half + (k * 2 * half) / 16;
-      line(at(front, v, height), at(back, v, height * 0.75));
-      line(at(back, v, height * 0.75), at(back, v, 0));
-    }
-    for (let k = 0; k <= 5; k++) {
-      const z = (k * height * 0.75) / 5;
-      line(at(back, -half, z), at(back, half, z));
-      line(at(front, -half, (k * height) / 5), at(back, -half, z));
-      line(at(front, half, (k * height) / 5), at(back, half, z));
-    }
-  }
-  const flag = new THREE.MeshBasicMaterial({ color: '#ffd166', side: THREE.DoubleSide });
-  for (const u of [-1, 1]) {
-    for (const v of [-1, 1]) {
-      const corner = at((u * length) / 2, (v * width) / 2, 0);
-      const top = corner.clone().setZ(level + 1.5);
-      post(corner, top, 0.03);
-      const cloth = new THREE.BufferGeometry().setFromPoints([top, top.clone().setZ(level + 1.15), at((u * length) / 2 - u * 0.5, (v * width) / 2, 1.33)]);
-      group.add(new THREE.Mesh(cloth, flag));
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(net, 3));
-  group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#cfd8e8', transparent: true, opacity: 0.35 })));
   return group;
 }
 

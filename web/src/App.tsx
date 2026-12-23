@@ -985,7 +985,7 @@ export function App() {
           onDesign={() => setDesigner({})}
           onOpen={() => fileInput.current?.click()}
           onNew={startNew}
-          onRoom={() => startRoom()}
+          onRoom={(room) => startRoom(room)}
           onDemo={openDemo}
           onExample={openExample}
           library={library}
