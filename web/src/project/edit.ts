@@ -58,6 +58,16 @@ export function setMastType(project: Project, poleId: number, type: LumType): Pr
   return mapLums(project, (l) => (l.poleId === poleId ? { ...l, typeId: type.id, flux: type.flux, power: type.power, factor: 1 } : l));
 }
 
+/** The emergency share of one mast: 0 turns its lamps off in an emergency, undefined uses the project's. */
+export function setMastEmergency(project: Project, poleId: number, share: number | undefined): Project {
+  return mapLums(project, (l) => (l.poleId === poleId ? { ...l, emergency: share } : l));
+}
+
+/** The emergency share of the whole project; a lamp that has its own keeps it. */
+export function setEmergencyShare(project: Project, share: number): Project {
+  return { ...project, emergencyShare: Math.min(1, Math.max(0, share)) };
+}
+
 export function removeLum(project: Project, id: number): Project {
   return { ...project, lums: project.lums.filter((l) => l.id !== id) };
 }

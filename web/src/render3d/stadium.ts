@@ -363,6 +363,11 @@ export class Stadium {
         pole.rotation.x = Math.PI / 2;
         pole.position.set(mast.x, mast.y, level + (height + 0.3) / 2);
         group.add(pole);
+        // A footing on the ground: from above a mast reads as a base plate, not as a loose stroke.
+        const footing = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * thick, 0.72 * thick, 0.18, 14), body);
+        footing.rotation.x = Math.PI / 2;
+        footing.position.set(mast.x, mast.y, level + 0.09);
+        group.add(footing);
       }
 
       // All luminaires of a mast share one mounting point in the project; lay them out on a

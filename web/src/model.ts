@@ -33,6 +33,11 @@ export interface Luminaire {
   flux: number;
   power: number;
   factor: number;
+  /**
+   * Share of the flux this lamp keeps when the mains fail (0…1), see calc/emergency. Absent means
+   * the project-wide `emergencyShare` applies; 0 means the lamp stays dark in an emergency.
+   */
+  emergency?: number;
 }
 
 export interface Area {
@@ -203,4 +208,9 @@ export interface Project {
   hoursPerYear?: number;
   /** Price of a kilowatt-hour, for the yearly bill; the currency is the user's. */
   tariff?: number;
+  /**
+   * Share of the flux every lamp keeps in an emergency (0…1); 0 or absent means the project has no
+   * emergency lighting. A single lamp can override it with its own `emergency`.
+   */
+  emergencyShare?: number;
 }

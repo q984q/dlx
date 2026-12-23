@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Printer, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { beamAngle, efficacy, peakIntensity } from '../calc/beam';
 import { checkStandard, passes } from '../calc/check';
+import { emergencySurvey, emergencyVerdict, PANIC_LUX, ROUTE_LUX } from '../calc/emergency';
 import { energyOf, kwhText, usualHours } from '../calc/energy';
 import type { GlareSurvey } from '../calc/glare';
 import { stats as statsOf, type Stats } from '../calc/illuminance';
@@ -282,6 +283,7 @@ export default function Report({ project, results, standard, glare, unchanged, o
   );
   const ugr = useMemo(() => (project.room ? ugrSurvey(project, project.room) : null), [project]);
   const energy = energyOf(project, main.stats.avg, project.hoursPerYear ?? usualHours(project));
+  const emergency = useMemo(() => emergencySurvey(project), [project]);
   const judge = (std: Standard) =>
     checkStandard(std, { eh: main.stats, ev: std.ev ? ev : undefined, gr: glare?.max, ugr: ugr?.max });
   const classes = ['en3', 'en2', 'en1'].map((id) => standardById(id)!);
@@ -610,6 +612,14 @@ export default function Report({ project, results, standard, glare, unchanged, o
               {energy.perLux === null ? '' : ` (${fmt(energy.perLux, 1)} Вт/м² на 100 лк)`} — {kwhText(energy.kwh)} кВт·ч в год
               при {kwhText(energy.hours)} ч горения, {kwhText(energy.cost)} в год по тарифу {fmt(energy.tariff, 0)} за кВт·ч
               {energy.leni === null ? '' : `; LENI ${fmt(energy.leni, 1)} кВт·ч/м² за год (EN 15193, без датчиков)`}.
+              {emergency &&
+                ` Аварийное освещение при потоке ${Math.round(emergency.share * 100)} %: путь эвакуации ${fmt(
+                  emergency.route.min,
+                  1,
+                )} лк (норма ${ROUTE_LUX} лк), антипаника ${fmt(emergency.area.min, 1)} лк (норма ${fmt(
+                  PANIC_LUX,
+                  1,
+                )} лк) — ${emergency.ok ? 'выполняется' : emergencyVerdict(emergency).toLowerCase()}.`}
               {check &&
                 ` Значения сверены с расчётом DIALux, сохранённым в файле проекта: расхождение по средней освещённости — не более ${fmt(Math.max(0.1, check.avg), 1)} %, в отдельных точках — не более ${Math.max(1, Math.ceil(check.point))} лк.`}
             </p>

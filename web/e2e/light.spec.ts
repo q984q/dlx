@@ -31,5 +31,15 @@ test('a room gets a UGR figure, a UGR check and its yearly energy bill', async (
   const kwh = await energy.locator('.metric', { hasText: 'кВт·ч в год' }).locator('b').textContent();
   expect(Number((kwh ?? '').replace(/\s/g, ''))).toBeGreaterThan(0);
 
+  // Emergency lighting of EN 1838: the escape route and the anti-panic area appear with a share.
+  const emergency = page.locator('aside.left .card', { hasText: 'Аварийное освещение' });
+  const share = emergency.locator('.field', { hasText: 'Аварийный поток' }).locator('input');
+  await share.fill('10');
+  await share.press('Enter');
+  await expect(emergency.locator('.metric', { hasText: 'Путь, мин' })).toBeVisible();
+  await expect(emergency).toContainText('/ 1');
+  await expect(emergency).toContainText('/ 0,5');
+  await expect(emergency.locator('.result')).toContainText(/выполняется/);
+
   expect(errors).toEqual([]);
 });

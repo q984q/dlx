@@ -267,6 +267,8 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
 }
 
 .result { display: flex; align-items: center; gap: 7px; font-weight: 600; padding: 6px 9px; border-radius: 9px; }
+.metric b.ok { color: var(--ok); }
+.metric b.bad { color: var(--bad); }
 .result.ok { background: rgba(67, 214, 155, 0.12); color: var(--ok); }
 .result.bad { background: rgba(255, 114, 114, 0.12); color: var(--bad); }
 .checks li span small { display: block; font-size: 10.5px; opacity: 0.75; }

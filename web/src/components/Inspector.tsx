@@ -171,6 +171,16 @@ export function Inspector(props: Props) {
         <NumberField label="Y, м" value={mast.y} onCommit={(y) => apply((p) => edit.moveMast(p, mast.id, { y }))} />
         <NumberField label="Высота, м" value={mast.z} min={1} max={80} step={1} onCommit={(z) => apply((p) => edit.moveMast(p, mast.id, { z }))} />
         {typeSelect(common, (id) => type(id) && apply((p) => edit.setMastType(p, mast.id, type(id)!)))}
+        {!!project.emergencyShare && (
+          <label className="check" title="Светильники этой мачты не горят, когда пропадает питание">
+            <input
+              type="checkbox"
+              checked={mast.lums.every((l) => l.emergency === 0)}
+              onChange={(e) => apply((p) => edit.setMastEmergency(p, mast.id, e.target.checked ? 0 : undefined))}
+            />
+            <span>не горит в аварии</span>
+          </label>
+        )}
         <div className="row">
           <button onClick={() => apply((p) => edit.addLum(p, mast.id))}>
             <Plus size={15} /> {room ? 'светильник' : 'прожектор'}

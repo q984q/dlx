@@ -12,6 +12,7 @@ import { DEFAULT_STAND_FORM, formFrom, mastsInStands, standsFrom } from '../proj
 import { fmt, formatLux, plural, short } from '../render/colormap';
 import CourtCard from './CourtCard';
 import CustomNormFields from './CustomNormFields';
+import EmergencyCard from './EmergencyCard';
 import EnergyCard from './EnergyCard';
 import RoomCard from './RoomCard';
 import ShellCard from './ShellCard';
@@ -238,6 +239,7 @@ export function ProjectPanel(p: Props) {
       </section>
 
       <EnergyCard project={project} stats={stats} apply={p.apply} />
+      <EmergencyCard project={project} apply={p.apply} />
       <ShellCard project={project} apply={p.apply} />
       <CourtCard project={project} need={std?.eh ?? null} standard={std} apply={p.apply} />
 
