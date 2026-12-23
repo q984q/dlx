@@ -47,6 +47,7 @@ test('a plane is drawn on the plan, sized by numbers, measured and removed', asy
   await page.locator('.examples button').first().click();
   await expect(page.locator('.card', { hasText: 'ОСВЕЩЁННОСТЬ' }).first()).toBeVisible();
 
+  await page.getByRole('tab', { name: 'Шаблоны' }).click();
   const templates = page.locator('.card', { hasText: 'Готовые объекты' }).first();
   await templates.getByLabel('Объект').selectOption({ label: 'Баскетбольный зал 28 × 15' });
   await templates.getByRole('button', { name: 'Создать объект' }).click();

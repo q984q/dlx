@@ -18,6 +18,7 @@ test('a ready-made object arrives with its sizes, its norm and its surface textu
   await page.locator('.examples button').first().click();
   await expect(page.locator('.card', { hasText: 'ОСВЕЩЁННОСТЬ' }).first()).toBeVisible();
 
+  await page.getByRole('tab', { name: 'Шаблоны' }).click();
   const card = page.locator('.card', { hasText: 'Готовые объекты' }).first();
   await card.locator('select').first().selectOption({ label: 'Хоккейная площадка 60 × 30' });
   // The card reads its own sizes and level from the template before anything is created.

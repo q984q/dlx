@@ -21,6 +21,7 @@ test('every object carries its own underlay: a rink, a court, a pool — not alw
   await expect(page.locator('.card', { hasText: 'ОСВЕЩЁННОСТЬ' }).first()).toBeVisible();
 
   // A basketball hall comes with the underlay of basketball, and the panel says so.
+  await page.getByRole('tab', { name: 'Шаблоны' }).click();
   const card = page.locator('.card', { hasText: 'Готовые объекты' }).first();
   await card.getByLabel('Объект').selectOption({ label: 'Баскетбольный зал 28 × 15' });
   await card.getByRole('button', { name: 'Создать объект' }).click();
@@ -72,6 +73,7 @@ test('a football pitch keeps its own markings, an athletics stadium its lanes', 
   await marking.selectOption('athletics');
   await expect.poll(() => digest(page)).not.toBe(pitch);
 
+  await page.getByRole('tab', { name: 'Шаблоны' }).click();
   const card = page.locator('.card', { hasText: 'Готовые объекты' }).first();
   await card.getByLabel('Объект').selectOption({ label: 'Легкоатлетический стадион 400 м' });
   await card.getByRole('button', { name: 'Создать объект' }).click();

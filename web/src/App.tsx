@@ -1,4 +1,4 @@
-import { Box, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, CircleCheck, CircleX, Columns2, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -10,6 +10,7 @@ import { mainGrid, planeValues } from './calc/planes';
 import { shadowMap } from './calc/shadow';
 import { SPORTS, sportById } from './calc/sports';
 import { CUSTOM_ID, DEFAULT_CUSTOM, standardFor } from './calc/standards';
+import { checkStandard } from './calc/check';
 import { Inspector } from './components/Inspector';
 import { ModelCard } from './components/ModelCard';
 import { TemplateCard } from './components/TemplateCard';
@@ -46,11 +47,29 @@ import type { PlanScene } from './render/drawPlan';
 /** Where the editor keeps the project between reloads. */
 const AUTOSAVE = 'svet-pole:autosave';
 
+/**
+ * The working window: the plan and the 3D picture stand side by side by default, so that a mast is
+ * moved and the light is seen at once. A view on its own is one click away for a small screen.
+ */
 const PAGES = [
-  ['3d', '3D', Box],
+  ['both', 'План + 3D', Columns2],
   ['plan', 'План', MapIcon],
+  ['3d', '3D', Box],
   ['table', 'Таблица', Table2],
 ] as const;
+
+type Tab = (typeof PAGES)[number][0];
+
+/** The panel on the right: one card at a time, the one the work needs now. */
+const PANELS = [
+  ['lum', 'Мачты'],
+  ['groups', 'Группы'],
+  ['planes', 'Плоскости'],
+  ['templates', 'Шаблоны'],
+  ['models', '3D-модели'],
+] as const;
+
+type Panel = (typeof PANELS)[number][0];
 
 const View3D = lazy(() => import('./components/View3D'));
 const Report = lazy(() => import('./components/Report'));
@@ -108,7 +127,10 @@ export function App() {
   /** The group of luminaires the panel tunes, picked in its list or on the plan. */
   const [group, setGroup] = useState<string | undefined>();
   const [gridId, setGridId] = useState('');
-  const [tab, setTab] = useState<'plan' | '3d' | 'table'>('3d');
+  const [tab, setTab] = useState<Tab>('both');
+  /** How much of the working window the plan takes, %; the rest is the 3D picture. */
+  const [split, setSplit] = useState(55);
+  const [panel, setPanel] = useState<Panel>('lum');
   const [display, setDisplay] = useState<Display>({ heat: true, isolines: true, values: false, aims: false, shadows: false, labels: null, scaleMax: null });
   const [standardId, setStandardId] = useState('');
   const [custom, setCustom] = useState<CustomNorm>(DEFAULT_CUSTOM);
@@ -469,6 +491,24 @@ export function App() {
     return () => clearTimeout(timer);
   }, [project, reflectance, dragging]);
   const glare = glareState && glareState.of === project && glareState.reflectance === reflectance ? glareState.result : null;
+  /**
+   * The norm in one line, always above the sheet: the same checks as the panel's card, so a mast
+   * moved on the plan shows at once whether the fields still meet the class.
+   */
+  const summary = useMemo(() => {
+    const std = standardFor(standardId, custom);
+    if (!project || !std || !figures || !project.lums.length) return null;
+    const checks = checkStandard(std, { ...figures, gr: glare?.max });
+    if (!checks.length) return null;
+    const failed = checks.filter((c) => c.ok === false).length;
+    const waiting = checks.some((c) => c.ok === null);
+    return {
+      failed,
+      text: failed ? `Не выполняется: ${failed} из ${checks.length}` : waiting ? 'Считаю ослеплённость…' : 'Норма выполняется',
+      hint: `${std.name}: проверка по ${project.room ? 'рабочей плоскости' : 'основной площадке'}`,
+      items: checks.filter((c) => c.id !== 'gr').slice(0, 3),
+    };
+  }, [project, figures, standardId, custom, glare]);
 
   const originalGrid = original?.grids.find((g) => g.id === grid?.id);
   const scaleMax = display.scaleMax ?? niceScale(fine ? stats(fine.values).max : 100);
@@ -540,7 +580,7 @@ export function App() {
     setSelection({});
     setPlacing(false);
     setDisplay((d) => ({ ...d, scaleMax: null }));
-    setTab('3d');
+    setTab('both');
     exposure.current = 0;
     setLoadCount((n) => n + 1);
     setDesigner(null);
@@ -583,7 +623,7 @@ export function App() {
     const outdoor = project?.types.filter((t) => !t.id.startsWith('indoor-')) ?? [];
     const types = outdoor.length ? outdoor : TYPICAL.filter((t) => !t.id.startsWith('indoor-'));
     load({ ...edit.newProject(sport.length, sport.width, types), name: sport.name, sport: sport.id, marking: sport.id });
-    setTab('plan'); // an empty pitch is for placing masts
+    focusPlan(); // an empty pitch is for placing masts
   };
 
   const startRoomNow = (room = DEFAULT_ROOM) => {
@@ -593,7 +633,7 @@ export function App() {
     const indoor = TYPICAL.filter((t) => t.id.startsWith('indoor-'));
     const types = fromRoom.length ? fromRoom : project?.types.filter((t) => t.id.startsWith('indoor-')) ?? [];
     load(roomProject(room, types.length ? types : indoor));
-    setTab('plan');
+    focusPlan();
   };
 
   const startNew = (sportId = 'football') => guarded('Новая площадка', () => startNewNow(sportId));
@@ -602,7 +642,7 @@ export function App() {
   const createTemplate = (template: SiteTemplate, options: { behindStands?: boolean } = {}) =>
     guarded(`Создать «${template.name}»`, () => {
       load(buildTemplate(template, undefined, options));
-      setTab('plan');
+      focusPlan();
       const model = template.model;
       if (!model) return;
       void (async () => {
@@ -657,6 +697,27 @@ export function App() {
       }}
     />
   );
+  /** Brings the plan forward: in the working window it is already there, so nothing moves. */
+  const focusPlan = () => setTab((t) => (t === 'both' ? t : 'plan'));
+
+  /** Dragging the border between the plan and the 3D picture: the share is kept while the app runs. */
+  const startSplit = (event: React.PointerEvent<HTMLDivElement>) => {
+    const holder = event.currentTarget.parentElement;
+    if (!holder) return;
+    const rect = holder.getBoundingClientRect();
+    const move = (e: PointerEvent) => {
+      const share = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+      setSplit(Math.min(78, Math.max(22, share)));
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    event.preventDefault();
+  };
+
   const drop = {
     onDragOver: (e: React.DragEvent) => e.preventDefault(),
     onDrop: (e: React.DragEvent) => {
@@ -665,22 +726,6 @@ export function App() {
       guarded('Открыть файл', () => void openFileList(files));
     },
   };
-
-  if (report && project) {
-    return (
-      <Suspense fallback={<p className="muted pad">Готовлю отчёт…</p>}>
-        <Report
-          project={project}
-          results={reportResults}
-          standard={standardId}
-          glare={reportGlare}
-          unchanged={project === original}
-          onClose={() => setReport(false)}
-          onTitles={(titles) => apply((p) => ({ ...p, titles }))}
-        />
-      </Suspense>
-    );
-  }
 
   return (
     <div className="app" {...drop}>
@@ -903,6 +948,17 @@ export function App() {
                 ))}
               </div>
               <span className="catbar-grow" />
+              {summary && (
+                <div className={summary.failed ? 'sheet-summary bad' : 'sheet-summary'} title={summary.hint}>
+                  {summary.failed ? <CircleX size={14} /> : <CircleCheck size={14} />}
+                  <b>{summary.text}</b>
+                  {summary.items.map((c) => (
+                    <span key={c.id} className={c.ok === false ? 'miss' : undefined}>
+                      {c.label.replace(', лк', '')}: <b>{c.value}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
               <span className="catbar-label">Вид</span>
               <div className="segmented pages">
                 {PAGES.map(([id, label, Icon]) => (
@@ -939,7 +995,7 @@ export function App() {
                   onClick={() => {
                     setPlacing(true);
                     setDrawingPlane(false);
-                    setTab('plan');
+                    focusPlan();
                   }}
                   title={project?.room ? 'Поставить светильник на плане' : 'Поставить мачту на плане'}
                   aria-label={project?.room ? 'Светильник на плане' : 'Мачта на плане'}
@@ -951,7 +1007,7 @@ export function App() {
                   onClick={() => {
                     setDrawingPlane((v) => !v);
                     setPlacing(false);
-                    setTab('plan');
+                    focusPlan();
                   }}
                   title="Нарисовать плоскость: потяните мышью по плану от угла к углу"
                   aria-label="Плоскость на плане"
@@ -969,19 +1025,20 @@ export function App() {
                   <Maximize2 size={15} />
                 </button>
               </div>
-              <div className="desk" ref={stageRef}>
-              <div className="paper-hold">
-                <div
-                  className="paper"
-                  style={{
-                    width: Math.max(160, sheetBox.w - 24) * (zoom / 100),
-                    height: Math.max(160, sheetBox.h - 24) * (zoom / 100),
-                  }}
-                >
-              {tab === 'plan' && (
+              <div
+                className={tab === 'both' ? 'desk split' : 'desk'}
+                ref={stageRef}
+                style={tab === 'both' ? { gridTemplateColumns: `${split}% 7px minmax(0, 1fr)` } : undefined}
+              >
+                {(tab === 'plan' || tab === 'both') && (
+                  <div className="paper-hold">
+                    <div className={tab === 'both' ? 'paper fill' : 'paper'} style={tab === 'both' ? undefined : {
+                      width: Math.max(160, sheetBox.w - 24) * (zoom / 100),
+                      height: Math.max(160, sheetBox.h - 24) * (zoom / 100),
+                    }}>
                 <PlanView
                   scene={scene}
-                  fitKey={`${loadCount}`}
+                  fitKey={`${loadCount}:${tab === 'both' ? `both${Math.round(split / 5)}` : 'one'}`}
                   placing={placing}
                   drawing={drawingPlane}
                   onDrawPlane={(corners) => {
@@ -1004,7 +1061,11 @@ export function App() {
                   }
                   onSelectPlane={(id) => setGridId(id)}
                   onPlace={place}
-                  onSelect={(mast, lum) => setSelection({ mast, lum })}
+                  onSelect={(mast, lum) => {
+                    setSelection({ mast, lum });
+                    // The right panel follows the pick: what is selected is what is being tuned.
+                    setPanel('lum');
+                  }}
                   onDragStart={(kind) => {
                     checkpoint();
                     setDragging(kind);
@@ -1025,8 +1086,7 @@ export function App() {
                   }
                   probe={probe}
                 />
-              )}
-              {tab === 'plan' && !project.lums.length && !placing && (
+              {!project.lums.length && !placing && (
                 <div className="plan-empty">
                   <b>{project.room ? 'Пока ни одного светильника' : 'Пока ни одной мачты'}</b>
                   <p>
@@ -1044,7 +1104,26 @@ export function App() {
                   </div>
                 </div>
               )}
-              {tab === '3d' && (
+                    </div>
+                  </div>
+                )}
+                {tab === 'both' && (
+                  <div
+                    className="split-bar"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Граница плана и 3D"
+                    title="Потяните: шире план или шире 3D. Двойной щелчок — поровну"
+                    onPointerDown={startSplit}
+                    onDoubleClick={() => setSplit(55)}
+                  />
+                )}
+                {(tab === '3d' || tab === 'both') && (
+                  <div className="paper-hold">
+                    <div className={tab === 'both' ? 'paper fill' : 'paper'} style={tab === 'both' ? undefined : {
+                      width: Math.max(160, sheetBox.w - 24) * (zoom / 100),
+                      height: Math.max(160, sheetBox.h - 24) * (zoom / 100),
+                    }}>
                 <Suspense fallback={<p className="muted pad">Загрузка 3D…</p>}>
                   <View3D
                     key={loadCount}
@@ -1060,8 +1139,15 @@ export function App() {
                     stats={figures?.eh}
                   />
                 </Suspense>
-              )}
-              {tab === 'table' && grid && values && (
+                    </div>
+                  </div>
+                )}
+                {tab === 'table' && grid && values && (
+                  <div className="paper-hold">
+                    <div className="paper" style={{
+                      width: Math.max(160, sheetBox.w - 24) * (zoom / 100),
+                      height: Math.max(160, sheetBox.h - 24) * (zoom / 100),
+                    }}>
                 <div className="table-scroll">
                   <div className="table-top">
                     <p className="table-caption muted">
@@ -1076,22 +1162,48 @@ export function App() {
                   </div>
                   <ValuesTable grid={grid} values={values} scaleMax={scaleMax} reference={diff ? originalGrid?.saved : undefined} />
                 </div>
-              )}
-                </div>
-              </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
           <aside className="right">
-            <div className="side-head">
-              <h2>Свойства</h2>
+            <div className="right-tabs" role="tablist" aria-label="Панели справа">
+              {PANELS.map(([id, label]) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={panel === id}
+                  className={panel === id ? 'on' : ''}
+                  onClick={() => setPanel(id)}
+                  title={
+                    id === 'lum'
+                      ? project.room
+                        ? 'Новый светильник, список и данные выбранного'
+                        : 'Новая мачта, список мачт и прожектор'
+                      : id === 'groups'
+                        ? 'Группы светильников: разбить схему, разложить фигурой, навести лучи'
+                        : id === 'planes'
+                          ? 'Расчётные плоскости: где и на какой высоте считать'
+                          : id === 'templates'
+                            ? 'Готовые объекты: школьный стадион, зал, коробка'
+                            : '3D-модели: что уже загружено в браузер'
+                  }
+                >
+                  {id === 'lum' ? (project.room ? 'Светильники' : 'Мачты') : label}
+                </button>
+              ))}
             </div>
+            <div className="right-body">
+            {panel === 'lum' && (
             <Inspector
               project={project}
               selectedMast={selection.mast}
               selectedLum={selection.lum}
               onSelect={(mast, lum) => {
                 setSelection({ mast, lum });
+                setPanel('lum');
                 // Picking a mast also picks its group, so the panel is ready to tune that part.
                 if (mast !== undefined) setGroup(project?.lums.find((l) => l.poleId === mast)?.group);
               }}
@@ -1099,18 +1211,20 @@ export function App() {
               placing={placing}
               onPlacing={(v) => {
                 setPlacing(v);
-                if (v) setTab('plan');
+                if (v) focusPlan();
               }}
               newMast={newMast}
               onNewMast={setNewMast}
               onImport={() => fileInput.current?.click()}
             />
+            )}
+            {panel === 'planes' && (
             <PlaneCard
               project={project}
               selected={grid?.id}
               onSelect={(id) => {
                 setGridId(id);
-                setTab('plan');
+                focusPlan();
               }}
               apply={apply}
               results={results}
@@ -1119,13 +1233,25 @@ export function App() {
                 setDrawingPlane(v);
                 if (v) {
                   setPlacing(false);
-                  setTab('plan');
+                  focusPlan();
                 }
               }}
             />
-            <GroupCard project={project} selected={group} onSelect={setGroup} apply={apply} />
-            <TemplateCard project={project} apply={apply} onCreate={createTemplate} />
-            <ModelCard project={project} apply={apply} />
+            )}
+            {panel === 'groups' && (
+              <GroupCard
+                project={project}
+                selected={group}
+                onSelect={(id) => {
+                  setGroup(id);
+                  setPanel('groups');
+                }}
+                apply={apply}
+              />
+            )}
+            {panel === 'templates' && <TemplateCard project={project} apply={apply} onCreate={createTemplate} />}
+            {panel === 'models' && <ModelCard project={project} apply={apply} />}
+            </div>
           </aside>
         </main>
       )}
@@ -1144,7 +1270,7 @@ export function App() {
           <span className="muted">
             {project.room ? 'помещение' : 'площадка'} {project.lums.length ? `· ${project.lums.length} св.` : '· без светильников'}
           </span>
-          {tab === 'plan' && (
+          {(tab === 'plan' || tab === 'both') && (
             <span className="status-hint muted">
               колесо — масштаб · {project.room ? 'тяните светильники' : 'тяните мачты и прицелы'}
             </span>
@@ -1165,6 +1291,21 @@ export function App() {
             </button>
           </div>
         </footer>
+      )}
+      {report && project && (
+        <div className="report-overlay" role="dialog" aria-modal="true" aria-label="Отчёт">
+          <Suspense fallback={<p className="muted pad">Готовлю отчёт…</p>}>
+            <Report
+              project={project}
+              results={reportResults}
+              standard={standardId}
+              glare={reportGlare}
+              unchanged={project === original}
+              onClose={() => setReport(false)}
+              onTitles={(titles) => apply((p) => ({ ...p, titles }))}
+            />
+          </Suspense>
+        </div>
       )}
       {designer && (
         <Suspense fallback={null}>

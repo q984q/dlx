@@ -8,6 +8,7 @@ test('the scheme, the glare check and the mirroring are in the panel, not only i
   await page.locator('.examples button').first().click();
   await expect(page.locator('.card', { hasText: 'ОСВЕЩЁННОСТЬ' }).first()).toBeVisible();
 
+  await page.getByRole('tab', { name: 'Шаблоны' }).click();
   const card = page.locator('.card', { hasText: 'Готовые объекты' }).first();
   await card.locator('select').first().selectOption({ label: 'Поле 105 × 68, клубные матчи' });
   // The card names the arrangement the trade uses for a club ground, not just "masts".
@@ -25,6 +26,7 @@ test('the scheme, the glare check and the mirroring are in the panel, not only i
   await expect(card).toContainText('перед трибунами');
 
   // Mirroring: the whole installation, then a single mast's aims from its own card.
+  await page.getByRole('tab', { name: /Мачты|Светильники/ }).click();
   await expect(page.getByRole('button', { name: 'Все на другую боковую' })).toBeVisible();
   const before = await page.locator('.mast-row').count();
   expect(before).toBeGreaterThan(0);

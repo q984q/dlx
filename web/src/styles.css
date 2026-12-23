@@ -601,3 +601,59 @@ main.no-pane { grid-template-columns: minmax(0, 1fr) 284px; }
 /* Версия сборки: видно, какая именно версия открыта — на старте и в строке состояния. */
 .version { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .statusbar .version { flex: none; }
+
+/* Рабочее окно: план и 3D рядом, панель справа — одна карточка на вкладку. */
+.desk.split {
+  display: grid;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+.desk.split .paper-hold { min-width: 0; align-items: stretch; padding: 10px; }
+.desk.split .paper-hold + .paper-hold { padding-left: 0; }
+.desk.split .paper.fill { width: 100%; height: 100%; margin: 0; flex: 1; }
+.split-bar { position: relative; cursor: col-resize; touch-action: none; background: var(--line); }
+.split-bar::after { content: ''; position: absolute; inset: 0 -4px; }
+.split-bar:hover, .split-bar:focus-visible { background: var(--blue); outline: none; }
+
+.sheet-summary {
+  display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden;
+  font-size: 11.5px; color: var(--muted); white-space: nowrap;
+}
+.sheet-summary > svg { flex: none; color: var(--ok); }
+.sheet-summary.bad > svg { color: var(--bad); }
+.sheet-summary > b { color: var(--text); font-weight: 600; }
+.sheet-summary span.miss b, .sheet-summary span.miss { color: var(--bad); }
+
+.right-tabs {
+  position: sticky; top: 0; z-index: 3;
+  display: flex; flex-wrap: wrap; gap: 3px;
+  margin: -8px -8px 2px; padding: 4px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.right-tabs button {
+  padding: 4px 7px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 500;
+}
+.right-tabs button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.right-tabs button.on { background: var(--hover); color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
+.right-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* Отчёт открывается поверх рабочего окна, а не вместо него: проект остаётся на месте. */
+.report-overlay { position: fixed; inset: 0; z-index: 60; background: var(--workspace); overflow: hidden; }
+
+@media (max-width: 1180px) {
+  .sheet-summary span:nth-child(n + 4) { display: none; }
+}
+@media (max-width: 980px) {
+  .sheet-summary { display: none; }
+  .desk.split { display: flex; flex-direction: column; }
+  .desk.split .paper-hold { flex: 1 1 50%; padding: 8px; }
+  .desk.split .paper-hold + .paper-hold { padding-left: 8px; }
+  .split-bar { display: none; }
+}
+@media print {
+  .app > *:not(.report-overlay) { display: none !important; }
+  .report-overlay { position: static !important; overflow: visible !important; }
+}

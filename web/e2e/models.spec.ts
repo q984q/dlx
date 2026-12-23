@@ -54,6 +54,7 @@ test('a ready-made glTF model is loaded, placed and removed', async ({ page }) =
   await page.locator('.examples button').first().click();
   await expect(page.locator('.card', { hasText: 'ОСВЕЩЁННОСТЬ' }).first()).toBeVisible();
 
+  await page.getByRole('tab', { name: '3D-модели' }).click();
   const card = page.locator('.card', { hasText: '3D-модели' }).first();
   await card.locator('input[type=file]').setInputFiles({ name: 'test-triangle.glb', mimeType: 'model/gltf-binary', buffer: triangleGlb() });
 
@@ -83,6 +84,7 @@ test('a model from the shipped set lands on the site and its credit reaches the 
   await page.waitForLoadState('networkidle');
   await page.locator('.examples button').first().click();
 
+  await page.getByRole('tab', { name: '3D-модели' }).click();
   const card = page.locator('.card', { hasText: '3D-модели' }).first();
   await card.locator('.set-item', { hasText: 'Деревья, высокие' }).click();
   await expect(card.locator('.decor b')).toHaveText('Деревья, высокие');
