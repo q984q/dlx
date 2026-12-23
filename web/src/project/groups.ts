@@ -205,7 +205,8 @@ export function aimLums(project: Project, ids: number[], maxTilt = 90): Project 
       if (target) aim.set(l.id, target);
     });
   });
-  return aimAtTargets(project, aim, maxTilt);
+  // An aim set here is the program's: the next mast or a new lamp may cut the shares again.
+  return aimAtTargets({ ...project, lums: project.lums.map((l) => (own.has(l.id) ? { ...l, auto: true } : l)) }, aim, maxTilt);
 }
 
 /** Aims one group; without an argument, aims everything. */

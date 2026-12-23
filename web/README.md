@@ -13,7 +13,7 @@
 npm install
 npm run dev                      # разработка, http://localhost:5173
 npm run build && npm run preview # готовая сборка, http://localhost:4173
-npm test                         # 196 юнит-тестов в 28 файлах
+npm test                         # 200 юнит-тестов в 29 файлах
 npm run lint                     # правила кода (eslint)
 npm run e2e                      # 15 сценариев в настоящем браузере (Playwright)
 ```

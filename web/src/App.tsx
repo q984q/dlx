@@ -1057,6 +1057,7 @@ export function App() {
                     grLimit={standardFor(standardId, custom)?.gr ?? 50}
                     selectedMast={selection.mast}
                     selectedLum={selection.lum}
+                    stats={figures?.eh}
                   />
                 </Suspense>
               )}

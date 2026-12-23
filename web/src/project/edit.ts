@@ -33,7 +33,8 @@ const mapLums = (project: Project, fn: (l: Luminaire) => Luminaire): Project => 
 
 export function aimLum(project: Project, id: number, x: number, y: number): Project {
   const z = groundHeight(project);
-  return mapLums(project, (l) => (l.id === id ? { ...l, rot: aimAt(l.pos, l.rot, [x, y, z]) } : l));
+  // Aimed by hand: from now on the spread leaves this lamp alone.
+  return mapLums(project, (l) => (l.id === id ? { ...l, rot: aimAt(l.pos, l.rot, [x, y, z]), auto: false } : l));
 }
 
 /** Moves a mast, re-aiming its luminaires so that every aim point stays where it was. */
@@ -69,25 +70,27 @@ export function setEmergencyShare(project: Project, share: number): Project {
 }
 
 export function removeLum(project: Project, id: number): Project {
-  return { ...project, lums: project.lums.filter((l) => l.id !== id) };
+  // Fewer lamps on a mast means wider beams from the rest: the shares of the pitch are cut anew.
+  return reaimAuto({ ...project, lums: project.lums.filter((l) => l.id !== id) });
 }
 
 export function addLum(project: Project, poleId: number): Project {
   const mine = project.lums.filter((l) => l.poleId === poleId);
   const last = mine[mine.length - 1];
   if (!last) return project;
-  return { ...project, lums: [...project.lums, { ...last, id: nextId(project) }] };
+  return reaimAuto({ ...project, lums: [...project.lums, { ...last, id: nextId(project), auto: true }] });
 }
 
 export function removeMast(project: Project, poleId: number): Project {
-  return { ...project, lums: project.lums.filter((l) => l.poleId !== poleId) };
+  // The masts that stay take over the pitch the removed one used to light.
+  return reaimAuto({ ...project, lums: project.lums.filter((l) => l.poleId !== poleId) });
 }
 
 export function duplicateMast(project: Project, poleId: number): { project: Project; poleId: number } {
   const mine = project.lums.filter((l) => l.poleId === poleId);
   const pole = nextPole(project);
   let id = nextId(project);
-  const copies = mine.map((l): Luminaire => ({ ...l, id: id++, poleId: pole, pos: [l.pos[0] + 5, l.pos[1] + 5, l.pos[2]] }));
+  const copies = mine.map((l): Luminaire => ({ ...l, id: id++, poleId: pole, pos: [l.pos[0] + 5, l.pos[1] + 5, l.pos[2]], auto: false }));
   return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
 }
 
@@ -110,7 +113,7 @@ export function mirrorMast(project: Project, poleId: number, across: 'touchline'
       const rot = target ? aimAt(pos, l.rot, [...flip(target[0], target[1]), frame.ground]) : l.rot;
       // Mirroring also reverses the luminaire's turn about its own axis.
       const aim = orientationOf(rot);
-      return { ...l, id: id++, poleId: pole, pos, rot: rotationFrom({ ...aim, spin: -orientationOf(l.rot).spin }) };
+      return { ...l, id: id++, poleId: pole, pos, rot: rotationFrom({ ...aim, spin: -orientationOf(l.rot).spin }), auto: false };
     });
   return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
 }
@@ -189,8 +192,12 @@ export function addMast(project: Project, x: number, y: number, z: number, type:
     power: type.power,
     factor: 1,
   }));
-  const added = { ...project, lums: [...project.lums, ...lums] };
-  return { project: spreadAims(added, poleId), poleId };
+  // A new mast takes its share of the pitch, so every aim the program set earlier is cut again —
+  // otherwise the first mast keeps flooding the whole field and the light ends up in hot spots.
+  const added = { ...project, lums: [...project.lums, ...lums.map((l) => ({ ...l, auto: true }))] };
+  // The new mast takes its share, and the masts that were here before give way: without this the
+  // first mast keeps its whole-field spread and the scheme ends in hot spots.
+  return { project: reaimAuto(spreadAims(added, poleId)), poleId };
 }
 
 /** A mounting point of the scheme and how many luminaires hang on it. */
@@ -316,6 +323,33 @@ export function spreadAims(project: Project, poleId: number, maxTilt = 90): Proj
   mast.lums.forEach((l, k) => {
     if (targets[k]) map.set(l.id, targets[k]);
   });
+  // The aim written here is the program's, so it may be cut again when the scheme changes.
+  return aimAtTargets({ ...project, lums: project.lums.map((l) => (l.poleId === poleId ? { ...l, auto: true } : l)) }, map, maxTilt);
+}
+
+/**
+ * Cuts the pitch between the masts that stand now and re-aims every lamp the program aimed. A lamp
+ * the user aimed by hand keeps its point: `auto === false` is the mark of a deliberate aim.
+ */
+export function reaimAuto(project: Project, maxTilt = 90): Project {
+  const area: Area | undefined = project.field ?? project.grids[0];
+  const all = masts(project);
+  // One mast left takes the whole field back: the shares are cut between the points that stand now.
+  if (!area || !all.length) return project;
+  const targets = zoneTargets(
+    area,
+    all.map((m) => ({ x: m.x, y: m.y, count: m.lums.length })),
+    groundHeight(project),
+  );
+  const map = new Map<number, Vec3>();
+  all.forEach((m, k) => {
+    m.lums.forEach((l, j) => {
+      const target = targets[k]?.[j];
+      // Only what the program aimed itself: an imported scheme or a hand-aimed beam keeps its aim.
+      if (target && l.auto === true) map.set(l.id, target);
+    });
+  });
+  if (!map.size) return project;
   return aimAtTargets(project, map, maxTilt);
 }
 

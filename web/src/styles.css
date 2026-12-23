@@ -188,8 +188,11 @@ nav { display: flex; gap: 12px; align-items: center; padding: 7px 10px; border-b
 .glass { background: rgba(11, 17, 30, 0.74); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 11px; }
 .overlay.top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; pointer-events: none; }
 .overlay.top > * { pointer-events: auto; }
-.legend { position: absolute; left: 50%; bottom: 36px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.legend i { width: min(320px, 40vw); height: 10px; border-radius: 5px; }
+.legend { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 12px 7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.legend b { font-size: 11px; font-weight: 600; color: rgba(226, 233, 248, 0.85); }
+.legend-bar { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.legend i { display: block; width: min(320px, 40vw); height: 10px; border-radius: 5px; }
+.legend small { font-size: 10.5px; color: rgba(226, 233, 248, 0.6); }
 /* The person on the pitch: what he sees, in numbers. */
 .walk { position: absolute; left: 12px; bottom: 34px; width: 300px; padding: 10px 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; }
 .walk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -417,6 +420,7 @@ h4.sub { margin: 14px 0 6px; font-size: 11px; letter-spacing: 0.07em; text-trans
 .where-models ul { margin: 6px 0 0; padding-left: 16px; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .where-models a { color: var(--blue); }
 .view3d-note.models { top: auto; bottom: 56px; left: 50%; transform: translateX(-50%); max-width: 78%; text-align: center; }
+.view3d-note.empty { inset: auto; left: 50%; top: 56px; transform: translateX(-50%); padding: 6px 12px; border-radius: 9px; font-size: 12px; background: rgba(13, 19, 32, 0.82); border: 1px solid var(--line); }
 .model-set { margin-top: 8px; }
 .set-title { font-size: 11.5px; color: var(--muted); margin: 0; }
 .set-list { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 4px; }

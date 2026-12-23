@@ -1,5 +1,8 @@
 import { Box, ChevronRight, Clock, FilePlus2, FileText, FolderOpen, Play, ShieldCheck, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { stats } from '../calc/illuminance';
+import { planeValues } from '../calc/planes';
+import { niceScale } from '../render/colormap';
 import { SPORTS } from '../calc/sports';
 import { demoProject } from '../project/demo';
 import type { SavedProject } from '../project/library';
@@ -28,12 +31,23 @@ const size = (bytes: number) => (bytes > 1024 * 1024 ? `${Math.round(bytes / 102
 
 export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, onDemo, onExample, onOpenSaved, onForget }: Props) {
   const demo = useMemo(demoProject, []);
+  // The colour bar of the example ends where its own calculation ends, not on a made-up scale.
+  const demoStats = useMemo(() => {
+    const grid = demo.grids[0];
+    return grid ? stats(planeValues(demo, grid)) : null;
+  }, [demo]);
   const [sport, setSport] = useState(SPORTS[0].id);
   return (
     <div className="welcome">
       <div className="welcome-scene" aria-hidden="true">
         <Suspense fallback={null}>
-          <View3D project={demo} scaleMax={3000} aims={false} backdrop />
+          <View3D
+            project={demo}
+            scaleMax={niceScale(demoStats?.max ?? 3000)}
+            stats={demoStats ?? undefined}
+            aims={false}
+            backdrop
+          />
         </Suspense>
       </div>
       <div className="welcome-card">

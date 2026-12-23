@@ -167,10 +167,14 @@ const fragmentShader = /* glsl */ `
     if (surface.g > surface.r * 1.5) {
       surface *= 0.74 + 0.36 * texture2D(grain, vWorld / 9.0).r + 0.16 * texture2D(grain, vWorld / 70.0).g;
     }
-    // Camera-like response: night-sky fill plus the calculated light with a soft shoulder.
-    float e = lux * exposure;
-    vec3 lit = surface * (vec3(0.05, 0.07, 0.12) + vec3(1.0, 0.965, 0.91) * e * 1.55);
-    vec3 colour = lit * (1.0 + lit / 3.0) / (1.0 + lit);
+    // The eye, not a camera meter: brightness follows the fourth root of the illuminance, so a
+    // threefold brighter patch reads as about 1,6 times brighter and the dark corner stays visible.
+    // A linear response clips everything above the average to white and flattens the picture — that
+    // is why an evenly blown-out lawn said nothing about where the light is.
+    float e = pow(clamp(lux * exposure, 0.0, 12.0), 0.45);
+    vec3 lit = surface * (vec3(0.03, 0.045, 0.08) + vec3(1.0, 0.965, 0.91) * e * 1.35);
+    // A soft shoulder instead of a hard clip: the brightest spots keep their tone, not a white hole.
+    vec3 colour = lit / (1.0 + lit * 0.5);
     if (falseColour > 0.5) {
       vec2 d = vWorld - gridCentre;
       if (abs(dot(d, gridAx)) <= gridHalf.x && abs(dot(d, gridAy)) <= gridHalf.y) {

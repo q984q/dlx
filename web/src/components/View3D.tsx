@@ -26,6 +26,8 @@ interface Props {
   labels?: boolean;
   /** Glare rating the chosen norm allows; the person panel compares with it. */
   grLimit?: number;
+  /** Min, average and max of the calculation: the legend says what the colours mean. */
+  stats?: { min: number; avg: number; max: number };
 }
 
 /** Parsed models by key: a grandstand is loaded once and then copied for every corner of the site. */
@@ -82,13 +84,27 @@ const PRESETS: [CameraPreset, string][] = [
   ['top', 'Сверху'],
 ];
 
-export default function View3D({ project, grid, scaleMax, aims, selectedMast, selectedLum, exposure, backdrop, labels = true, grLimit = 50 }: Props) {
+export default function View3D({
+  project,
+  grid,
+  scaleMax,
+  aims,
+  selectedMast,
+  selectedLum,
+  exposure,
+  backdrop,
+  labels = true,
+  grLimit = 50,
+  stats,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
   const framed = useRef(false);
   /** Re-frames the chosen preset after a resize, until the user moves the camera. */
   const reframe = useRef<() => void>(() => {});
-  const [mode, setMode] = useState<StadiumView['mode']>('photo');
+  // The map of illuminance is the first thing to show: a night photo of a bright lawn says nothing
+  // about where it is darker and where lighter. The photo is one click away.
+  const [mode, setMode] = useState<StadiumView['mode']>('lux');
   const [beams, setBeams] = useState(true);
   const [rotate, setRotate] = useState(!!backdrop);
   const [preset, setPreset] = useState<CameraPreset>('overview');
@@ -503,8 +519,20 @@ export default function View3D({ project, grid, scaleMax, aims, selectedMast, se
         <>
           <div className="overlay top">
             <div className="segmented glass">
-              <button className={mode === 'photo' ? 'active' : ''} onClick={() => setMode('photo')}>Ночной вид</button>
-              <button className={mode === 'lux' ? 'active' : ''} onClick={() => setMode('lux')}>Псевдоцвета</button>
+              <button
+                className={mode === 'photo' ? 'active' : ''}
+                onClick={() => setMode('photo')}
+                title="Как это выглядит ночью: трава и лучи прожекторов"
+              >
+                Ночной вид
+              </button>
+              <button
+                className={mode === 'lux' ? 'active' : ''}
+                onClick={() => setMode('lux')}
+                title="Цвет показывает освещённость по расчёту: тёмно-синий — темно, красный и белый — ярко"
+              >
+                Карта, лк
+              </button>
             </div>
             <div className="segmented glass">
               {PRESETS.map(([id, label]) => (
@@ -538,10 +566,23 @@ export default function View3D({ project, grid, scaleMax, aims, selectedMast, se
           </div>
           {mode === 'lux' && (
             <div className="legend glass">
-              <span>0</span>
-              <i style={{ background: `linear-gradient(90deg, ${Array.from({ length: 11 }, (_, k) => color(k / 10)).join(',')})` }} />
-              <span>{formatLux(scaleMax)} лк</span>
+              <b>Освещённость по расчёту, лк</b>
+              <div className="legend-bar">
+                <span>0</span>
+                <i style={{ background: `linear-gradient(90deg, ${Array.from({ length: 11 }, (_, k) => color(k / 10)).join(',')})` }} />
+                <span>{formatLux(scaleMax)}</span>
+              </div>
+              {stats && (
+                <small>
+                  мин {formatLux(stats.min)} · средняя {formatLux(stats.avg)} · макс {formatLux(stats.max)}
+                </small>
+              )}
             </div>
+          )}
+          {!backdrop && !project.lums.length && mode === 'lux' && (
+            <p className="view3d-note empty">
+              Светильников пока нет: карта пустая. Поставьте мачту или нажмите «Подобрать освещение».
+            </p>
           )}
           {walking && person && (
             <div className="walk glass">

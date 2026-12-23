@@ -40,6 +40,12 @@ export interface Luminaire {
   emergency?: number;
   /** Id of the group this lamp belongs to (see `LumGroup`); absent means it stands on its own. */
   group?: string;
+  /**
+   * The aim was set by the program and may be recalculated when the scheme changes: a new mast takes
+   * its share of the pitch, so the old masts must give way. `false` means the user aimed this lamp by
+   * hand and nothing touches it.
+   */
+  auto?: boolean;
 }
 
 /** A named set of luminaires: a scheme is built and tuned group by group, not lamp by lamp. */
