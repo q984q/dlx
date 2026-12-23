@@ -16,7 +16,7 @@ import { STANDARDS, standardById } from '../calc/standards';
 import { addMast, newProject, spreadAims } from '../project/edit';
 import { GLARE_GOOD, elevationTo, glareVerdict, mastSpots, placeMasts, type BehindStand, type MastScheme } from './mounting';
 import { orientationOf } from '../calc/orientation';
-import { projectGlare } from '../calc/figures';
+import { lightFigures, projectGlare } from '../calc/figures';
 import { standsFrom, type StandsPreset } from '../project/stands';
 import { placeLuminaires, roomProject } from '../project/room';
 
@@ -219,19 +219,19 @@ export const TEMPLATES: SiteTemplate[] = [
   {
     id: 'tennis-23x11',
     marking: 'tennis',
-    name: 'Теннис, клубный корт 23,8 × 11',
+    name: 'Теннис, клубный корт 23,77 × 10,97',
     kind: 'pitch',
     sport: 'tennis',
     standard: 'en3-tennis',
-    length: 23.8,
-    width: 11,
+    length: 23.77,
+    width: 10.97,
     runoff: 3.66,
     surface: 'tartan',
     // The club scheme of ITF and of every installer's catalogue: four columns beside the long sides,
     // two floodlights each, 10 m high. A third floodlight per column is what a 300-lux court takes.
     masts: { height: 10, scheme: 'sides', count: 4, per: [2, 3] },
     lampW: 300,
-    rule: 'Корт 23,8 × 11 (пара) — ITF Rules of Tennis; забег 3,66 м по бокам и 6,4 м за задней линией; класс III — 200 лк',
+    rule: 'Корт 23,77 × 10,97 (пара) — ITF Rules of Tennis; забег 3,66 м по бокам и 6,4 м за задней линией; класс III — 200 лк',
     note: 'Клубная схема: 4 опоры по 2 прожектора, 8–12 м. Турнирам нужны шесть опор по 4 прожектора — см. шаблон «Теннис, турнирный корт».',
     practice:
       'Свет ставят вдоль длинных сторон и только вне площадки: над кортом и над зонами подачи шириной по 3 м приборов быть не должно (СП 440.1325800.2023, ITF Facilities Guide). Клубный корт — 4 опоры 8–12 м по 2 прожектора, турнирный — 6 опор по 4; ближе 3 м от боковой линии опору не ставят, иначе игрок в неё влетает.',
@@ -239,17 +239,17 @@ export const TEMPLATES: SiteTemplate[] = [
   {
     id: 'tennis-pro',
     marking: 'tennis',
-    name: 'Теннис, турнирный корт 23,8 × 11',
+    name: 'Теннис, турнирный корт 23,77 × 10,97',
     kind: 'pitch',
     sport: 'tennis',
     standard: 'en1-tennis',
-    length: 23.8,
-    width: 11,
+    length: 23.77,
+    width: 10.97,
     runoff: 3.66,
     surface: 'tartan',
     masts: { height: 12, scheme: 'sides', count: 6, per: [4, 4] },
     lampW: 300,
-    rule: 'Корт 23,8 × 11 — ITF; шесть опор 12 м по 4 прожектора — турнирная схема; класс I — 500 лк и U0 ≥ 0,7',
+    rule: 'Корт 23,77 × 10,97 — ITF; шесть опор 12 м по 4 прожектора — турнирная схема; класс I — 500 лк и U0 ≥ 0,7',
     note: 'Уровень класса I на открытом корте — 500 лк (в закрытом 750); для клубных матчей хватает 300 лк — есть норма «EN 12193, класс II — теннис».',
     practice:
       'Шесть опор по 4 прожектора — турнирная схема ITF: средняя пара светит на центральную зону и линию подачи, крайние — на задние. Так держится равномерность 0,7, которую требует класс I; с четырьмя опорами её на 500 лк не получить.',
@@ -604,6 +604,18 @@ const usualHallLamp = (types: LumType[]) => {
 /** Metres and luxes with a decimal comma, as they are written in Russian. */
 const num = (v: number) => String(v).replace('.', ',');
 
+const honest = new Map<string, number>();
+
+/** Равномерность проекта шаблона тем же движком, что и отчёт; считается один раз на шаблон. */
+function honestEven(t: SiteTemplate): number {
+  const hit = honest.get(t.id);
+  if (hit !== undefined) return hit;
+  const figures = lightFigures(buildTemplate(t), templateStandard(t));
+  const value = figures ? (figures.judged?.u0 ?? figures.eh.u0) : 0;
+  honest.set(t.id, value);
+  return value;
+}
+
 /** How the template looks in a list: sizes, class, masts, stands, and what keeps the light out of eyes. */
 export function templateSummary(t: SiteTemplate, options: BuildOptions = {}) {
   const std = templateStandard(t);
@@ -638,9 +650,9 @@ export function templateSummary(t: SiteTemplate, options: BuildOptions = {}) {
     /** Glare rating as calculated, against the class. */
     gr: { value: lamps.gr, limit: std.gr, ok: !std.gr || (lamps.gr ?? Infinity) <= std.gr },
     even: (() => {
-      const hall = t.kind === 'hall';
-      const lamps = hall ? templateHallLamps(t) : templateLamps(t, TEMPLATE_TYPES, options.behindStands);
-      const u = lamps.avg ? (lamps.min ?? 0) / lamps.avg : 0;
+      // Ровность карточки считается так же, как вердикт: по краевой сетке EN 12193 и растру 1 м (а в
+      // зале — по прямому свету). Иначе карточка обещала бы 0,43 там, где после открытия стоит 0,13.
+      const u = honestEven(t);
       return { value: u, need: u2, ok: !u2 || u >= u2 * 0.95 };
     })(),
   };

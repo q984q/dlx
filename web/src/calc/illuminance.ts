@@ -91,14 +91,31 @@ export function illuminanceFrom(s: Source, px: number, py: number, pz: number, n
   return (intensityTowards(s, wx / d, wy / d, wz / d) * cos) / d2;
 }
 
-/** Cell-centre points of a rectangle, row-major with x running fastest (DIALux's order). */
-export function gridPoints(area: Area, nx: number, ny: number, height = area.center[2]): Float64Array {
+/**
+ * Points of a rectangle, row-major with x running fastest (DIALux's order).
+ *
+ * The nodes sit on the edges of the rectangle, not in the middle of cells: EN 12193 §3.3 defines
+ * the measuring grid by its four corner points, so for a 105 m pitch and 21 nodes the step is
+ * 105/(21−1) = 5,25 m and the corners themselves are measured. Cell centres leave a 2,5 m strip
+ * along the touchlines unmeasured — that is where the darkest strip of a pitch is.
+ * With a single node along an axis the point goes to the centre.
+ */
+export function gridPoints(
+  area: Area,
+  nx: number,
+  ny: number,
+  height = area.center[2],
+  metric: 'nodes' | 'cells' = 'cells',
+): Float64Array {
   const out = new Float64Array(nx * ny * 3);
+  const edges = metric === 'nodes';
+  const du = edges ? (nx > 1 ? area.width / (nx - 1) : 0) : area.width / nx;
+  const dv = edges ? (ny > 1 ? area.height / (ny - 1) : 0) : area.height / ny;
   let o = 0;
   for (let j = 0; j < ny; j++) {
-    const v = -area.height / 2 + ((j + 0.5) * area.height) / ny;
+    const v = edges ? (ny > 1 ? -area.height / 2 + j * dv : 0) : -area.height / 2 + ((j + 0.5) * area.height) / ny;
     for (let i = 0; i < nx; i++) {
-      const u = -area.width / 2 + ((i + 0.5) * area.width) / nx;
+      const u = edges ? (nx > 1 ? -area.width / 2 + i * du : 0) : -area.width / 2 + ((i + 0.5) * area.width) / nx;
       out[o++] = area.center[0] + area.ax[0] * u + area.ay[0] * v;
       out[o++] = area.center[1] + area.ax[1] * u + area.ay[1] * v;
       out[o++] = height;

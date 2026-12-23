@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ROOM, roomIndex, roomLight, roomSurfaces } from '../src/calc/indoor';
+import { DEFAULT_ROOM, mountHeight, roomIndex, roomLight, roomSurfaces } from '../src/calc/indoor';
 import {
   ceilingArea,
   ceilingPatches,
@@ -101,13 +101,17 @@ describe('roofs of rooms', () => {
     const flat = placeLuminaires(roomProject(base, [type]), base, usualPlacement(base, type));
     const room = withRoof({ roof: { kind: 'gable', rise: 2, ridge: 'x' } });
     const lit = placeLuminaires(roomProject(room, [type]), room, usualPlacement(room, type));
-    // A taller room has a lower index: less of the light lands on the walls.
+    // A taller room has a lower index: less of the light lands on the walls. Without a mounting
+    // height the index follows the mean ceiling height.
     expect(roomIndex(room)).toBeLessThan(roomIndex(base));
     expect(roomIndex(room)).toBeCloseTo((96 / ((meanHeight(room) - room.plane) * 20)), 6);
+    // The luminaires hang 0,1 m below the ceiling, so the index the light is computed with is taken
+    // from their height above the working plane (audit, finding 5).
+    expect(roomIndex(base, mountHeight(flat, base))).toBeGreaterThan(roomIndex(base));
     const a = roomLight(flat, base)!;
     const b = roomLight(lit, room)!;
     // More ceiling, more wall area: the reflected part changes, and the index is written with it.
-    expect(b.roomIndex).toBeCloseTo(roomIndex(room), 6);
+    expect(b.roomIndex).toBeCloseTo(roomIndex(room, mountHeight(lit, room)), 6);
     expect(b.indirect).not.toBeCloseTo(a.indirect, 3);
   });
 

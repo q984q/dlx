@@ -24,8 +24,8 @@ export function planeNormal(field: Area, plane: Plane): Vec3 {
 }
 
 /** Sample points of a plane: the grid's own height, or 1.5 m above it for vertical planes. */
-export const planePoints = (grid: Grid, plane: Plane, nx = grid.nx, ny = grid.ny) =>
-  gridPoints(grid, nx, ny, grid.center[2] + (plane === 'h' ? 0 : EV_HEIGHT));
+export const planePoints = (grid: Grid, plane: Plane, nx = grid.nx, ny = grid.ny, metric = grid.metric) =>
+  gridPoints(grid, nx, ny, grid.center[2] + (plane === 'h' ? 0 : EV_HEIGHT), metric);
 
 type Evaluator = ReturnType<typeof createEvaluator>;
 /** One cached evaluator per grid, resolution and plane; replaced when the stands or buildings change. */
@@ -37,13 +37,32 @@ export function planeValues(project: Project, grid: Grid, plane: Plane = 'h', nx
   if (!mine) cache.set(grid, (mine = new Map()));
   const field = project.field ?? grid;
   const shadows = JSON.stringify([project.stands ?? [], project.buildings ?? [], field.center, field.width, field.height]);
-  const key = `${plane}:${nx}x${ny}`;
+  const metric = grid.metric;
+  const key = `${plane}:${nx}x${ny}:${metric ?? 'cells'}`;
   let entry = mine.get(key);
   if (!entry || entry.shadows !== shadows) {
-    const evaluate = createEvaluator(planePoints(grid, plane, nx, ny), planeNormal(field, plane), blockerFor(field, project.stands, project.buildings));
+    const evaluate = createEvaluator(planePoints(grid, plane, nx, ny, metric), planeNormal(field, plane), blockerFor(field, project.stands, project.buildings));
     mine.set(key, (entry = { shadows, evaluate }));
   }
   return entry.evaluate(project.lums, project.types, project.maintenance);
+}
+
+/**
+ * Step of the dense raster, m. The verdict on evenness is taken from it, not from the norm grid:
+ * between two nodes 5,25 m apart the light dips another 10 % (audit, finding 1), and a verdict
+ * that only looks at nodes calls such a pitch compliant.
+ */
+export const DENSE_STEP = 1;
+
+/**
+ * The dense sampling of the main grid, the same one the map shows. It is measured on the edges of
+ * the rectangle even when the norm grid is measured at cell centres: the verdict must not depend on
+ * where the nodes of the grid happen to sit.
+ */
+export function denseStats(project: Project, grid: Grid): Stats {
+  const nx = Math.max(2, Math.round(grid.width / DENSE_STEP) + 1);
+  const ny = Math.max(2, Math.round(grid.height / DENSE_STEP) + 1);
+  return stats(planeValues(project, { ...grid, metric: 'nodes' }, 'h', nx, ny));
 }
 
 export function verticalStats(project: Project, grid: Grid): Record<VerticalPlane, Stats> {

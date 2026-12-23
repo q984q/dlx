@@ -19,11 +19,21 @@ export const DEFAULT_ROOM: Room = {
   plane: 0.8,
 };
 
-/** i = A·B / (H·(A+B)) above the working plane — how much of the light lands on the walls. */
-export function roomIndex(room: Room): number {
-  // A pitched roof makes the room taller on average: the index follows the mean height.
-  const h = Math.max(0.5, meanHeight(room) - room.plane);
+/**
+ * i = A·B / (H·(A+B)) — how much of the light lands on the walls. H is the height of the luminaires
+ * above the working plane, not the height of the room: a fixture hanging 0,1 m below the ceiling of a
+ * 3,2 m room over a 0,9 m desk gives H = 2,3 m and i = 2,09, not 2,00 (audit, finding 5). A pitched
+ * roof makes the room taller on average, so the mean height is used when nothing is hung.
+ */
+export function roomIndex(room: Room, mount?: number): number {
+  const h = Math.max(0.5, (mount ?? meanHeight(room)) - room.plane);
   return (room.length * room.width) / (h * (room.length + room.width));
+}
+
+/** The height the luminaires are hung at: the highest one in the room, or the ceiling itself. */
+export function mountHeight(project: Project, room: Room): number {
+  const heights = project.lums.map((l) => l.pos[2]).filter((z) => Number.isFinite(z));
+  return heights.length ? Math.max(...heights) : meanHeight(room);
 }
 
 const sum = (a: Float64Array) => a.reduce((s, v) => s + v, 0);
@@ -205,7 +215,7 @@ export function roomLight(project: Project, room: Room): RoomLight | null {
     ceiling: areaOf('ceiling') ? ceilingFlux / areaOf('ceiling') : 0,
     walls: wallFlux / Math.max(1e-6, areaOf('walls')),
     utilization: floorFlux / Math.max(1e-6, flux),
-    roomIndex: roomIndex(room),
+    roomIndex: roomIndex(room, mountHeight(project, room)),
   };
 }
 

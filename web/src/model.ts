@@ -80,6 +80,12 @@ export interface Grid extends Area {
   nx: number;
   ny: number;
   /**
+   * Where the nodes of the grid sit. EN 12193 §3.3 defines a sports grid by its four corner points,
+   * so the pitch grid is measured on its edges (`nodes`); EN 12464-1 divides a room into rectangles
+   * and measures their centres, and DIALux saves its own grids the same way (`cells`, the default).
+   */
+  metric?: 'nodes' | 'cells';
+  /**
    * The underlay of this plane: which game is drawn on it (see `render/markings`). Absent means
    * «as the object»: the plane carries the markings of the site. A hall can hold a volleyball court
    * on one plane and the handball lines of the whole floor on another, and each says so.

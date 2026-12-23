@@ -111,11 +111,13 @@ describe('sports objects', () => {
       expect(sport.lx[1]).toBeLessThan(sport.lx[2]);
     }
     const tennis = sportById('tennis')!;
-    expect(tennis.length).toBeCloseTo(23.8, 1);
+    // ITF: 23,77 × 10,97 м — the court is written with its centimetres, not rounded to 23,8 × 11.
+    expect(tennis.length).toBeCloseTo(23.77, 2);
+    expect(tennis.width).toBeCloseTo(10.97, 2);
     // A pitch is built from the sport, not from a fixed 105 × 68.
     const pitch = newProject(tennis.length, tennis.width, []);
-    expect(pitch.field!.width).toBeCloseTo(23.8, 6);
-    expect(pitch.field!.height).toBeCloseTo(11, 6);
+    expect(pitch.field!.width).toBeCloseTo(23.77, 6);
+    expect(pitch.field!.height).toBeCloseTo(10.97, 6);
     expect(roomArea(room).name).toBe('Помещение');
     expect(roomGrid(room).nx).toBeGreaterThan(4);
   });

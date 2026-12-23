@@ -1,8 +1,9 @@
 import { Grid2x2, Lightbulb, Rows3, Trash2 } from 'lucide-react';
 import { useMemo } from 'react';
+import type { Figures } from '../calc/check';
 import { ROOM_STANDARDS, standardById } from '../calc/standards';
 import { TYPICAL } from '../design/library';
-import { roomIndex, roomLight } from '../calc/indoor';
+import { mountHeight, roomIndex, roomLight } from '../calc/indoor';
 import { meanHeight, riseForAngle, roofAngle, ROOFS, roofHeightAt, roofIsFlat, roofLabel, roofOf } from '../calc/roof';
 import { ugrSurvey } from '../calc/ugr';
 import { fmt, formatLux } from '../render/colormap';
@@ -20,6 +21,8 @@ interface Props {
   need?: { avg: number } | null;
   /** The norm the project is checked against, for the hint about room norms. */
   standard: string;
+  /** Расчётные показатели: по прямому свету проверяется равномерность, с отражённым — справочно. */
+  figures?: Omit<Figures, 'gr'> | null;
   apply: (fn: (p: Project) => Project) => void;
 }
 
@@ -29,7 +32,7 @@ function slopeStart(kind: RoofKind): number {
 }
 
 /** Room dimensions, surfaces and the rows of luminaires hung from its ceiling. */
-export default function RoomCard({ project, standard, filled, need, apply }: Props) {
+export default function RoomCard({ project, standard, filled, need, figures, apply }: Props) {
   const room = project.room;
   const light = useMemo(() => (room ? roomLight(project, room) : null), [project, room]);
   const ugr = useMemo(() => (room ? ugrSurvey(project, room) : null), [project, room]);
@@ -163,7 +166,7 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
         <NumberField label="ρ пола, %" value={room.floor * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ floor: v / 100 })} />
         <div className="metric">
           <span>Индекс помещения</span>
-          <b>{fmt(roomIndex(room), 2)}</b>
+          <b>{fmt(roomIndex(room, mountHeight(project, room)), 2)}</b>
         </div>
         {pitched && (
           <div className="metric" title="Средняя высота потолка: по ней считаются индекс и объём">
@@ -176,6 +179,14 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
         <p className="muted small">
           Норма выбирается ниже, в «Проверке по норме»; для помещения подойдут «Помещения: …» —
           они стоят первыми в списке.
+        </p>
+      )}
+
+      {figures?.judged?.basis === 'direct' && figures.direct && (
+        <p className="muted small">
+          Равномерность U0 <b className="strong">{fmt(figures.judged.u0, 2)}</b> — по прямому свету, по ней и вердикт
+          нормы; {fmt(figures.eh.u0, 2)} — с отражённым (справочно). Отражённая добавка одна на все точки, поэтому она
+          поднимает Eмин и завышает равномерность: проверять по ней нельзя.
         </p>
       )}
 

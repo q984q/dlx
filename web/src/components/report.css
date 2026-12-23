@@ -135,6 +135,11 @@
 .stamp > *:last-child { border-bottom: 0; }
 .sheet.formal > footer { padding-right: 76mm; }
 
+/* Цена печатается с разрядами; поле правки появляется по нажатию */
+.sheet .price-shown { font: inherit; color: inherit; text-align: right; width: 100%; border: 0; background: none; padding: 0; cursor: text; }
+.sheet .price-shown:hover { border-bottom: 0.2mm dashed #c3cad6; }
+/* Where a figure comes from, when it is not the plain grid: «по растру 1 м», «по прямому свету» */
+.sheet table.data small.basis { display: block; font-size: 0.82em; color: #5b6472; font-weight: 400; }
 /* Editable prices in the estimate: they print as plain numbers */
 .sheet input.price { width: 20mm; padding: 0.3mm 0; border: 0; background: none; text-align: right; font: inherit; color: inherit; border-bottom: 0.2mm dashed #c3cad6; }
 .sheet table.spec.estimate td:first-child { text-align: left; font-weight: 500; color: #26303f; }

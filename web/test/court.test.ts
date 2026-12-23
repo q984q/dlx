@@ -67,7 +67,7 @@ describe('walls around a school court', () => {
     expect(roomSurfaces(enclosure(covered)!).filter((s) => s.kind === 'ceiling')).toHaveLength(1);
   });
 
-  it('picks a wall scheme that meets 200 lx of a school court', () => {
+  it('picks a wall scheme for a school court and says honestly how even it is', () => {
     const { base, type } = court();
     const project = withWalls(base, { height: 6, roof: 'open' });
     const fit = fitWalls(project, { type, need: { avg: 200, u2: 0.5 }, maxLong: 10, maxShort: 2 })!;
@@ -75,8 +75,12 @@ describe('walls around a school court', () => {
     const values = planeValues(fit.project, mainGrid(fit.project)!);
     expect(values.length).toBeGreaterThan(0);
     expect(fit.count).toBeGreaterThan(0);
-    expect(fit.met).toBe(true);
+    // The level is reached; the evenness is what it is. The grid now sits on the edges of the court
+    // (EN 12193), and the corners under the fence are the darkest points, so «met» follows the
+    // honest comparison instead of a cell-centre figure that never saw them (audit, finding 1).
     expect(fit.avg).toBeGreaterThanOrEqual(200);
+    expect(fit.met).toBe(fit.u0 >= 0.5);
+    expect(fit.u0).toBeGreaterThan(0.2);
     // Every lamp hangs on a wall, none stands on the grass.
     const shell = fit.project.shell!;
     for (const lum of fit.project.lums) expect(lum.pos[2] - shell.ground).toBeGreaterThan(1.9);

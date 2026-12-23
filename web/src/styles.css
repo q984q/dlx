@@ -257,9 +257,13 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
 /* A start screen reads top-down: a big button, a hint under it, then the quieter ways in. */
 .start-option { display: flex; flex-direction: column; gap: 4px; }
 .start-option .hint { position: static; transform: none; padding: 0; background: none; color: var(--muted); font-size: 11.5px; font-weight: 400; white-space: normal; line-height: 1.35; }
-.start-option select { width: 100%; }
+.start-option select { width: 100%; height: 38px; padding: 0 9px; }
 .start-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.new-object { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; }
+/* The select and the button sit on one line and are the same height: a 46 px select next to a 38 px
+   button, and a label that wrapped into a vertical column, was what the audit saw on the start card. */
+.new-object { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.new-object .start-option { min-width: 0; }
+.new-object button { white-space: nowrap; }
 .welcome-card button.large { width: 100%; justify-content: center; padding: 10px 12px; font-size: 13.5px; }
 .welcome-card button.link.start-demo { align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 0; background: none; border: 0; color: var(--accent); font-size: 12.5px; }
 .welcome-card button.link.start-demo:hover { text-decoration: underline; }
@@ -379,9 +383,7 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; align-items: center; }
 .grid-2 .metric { grid-column: span 2; }
 h4.sub { margin: 14px 0 6px; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-.new-object { display: flex; gap: 8px; margin-top: 8px; }
-.new-object select { flex: 1 1 auto; min-width: 0; }
-.new-object button { flex: 0 0 auto; white-space: nowrap; }
+.new-object { margin-top: 8px; }
 .advice { margin: 6px 0 0; padding: 7px 9px; border-radius: 8px; background: rgba(255, 209, 102, 0.12); color: var(--warn, #ffd166); font-size: 11.5px; line-height: 1.45; }
 .grid-2 .field { gap: 6px; min-width: 0; }
 .grid-2 .field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

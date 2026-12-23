@@ -3,6 +3,7 @@ import { ArrowLeft, Download, ListChecks, Minus, Plus, Printer, TriangleAlert } 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { beamAngle, efficacy, peakIntensity } from '../calc/beam';
 import { checkStandard, passes } from '../calc/check';
+import { lightFigures } from '../calc/figures';
 import { emergencySurvey, emergencyVerdict, PANIC_LUX, ROUTE_LUX } from '../calc/emergency';
 import { energyOf, kwhText, usualHours } from '../calc/energy';
 import type { GlareSurvey } from '../calc/glare';
@@ -25,7 +26,7 @@ import { renderStills, standIsBlocked } from '../render3d/stadium';
 import { DEFAULT_PRICES, estimate as estimateOf, estimateCsv, type EstimateItem, type PriceKey } from '../report/estimate';
 import { downloadCsv, mountingCsv, mountingRows } from '../report/mounting';
 import { powerDesign } from '../report/power';
-import { controlPoints, protocolCsv, protocolSummary } from '../report/protocol';
+import { controlPoints, protocolCsv, protocolSummary, rasterDarkest } from '../report/protocol';
 import { Logo } from './Logo';
 import { PolarDiagram } from './PolarDiagram';
 import { ValuesTable } from './ValuesTable';
@@ -328,7 +329,17 @@ export default function Report({ project, results, standard, glare, unchanged, o
     const mainId = mainGrid(project)?.id;
     const grid = project.grids.find((g) => g.id === mainId) ?? project.grids[0];
     const result = results.find((r) => r.id === grid?.id) ?? results[0];
-    return grid && result ? { grid, points: controlPoints(grid, result.values), summary: protocolSummary(result.values) } : null;
+    if (!grid || !result) return null;
+    // Контрольные точки ставятся туда, где норма велит мерить, а «самая тёмная точка» берётся из
+    // растра: сетка может перешагнуть тёмную полосу, и тогда акт доказывал бы не то.
+    const raster = result.scene.raster;
+    const darkest = raster ? rasterDarkest(grid, raster.nx, raster.ny, raster.values) : undefined;
+    return {
+      grid,
+      points: controlPoints(grid, result.values, darkest),
+      summary: protocolSummary(result.values, darkest?.lux),
+      darkest,
+    };
   }, [project, results]);
 
   const masts = useMemo(() => mastsOf(project), [project]);
@@ -369,7 +380,13 @@ export default function Report({ project, results, standard, glare, unchanged, o
   const heights = [...new Set(masts.map((m) => short(m.z - ground)))];
   const types = project.types.filter((t) => project.lums.some((l) => l.typeId === t.id));
   const countOf = (typeId: string) => project.lums.filter((l) => l.typeId === typeId).length;
-  const date = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+  // «22 декабря 2026 г.» плюс точка давали «г..» — год пишется без сокращения, точка ставится одна.
+  const date = (() => {
+    const now = new Date();
+    const day = now.getDate();
+    const month = now.toLocaleDateString('ru-RU', { month: 'long' });
+    return `${day} ${month} ${now.getFullYear()}`;
+  })();
 
   const chosen = standardFor(standard, project.custom);
   const ev = useMemo(
@@ -379,8 +396,24 @@ export default function Report({ project, results, standard, glare, unchanged, o
   const ugr = useMemo(() => (project.room ? ugrSurvey(project, project.room) : null), [project]);
   const energy = energyOf(project, main.stats.avg, project.hoursPerYear ?? usualHours(project));
   const emergency = useMemo(() => emergencySurvey(project), [project]);
+  // Вердикт листа считается тем же движком, что и панель: по фактическому минимуму растра на улице
+  // и по прямому свету в помещении, а не по статистике сетки.
+  const figures = useMemo(() => lightFigures(project, chosen), [project, chosen]);
   const judge = (std: Standard) =>
-    checkStandard(std, { eh: main.stats, ev: std.ev ? ev : undefined, gr: glare?.max, ugr: ugr?.max });
+    checkStandard(
+      std,
+      {
+        eh: figures?.eh ?? main.stats,
+        direct: figures?.direct,
+        judged: figures?.judged,
+        reflected: figures?.reflected,
+        ta: figures?.ta,
+        ev: std.ev ? ev : undefined,
+        gr: glare?.max,
+        ugr: ugr?.max,
+      },
+      project.maintenance,
+    );
   const classes = ['en3', 'en2', 'en1'].map((id) => standardById(id)!);
   // Without a chosen standard, the highest EN 12193 class the pitch meets.
   const best = [...classes].reverse().find((std) => passes(judge(std)));
@@ -632,12 +665,14 @@ export default function Report({ project, results, standard, glare, unchanged, o
               <b>
                 {noNormPitch && !best
                   ? 'Не достигает требований класса III по EN 12193'
-                  : `${met ? 'Соответствует' : 'Не соответствует'}: ${std.name}`}
+                  : met
+                    ? `${std.checklist?.length ? 'Проверяемые показатели соответствуют' : 'Соответствует'}: ${std.name}`
+                    : `Не соответствует: ${std.name}`}
               </b>
               <span>
                 {std.about}.
                 {noNormPitch && ' Норма не выбрана — показан высший выполняемый класс.'}
-                {noNormRoom && ' Норма не выбрана — проверка показана для офиса 300 лк; выберите норму помещения в панели.'}
+                {noNormRoom && ' Норма не выбрана — проверка показана для офиса 500 лк; выберите норму помещения в панели.'}
                 {!met && ` Не выполняется: ${failed.map((c) => `${c.label.replace(', лк', '')} ${c.value} (норма ${c.need})`).join(', ')}.`}
               </span>
             </div>
@@ -658,7 +693,11 @@ export default function Report({ project, results, standard, glare, unchanged, o
                     <td>{c.label}</td>
                     <td>{c.need}</td>
                     <td><b>{c.value}</b></td>
-                    <td className={c.ok ? 'yes' : 'no'}>{c.ok ? 'выполняется' : c.ok === false ? 'не выполняется' : 'не рассчитано'}</td>
+                    <td className={c.ok ? 'yes' : 'no'}>
+                      {c.ok ? 'выполняется' : c.ok === false ? 'не выполняется' : 'не рассчитано'}
+                      {c.basis === 'dense' && <small className="basis"> по растру 1 м</small>}
+                      {c.basis === 'direct' && <small className="basis"> по прямому свету</small>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -669,6 +708,13 @@ export default function Report({ project, results, standard, glare, unchanged, o
               Цветопередача Ra ≥ {std.ra} проверяется по паспорту {project.room ? 'светильника' : 'прожектора'}. {std.note} Пороги сверяются с действующей редакцией
               документа, на который ссылается договор.
             </p>
+            {std.checklist?.length ? (
+              <p className="note">
+                <b>Проверяется по паспорту и протоколу измерений, не расчётом:</b>{' '}
+                {std.checklist.map((line) => line.replace(/\.$/, '')).join('; ')}. Поэтому вердикт выше и называется
+                «проверяемые показатели»: программа не выдаёт себя за поверку пульсации и цветопередачи.
+              </p>
+            ) : null}
 
             <h3>Горизонтальная освещённость</h3>
             <table className="data">
@@ -677,11 +723,11 @@ export default function Report({ project, results, standard, glare, unchanged, o
                   <th>Площадка</th>
                   <th>Размер, м</th>
                   <th>Eср, лк</th>
-                  <th>Eмин, лк</th>
+                  <th>Eмин по сетке, лк</th>
                   <th>Eмакс, лк</th>
                   <th>Eмин/Eср</th>
                   <th>Eмин/Eмакс</th>
-                  <th>Eмин между точками</th>
+                  <th>Eмин по растру, лк</th>
                 </tr>
               </thead>
               <tbody>
@@ -703,6 +749,15 @@ export default function Report({ project, results, standard, glare, unchanged, o
                 })}
               </tbody>
             </table>
+
+            <p className="note">
+              Вердикт по Eмин/Eср считается по фактическому минимуму — по растру с шагом 1 м, а не только в узлах
+              сетки: между двумя узлами в 5,25 м освещённость проседает ещё на 5–15 %, и сетка, которая этого не видит,
+              выдаёт «соответствует» полю, где у бровки вдвое темнее. Сетка EN 12193 ставит узлы на кромки площадки
+              (для 105 м и 21 узла шаг 105/(21−1) = 5,25 м), поэтому её углы — настоящие углы поля. В помещении сетка
+              EN 12464-1 мерит центры прямоугольников, а равномерность считается по прямому свету: отражённая добавка
+              одна на все точки и завышает Eмин.
+            </p>
 
             {pictures && (
               <>
@@ -951,7 +1006,14 @@ export default function Report({ project, results, standard, glare, unchanged, o
                     <tbody>
                       <tr><th>Количество</th><td>{countOf(t.id)} шт.</td></tr>
                       <tr><th>Мощность</th><td>{Math.round(t.power)} Вт</td></tr>
-                      <tr><th>Световой поток</th><td>{Math.round(t.flux).toLocaleString('ru-RU')} лм</td></tr>
+                      <tr>
+                        <th>Световой поток</th>
+                        <td>
+                          {Math.round(t.flux).toLocaleString('ru-RU')} лм номинальный
+                          {' · '}
+                          {Math.round(t.flux * project.maintenance).toLocaleString('ru-RU')} лм с КЭ {fmt(project.maintenance, 2)}
+                        </td>
+                      </tr>
                       <tr><th>Световая отдача</th><td>{Math.round(efficacy(t))} лм/Вт</td></tr>
                       <tr><th>Угол луча (50 %)</th><td>{fmt(beamAngle(t.photometry, 0))}° × {fmt(beamAngle(t.photometry, 90))}°</td></tr>
                       <tr><th>Макс. сила света</th><td>{Math.round((peakIntensity(t.photometry) * t.flux) / 1000).toLocaleString('ru-RU')} кд</td></tr>
@@ -1235,15 +1297,10 @@ export default function Report({ project, results, standard, glare, unchanged, o
                       <td>{item.unit}</td>
                       <td>{fmt(item.qty, item.qty % 1 ? 1 : 0)}</td>
                       <td>
-                        <input
-                          className="price"
+                        <PriceField
                           value={Math.round(prices[key])}
-                          inputMode="numeric"
-                          onChange={(e) => {
-                            const v = Number(e.target.value.replace(/\s/g, '').replace(',', '.'));
-                            if (Number.isFinite(v) && v >= 0) setPrices({ ...prices, [key]: v });
-                          }}
-                          aria-label={`Цена: ${item.name}`}
+                          label={`Цена: ${item.name}`}
+                          onCommit={(v) => setPrices({ ...prices, [key]: v })}
                         />
                       </td>
                       <td>{Math.round(item.qty * prices[key]).toLocaleString('ru-RU')}</td>
@@ -1361,7 +1418,9 @@ export default function Report({ project, results, standard, glare, unchanged, o
               <p className="note">
                 Измерения — аттестованным люксметром по ГОСТ 24940-2016, не раньше чем через 15 минут после включения и при
                 номинальном напряжении сети. Колонку «Измерено» заполняет тот, кто мерил. Сводка считается по всем точкам
-                сетки, контрольные точки — выборочные: углы, центр, середины сторон и самая тёмная точка.
+                сетки, контрольные точки — выборочные: углы, центр, середины сторон и самая тёмная точка. Углы взяты
+                на самой кромке площадки, как велит EN 12193, а тёмная точка — из растра с шагом 1 м: сетка может
+                перешагнуть тёмную полосу, и тогда акт подтверждал бы не тот минимум, по которому вынесен вердикт.
               </p>
               <div className="sign">
                 <span>Смонтировал: ______________________ / ________________</span>
@@ -1384,5 +1443,38 @@ export default function Report({ project, results, standard, glare, unchanged, o
         />
       )}
     </div>
+  );
+}
+
+/**
+ * A price that reads as a number until it is clicked: «1 200 000», not «1200000». The grouped form is
+ * what goes into the printed sheet, the plain one is what the browser edits (audit, finding 6).
+ */
+function PriceField({ value, label, onCommit }: { value: number; label: string; onCommit: (v: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(String(value));
+  if (!editing) {
+    return (
+      <button className="link price-shown" onClick={() => { setDraft(String(value)); setEditing(true); }} title="Нажмите, чтобы изменить цену">
+        {value.toLocaleString('ru-RU')}
+      </button>
+    );
+  }
+  const commit = () => {
+    const v = Number(draft.replace(/\s/g, '').replace(',', '.'));
+    if (Number.isFinite(v) && v >= 0) onCommit(v);
+    setEditing(false);
+  };
+  return (
+    <input
+      className="price"
+      autoFocus
+      value={draft}
+      inputMode="numeric"
+      aria-label={label}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); }}
+    />
   );
 }

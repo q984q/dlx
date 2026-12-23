@@ -15,6 +15,7 @@ import {
   templateStandard,
   templateStands,
 } from '../src/design/templates';
+import { lightFigures } from '../src/calc/figures';
 import { gridSize } from '../src/project/edit';
 import { STANDARDS } from '../src/calc/standards';
 import { SURFACES, surfaceOf } from '../src/render3d/surfaces';
@@ -200,11 +201,16 @@ describe('size templates', () => {
     }
   });
 
-  it('lights the area rather than spotting it, and says how even the result is', () => {
+  it('shows the same evenness the project will show, and never hides a miss', () => {
     for (const t of TEMPLATES) {
       const even = templateSummary(t).even;
       expect(even.need, t.id).toBeGreaterThan(0);
-      expect(even.value, `${t.id}: Eмин/Еср ${even.value.toFixed(2)}`).toBeGreaterThan(0.3);
+      // The card is measured with the engine of the report: edge nodes of the norm grid and a 1 m
+      // raster, so it cannot promise a figure the opened project will contradict.
+      const figures = lightFigures(buildTemplate(t), templateStandard(t))!;
+      expect(even.value, t.id).toBeCloseTo(figures.judged?.u0 ?? figures.eh.u0, 6);
+      // A card that is below its class says so instead of rounding the miss away.
+      expect(even.ok, t.id).toBe(even.value >= even.need * 0.95);
     }
     // A hall is easier to light evenly than four corner masts on a pitch.
     for (const t of TEMPLATES.filter((x) => x.kind === 'hall')) {

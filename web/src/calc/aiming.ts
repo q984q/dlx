@@ -17,6 +17,8 @@ import { markingOf } from '../render/markings';
 export { AIM_REACH, BIG_FIELD, GOAL_WEDGE, MAX_TILT, MIN_ELEVATION, MIN_MAST, SAFE_BAND, SMALL_BAND };
 
 const RAD = Math.PI / 180;
+/** Углы печатаются с десятой долей: «65°» при фактических 64,8° читается как нулевой запас. */
+const one = (v: number) => v.toFixed(1).replace('.', ',');
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export type AdviceId = 'tilt' | 'elevation' | 'height' | 'band' | 'wedge' | 'reach' | 'quadrant';
@@ -107,8 +109,8 @@ export function mastAdvice(project: Project, poleId: number): Advice[] {
     ok: tilt <= MAX_TILT + 1e-9,
     text:
       tilt <= MAX_TILT
-        ? `Уклон оси ${Math.round(tilt)}° — не больше ${MAX_TILT}°`
-        : `Уклон оси ${Math.round(tilt)}° — больше ${MAX_TILT}°: луч уходит в горизонт и слепит`,
+        ? `Уклон оси ${one(tilt)}° — не больше ${MAX_TILT}° (запас ${one(MAX_TILT - tilt)}°)`
+        : `Уклон оси ${one(tilt)}° — больше ${MAX_TILT}°: луч уходит в горизонт и слепит`,
   });
 
   if (size && !room) {
@@ -127,8 +129,8 @@ export function mastAdvice(project: Project, poleId: number): Advice[] {
       ok: elevation >= MIN_ELEVATION - 1e-9,
       text:
         elevation >= MIN_ELEVATION
-          ? `От центра поля ${Math.round(elevation)}° (норма ≥ ${MIN_ELEVATION}°): высота ${low.toFixed(1)} м при удалении ${distance.toFixed(0)} м`
-          : `От центра поля ${Math.round(elevation)}° — меньше ${MIN_ELEVATION}°: для этого удаления нужно не ниже ${(need + 0).toFixed(1)} м`,
+          ? `От центра поля ${one(elevation)}° (норма ≥ ${MIN_ELEVATION}°): высота ${one(low)} м при удалении ${distance.toFixed(0)} м`
+          : `От центра поля ${one(elevation)}° — меньше ${MIN_ELEVATION}°: для этого удаления нужно не ниже ${one(need)} м`,
     });
 
     // 3. Полоса вокруг поля: 5 м у большого поля, 3 м у малой площадки.

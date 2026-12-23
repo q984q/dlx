@@ -74,7 +74,13 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
           {summary.even.need > 0 && (
             <tr>
               <th>Ровность</th>
-              <td title={summary.even.ok ? 'Класс выполняется' : 'Четырьмя мачтами так не вытянуть — «Подобрать освещение» добавит мачты'}>
+              <td
+                title={
+                  summary.even.ok
+                    ? 'Класс выполняется: равномерность считается по кромкам сетки EN 12193 и растру 1 м'
+                    : 'Схема не держит равномерность класса: тёмные полосы у кромок. Считается так же, как в отчёте, — по краевой сетке и растру 1 м'
+                }
+              >
                 {fmt(summary.even.value, 2)} / {fmt(summary.even.need, 2)}{' '}
                 <span className={ok(summary.even.ok)}>{summary.even.ok ? 'ок' : 'ниже'}</span>
               </td>

@@ -96,7 +96,7 @@ export function ProjectPanel(p: Props) {
   const level = groundHeight(project);
   const heights = [...new Set(masts.map((m) => +(m.z - level).toFixed(1)))];
   const std = standardFor(p.standard, p.custom);
-  const checks = std && p.figures && project.lums.length ? checkStandard(std, { ...p.figures, gr: p.glare?.max }) : null;
+  const checks = std && p.figures && project.lums.length ? checkStandard(std, { ...p.figures, gr: p.glare?.max }, project.maintenance) : null;
   const failed = checks?.filter((c) => c.ok === false).length ?? 0;
 
   return (
@@ -158,24 +158,39 @@ export function ProjectPanel(p: Props) {
               title={`${grid.name}${dialux && p.modified ? ' · DIALux — значения до ваших правок' : ''}`}
             >
               {short(grid.width)}×{short(grid.height)} м · {grid.nx}×{grid.ny} точек · h {short(grid.center[2])} м
+              {grid.metric === 'nodes' ? ' · узлы на кромках' : ' · точки в центрах ячеек'}
             </p>
+            {p.figures?.judged?.basis === 'dense' && (
+              <p className="muted small">
+                Фактический минимум по растру 1 м — <b className="strong">{formatLux(p.figures.judged.min)} лк</b>, Eмин/Eср{' '}
+                <b className="strong">{fmt(p.figures.judged.u0, 2)}</b>: по нему и вынесен вердикт. Сетка
+                {grid.metric === 'nodes' ? ' стоит на кромках' : ' мерит центры ячеек'} и такой полосы между узлами не видит.
+              </p>
+            )}
+            {p.figures?.judged?.basis === 'direct' && p.figures.direct && (
+              <p className="muted small">
+                Равномерность по прямому свету — <b className="strong">{fmt(p.figures.judged.u0, 2)}</b>; с отражённым{' '}
+                {fmt(p.figures.eh.u0, 2)} — справочно, потому что отражённая добавка одна на все точки.
+              </p>
+            )}
           </>
         )}
       </section>
 
       {project.room && (
         <RoomCard
-        project={project}
-        standard={p.standard}
-        filled={p.figures?.eh.avg ?? null}
-        need={std?.eh ?? null}
-        apply={p.apply}
-      />
+          project={project}
+          standard={p.standard}
+          filled={p.figures?.eh.avg ?? null}
+          need={std?.eh ?? null}
+          figures={p.figures}
+          apply={p.apply}
+        />
       )}
 
       <section className="card">
         <h3>Проверка по норме</h3>
-        <StandardSelect optional value={p.standard} onChange={p.onStandard} room={!!project.room} />
+        <StandardSelect optional value={p.standard} onChange={p.onStandard} room={!!project.room} sport={project.sport} />
         {!p.standard && (
           <p className="alert soft">
             <TriangleAlert size={15} />
@@ -200,7 +215,11 @@ export function ProjectPanel(p: Props) {
             ) : (
               <p className={failed ? 'result bad' : 'result ok'}>
                 {failed ? <CircleX size={15} /> : <CircleCheck size={15} />}
-                {failed ? `Не выполняется: ${failed} из ${checks.length}` : 'Норма выполняется'}
+                {failed
+                  ? `Не выполняется: ${failed} из ${checks.length}`
+                  : std?.checklist?.length
+                    ? 'Проверяемые показатели выполняются'
+                    : 'Норма выполняется'}
               </p>
             )}
             <ul className="checks">
@@ -220,6 +239,27 @@ export function ProjectPanel(p: Props) {
                 </li>
               ))}
             </ul>
+            {std!.checklist?.length ? (
+              <ul className="checks">
+                {std!.checklist.map((line) => (
+                  <li key={line} title="Программа этого не считает: показатель подтверждают паспорт прожектора и протокол измерений">
+                    <span>{line}</span>
+                    <b>паспорт</b>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {std!.maintenanceMin !== undefined && project.maintenance + 1e-9 < std!.maintenanceMin ? (
+              <p className="alert soft">
+                <TriangleAlert size={15} />
+                <span>
+                  КЭ {fmt(project.maintenance, 2)} ниже, чем требует документ для LED — {fmt(std!.maintenanceMin, 2)}.{' '}
+                  <button className="link" onClick={() => p.onMaintenance(std!.maintenanceMin!)}>
+                    поставить {fmt(std!.maintenanceMin, 2)}
+                  </button>
+                </span>
+              </p>
+            ) : null}
             <More title="Что проверяется">
               <p>
                 {project.room

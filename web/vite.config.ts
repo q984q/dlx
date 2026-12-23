@@ -31,6 +31,21 @@ function localExamples(): Plugin {
   };
 }
 
+/**
+ * The published build has no .dlx files, so the start screen used to ask for `examples/index.json`
+ * and get a 404 in the console — a red line in the network tab of a finished product. The build now
+ * writes an empty list itself: the request is answered, the block simply stays hidden.
+ */
+function emptyExamples(): Plugin {
+  return {
+    name: 'examples-index',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'examples/index.json', source: '[]' });
+    },
+  };
+}
+
 const network = { host: true, allowedHosts: ['.e2b.app'] };
 
 /**
@@ -41,7 +56,7 @@ const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
 export default defineConfig({
   base: './',
-  plugins: [react(), localExamples()],
+  plugins: [react(), localExamples(), emptyExamples()],
   server: network,
   preview: network,
   define: {

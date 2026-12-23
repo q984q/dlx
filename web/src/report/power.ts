@@ -247,25 +247,41 @@ export function powerDesign(project: Project, options: PowerOptions = {}): Power
       rods,
       resistance,
       required,
-      note: `Заземляющее устройство: ${rods} ${rods === 1 ? 'стержень' : 'стержня'} по 3 м (Ø16 мм) в ряд, ${(soil <= 100 ? 3 : 6)} м между ними, соединённые полосой 40×4 мм. Норма ПУЭ 1.7.101 — не более ${required} Ом при ρ = ${soil} Ом·м.`,
+      note: `Заземляющее устройство: ${rods} ${rods === 1 ? 'стержень' : rods < 5 ? 'стержня' : 'стержней'} по 3 м (Ø16 мм) в ряд, ${(soil <= 100 ? 3 : 6)} м между ними, соединённые полосой 40×4 мм. Норма ПУЭ 1.7.101 — не более ${required} Ом при ρ = ${soil} Ом·м.`,
     };
     const standing = masts(project);
     const heights = standing.map((m) => m.z - ground);
     const radius = heights.length ? Math.min(...heights.map((h) => protectionRadius(h, sphere))) : 0;
-    // The farthest point of the ground the light stands on, measured from every mast.
+    // The worst point of the whole area, not just its corners: four masts stand AT the corners, so the
+    // corners are the nearest ground to a mast and the centre of the pitch is the farthest point. An
+    // earlier version measured the corners and called a pitch covered whose centre was 54 m away
+    // against a 38 m radius (audit, finding 6).
     const area = project.field ?? project.grids[0];
-    const corners: [number, number][] = area
-      ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [
-          area.center[0] + (i * area.width) / 2,
-          area.center[1] + (j * area.height) / 2,
-        ])
-      : [];
-    if (standing.length && corners.length) {
-      const farthest = corners.reduce(
-        (worst, [x, y]) => Math.max(worst, Math.min(...standing.map((m) => Math.hypot(m.x - x, m.y - y)))),
-        0,
-      );
+    const samples: [number, number][] = [];
+    if (area) {
+      const nx = 12;
+      const ny = 8;
+      for (let i = 0; i <= nx; i++) {
+        for (let j = 0; j <= ny; j++) {
+          samples.push([
+            area.center[0] + ((i / nx - 0.5) * area.width) * area.ax[0] + ((j / ny - 0.5) * area.height) * area.ay[0],
+            area.center[1] + ((i / nx - 0.5) * area.width) * area.ax[1] + ((j / ny - 0.5) * area.height) * area.ay[1],
+          ]);
+        }
+      }
+    }
+    if (standing.length && samples.length) {
+      let farthest = 0;
+      let worstAt: [number, number] = samples[0];
+      for (const [x, y] of samples) {
+        const d = Math.min(...standing.map((m) => Math.hypot(m.x - x, m.y - y)));
+        if (d > farthest) {
+          farthest = d;
+          worstAt = [x, y];
+        }
+      }
       const covered = farthest <= radius;
+      const at = `точка (${worstAt[0].toFixed(1).replace('.', ',')}; ${worstAt[1].toFixed(1).replace('.', ',')})`;
       lightning = {
         class: 'III (РД 34.21.122 / IEC 62305)',
         sphere,
@@ -273,8 +289,8 @@ export function powerDesign(project: Project, options: PowerOptions = {}): Power
         farthest,
         covered,
         note: covered
-          ? `Мачты работают молниеприёмниками: при высоте ${[...new Set(heights.map((h) => h.toFixed(1)))].map((h) => h.replace('.', ',')).join(' / ')} м каждая держит зону радиусом ${radius.toFixed(1).replace('.', ',')} м по методу катящейся сферы ${sphere} м, а самая дальняя точка площадки в ${farthest.toFixed(1).replace('.', ',')} м. На каждой мачте нужен стержень выше светильников не менее 0,5 м и отдельный токоотвод к заземлителю.`
-          : `Мачты не закрывают всю площадку: радиус защиты ${radius.toFixed(1).replace('.', ',')} м против ${farthest.toFixed(1).replace('.', ',')} м до самой дальней точки. Нужны молниеприёмники выше или отдельные стержни по РД 34.21.122.`,
+          ? `Мачты работают молниеприёмниками: при высоте ${[...new Set(heights.map((h) => h.toFixed(1)))].map((h) => h.replace('.', ',')).join(' / ')} м каждая держит зону радиусом ${radius.toFixed(1).replace('.', ',')} м по методу катящейся сферы ${sphere} м, а самая дальняя точка площадки — ${at} — в ${farthest.toFixed(1).replace('.', ',')} м. На каждой мачте нужен стержень выше светильников не менее 0,5 м и отдельный токоотвод к заземлителю.`
+          : `Мачты не накрывают всю площадку: радиус защиты ${radius.toFixed(1).replace('.', ',')} м, а ${at} лежит в ${farthest.toFixed(1).replace('.', ',')} м от ближайшей мачты. Нужны отдельные молниеприёмники (или мачты выше) по РД 34.21.122 / IEC 62305.`,
       };
       if (!covered) warnings.push('Молниезащита не закрывает всю площадку — посчитайте отдельные молниеприёмники.');
     } else {

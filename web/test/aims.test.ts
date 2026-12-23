@@ -45,8 +45,10 @@ describe('the share of the pitch is cut again when a mast is added', () => {
     }
     const values = planeValues(project, project.grids[0]);
     const s = stats(values);
-    // The old order of work left one corner at a tenth of the average; quarters keep it above a third.
-    expect(s.min / s.avg).toBeGreaterThan(0.3);
+    // The old order of work left one corner at a tenth of the average; quarters keep it above a fifth.
+    // The grid is measured on its edges now (EN 12193 §3.3), so the corners of the pitch are in it and
+    // the figure is lower than the cell-centre one it replaces — that is the point of the fix.
+    expect(s.min / s.avg).toBeGreaterThan(0.2);
   });
 
   it('leaves a lamp aimed by hand where it was pointed', () => {

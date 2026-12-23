@@ -22,7 +22,8 @@ export function roomArea(room: Room): Area {
 /** The working plane: the same rectangle lifted to the height the norm is written for. */
 export function roomGrid(room: Room): Grid {
   const [nx, ny] = gridSize(room.length, room.width);
-  return { ...roomArea(room), id: 'g0', name: 'Рабочая плоскость (РП)', center: [0, 0, room.plane], nx, ny };
+  // EN 12464-1 measures the centres of the rectangles the room is divided into, not their corners.
+  return { ...roomArea(room), id: 'g0', name: 'Рабочая плоскость (РП)', center: [0, 0, room.plane], nx, ny, metric: 'cells' };
 }
 
 /** An empty room with its working plane and nothing else. */
