@@ -198,5 +198,9 @@ export function roofLabel(room: Room): string {
   if (roofIsFlat(roof)) return 'плоская';
   const name = ROOFS.find((r) => r.id === roof.kind)?.name.toLowerCase() ?? 'крыша';
   const dir = (roof.ridge ?? 'x') === 'x' ? 'вдоль длины' : 'поперёк';
-  return `${name}, конёк +${num(roof.rise)} м (${Math.round(roofAngle(room))}°), ${dir}`;
+  const rise = `+${num(roof.rise)} м (${Math.round(roofAngle(room))}°)`;
+  // Only a two- or four-slope roof has a ridge; a shed is high on one wall, a vault is an arch.
+  if (roof.kind === 'shed') return `${name}, высокая стена ${rise}, ${dir}`;
+  if (roof.kind === 'vault') return `${name}, подъём ${rise}, ${dir}`;
+  return `${name}, конёк ${rise}, ${dir}`;
 }
