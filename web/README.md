@@ -13,9 +13,9 @@
 npm install
 npm run dev                      # разработка, http://localhost:5173
 npm run build && npm run preview # готовая сборка, http://localhost:4173
-npm test                         # 131 юнит-тест
+npm test                         # 189 юнит-тестов в 26 файлах
 npm run lint                     # правила кода (eslint)
-npm run e2e                      # 8 сценариев в настоящем браузере (Playwright)
+npm run e2e                      # 15 сценариев в настоящем браузере (Playwright)
 ```
 
 При локальном запуске проекты из корня репозитория доступны на стартовом экране («Ваши проекты»)
