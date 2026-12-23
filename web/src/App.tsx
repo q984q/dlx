@@ -1,4 +1,4 @@
-import { Box, ChevronLeft, ChevronRight, CircleCheck, FilePlus2, FileText, FolderOpen, Link2, Map as MapIcon, Minus, Plus, Redo2, Save, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, ChevronLeft, ChevronRight, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -11,7 +11,6 @@ import { shadowMap } from './calc/shadow';
 import { SPORTS, sportById } from './calc/sports';
 import { CUSTOM_ID, DEFAULT_CUSTOM, standardFor } from './calc/standards';
 import { Inspector } from './components/Inspector';
-import { Logo } from './components/Logo';
 import { ModelCard } from './components/ModelCard';
 import { TemplateCard } from './components/TemplateCard';
 import { buildTemplate, type SiteTemplate } from './design/templates';
@@ -19,6 +18,8 @@ import { saveModel } from './render3d/modelStore';
 import { addDecor } from './project/decor';
 import { PlanView } from './components/PlanView';
 import { ProjectPanel, type Display } from './components/ProjectPanel';
+import { DocsPanel } from './components/DocsPanel';
+import { ToolsPanel } from './components/ToolsPanel';
 import type { GridResult } from './components/Report';
 import { ValuesTable } from './components/ValuesTable';
 import { Welcome } from './components/Welcome';
@@ -111,6 +112,11 @@ export function App() {
   const [newMast, setNewMast] = useState({ z: 18, count: 6, typeId: '' });
   const [report, setReport] = useState(false);
   const [diff, setDiff] = useState(false);
+  /** Left pane: the tool list, the project numbers or the documents, as in a viewer. */
+  const [pane, setPane] = useState<'tools' | 'project' | 'docs'>('project');
+  const [paneOpen, setPaneOpen] = useState(true);
+  const [menu, setMenu] = useState(false);
+  const [createMenu, setCreateMenu] = useState(false);
   /** Page zoom, as in a document viewer: 100 % fits the window, more scrolls. */
   const [zoom, setZoom] = useState(100);
   /** Size of the grey workspace around the sheet, so the sheet itself can be sized in pixels. */
@@ -141,6 +147,41 @@ export function App() {
   }, []);
 
   const project = doc?.now ?? null;
+  /** The link lives in the address bar; without clipboard rights it is shown in a field. */
+  const share = useCallback(async () => {
+    const now = docRef.current?.now;
+    if (!now) return;
+    const result = shareLink(now);
+    if (!result.url) {
+      setError(`Ссылку не сделать: ${result.reason}.`);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(result.url);
+      setNotice(`Ссылка на проект скопирована (${Math.round(result.length / 1000)} тыс. символов). Правки в ней не обновляются — для работы пришлите файл.`);
+    } catch {
+      window.prompt('Скопируйте ссылку:', result.url);
+    }
+  }, []);
+
+  /** Back to the start screen: the open project stays in «Мои проекты». */
+  const goHome = () => {
+    setMenu(false);
+    if (!project) return;
+    const close = () => {
+      if (docRef.current) keep(docRef.current.now);
+      setDoc(null);
+      setReport(false);
+      setNotice('');
+      setError('');
+    };
+    if (project !== original) {
+      setAsk({ title: 'Закрыть проект', text: 'Несохранённые правки останутся в списке «Мои проекты», файл .json придётся сохранить из него.', run: close });
+      return;
+    }
+    close();
+  };
+
   /** A document viewer keeps the middle of the page in view, not its top-left corner. */
   const changeZoom = (next: number) => {
     setZoom(next);
@@ -582,101 +623,67 @@ export function App() {
     <div className="app" {...drop}>
       {fileChooser}
       <header className="topbar">
-        <div className="brand">
-          <Logo />
-          <div>
-            <h1>Свет поля</h1>
-            <span>освещение площадок и помещений</span>
-          </div>
+        <div className="app-menu">
+          <button className={menu ? 'app-btn on' : 'app-btn'} onClick={() => setMenu((v) => !v)} aria-expanded={menu} title="Меню">
+            <Menu size={16} /> <span className="wide-only">Меню</span>
+          </button>
+          {menu && (
+            <div className="drop" role="menu">
+              <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }}>Открыть файл…</button>
+              <button role="menuitem" onClick={() => { setMenu(false); save(); }} disabled={!project}>Сохранить .json</button>
+              <button role="menuitem" onClick={() => { setMenu(false); void share(); }} disabled={!project}>Ссылка на проект</button>
+              <hr />
+              <button role="menuitem" onClick={() => { setMenu(false); setPane('tools'); setPaneOpen(true); }}>Все инструменты</button>
+              <button role="menuitem" onClick={() => { setMenu(false); setPane('project'); setPaneOpen(true); }}>Проект и нормы</button>
+              <button role="menuitem" onClick={() => { setMenu(false); setPane('docs'); setPaneOpen(true); }}>Документы</button>
+              <hr />
+              <button role="menuitem" onClick={() => { setMenu(false); setDesigner({}); }} disabled={!project || !!project.room}>Подобрать освещение</button>
+              <button role="menuitem" onClick={() => { setMenu(false); setReport(true); }} disabled={!project}>Отчёт</button>
+            </div>
+          )}
         </div>
-        {project && (
+        <button className="icon app-btn" onClick={goHome} title="На главную: проекты и примеры" aria-label="На главную" disabled={!project}>
+          <Home size={16} />
+        </button>
+        {project ? (
           <div className="doc-tab" title={project === original ? 'Проект совпадает с сохранённым файлом' : 'Есть несохранённые правки'}>
             <FileText size={14} />
             <span>{project.name}</span>
             {project !== original && <i className="unsaved" aria-label="Не сохранено" />}
-          </div>
-        )}
-        <div className="actions">
-          {!project?.room && (
-            <button className="primary recommend" onClick={() => setDesigner({})}>
-              <WandSparkles size={16} /> Подобрать освещение
+            <button className="icon ghost tab-close" onClick={goHome} aria-label="Закрыть документ" title="Закрыть документ">
+              <X size={13} />
             </button>
-          )}
-          <span className="divider" />
-          <button onClick={() => fileInput.current?.click()} title="Открыть файл">
-            <FolderOpen size={16} /> <span className="wide-only">Открыть</span>
+          </div>
+        ) : (
+          <span className="doc-empty">Новый документ</span>
+        )}
+        <span className="topbar-grow" />
+        {project && (
+          <>
+            <button className="icon app-btn" onClick={save} title="Сохранить проект в .json" aria-label="Сохранить">
+              <Save size={16} />
+            </button>
+            <button className="app-btn" onClick={() => setReport(true)} disabled={!project.grids.length} title="Листы отчёта">
+              <FileText size={15} /> Отчёт
+            </button>
+          </>
+        )}
+        {!project?.room && (
+          <button className="primary app-btn" onClick={() => setDesigner({})} title="Подобрать освещение под норму">
+            <WandSparkles size={15} /> <span className="wide-only">Подобрать</span>
           </button>
-          {(examples.length > 0 || library.length > 0) && (
-            <select
-              value=""
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) return;
-                if (value.startsWith('lib:')) {
-                  const entry = library.find((p) => `lib:${p.id}` === value);
-                  if (entry) guarded(`Открыть «${entry.name}»`, () => openSaved(entry));
-                } else {
-                  void openExample(value);
-                }
-              }}
-              aria-label="Открыть из списка"
-            >
-              <option value="">Открыть из списка…</option>
-              {library.length > 0 && (
-                <optgroup label="Мои проекты (в браузере)">
-                  {library.map((p) => (
-                    <option key={p.id} value={`lib:${p.id}`}>
-                      {p.name} · {new Date(p.at).toLocaleDateString('ru-RU')}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {examples.length > 0 && (
-                <optgroup label="Из репозитория">
-                  {examples.map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          )}
-          <button onClick={() => startNew(project?.sport ?? 'football')} title="Новая площадка того же вида">
-            <FilePlus2 size={16} /> <span className="wide-only">Новая площадка</span>
+        )}
+        <div className="create">
+          <button className="app-btn create-btn" onClick={() => setCreateMenu((v) => !v)} aria-expanded={createMenu} title="Создать проект">
+            <Plus size={15} /> Создать
           </button>
-          <button onClick={() => startRoom(project?.room ?? DEFAULT_ROOM)} title="Новое помещение">
-            <Box size={16} /> <span className="wide-only">Помещение</span>
-          </button>
-          {project && (
-            <>
-              <span className="divider" />
-              <button onClick={save} title="Сохранить проект в .json">
-                <Save size={16} /> <span className="wide-only">Сохранить</span>
-              </button>
-              <button
-                className="icon"
-                title="Ссылка на проект: числа внутри ссылки, без сервера"
-                aria-label="Скопировать ссылку"
-                onClick={async () => {
-                  const result = shareLink(project);
-                  if (!result.url) {
-                    setError(`Ссылку не сделать: ${result.reason}.`);
-                    return;
-                  }
-                  try {
-                    await navigator.clipboard.writeText(result.url);
-                    setNotice(`Ссылка на проект скопирована (${Math.round(result.length / 1000)} тыс. символов). Правки в ней не обновляются — для работы пришлите файл.`);
-                  } catch {
-                    // Without the clipboard permission the link is shown in a field to copy by hand.
-                    window.prompt('Скопируйте ссылку:', result.url);
-                  }
-                }}
-              >
-                <Link2 size={16} />
-              </button>
-              <button onClick={() => setReport(true)} disabled={!project.grids.length}>
-                <FileText size={16} /> Отчёт
-              </button>
-            </>
+          {createMenu && (
+            <div className="drop right" role="menu">
+              <button role="menuitem" onClick={() => { setCreateMenu(false); startNew(project?.sport ?? 'football'); }}>Новая площадка</button>
+              <button role="menuitem" onClick={() => { setCreateMenu(false); startRoom(project?.room ?? DEFAULT_ROOM); }}>Помещение</button>
+              <hr />
+              <button role="menuitem" onClick={() => { setCreateMenu(false); fileInput.current?.click(); }}>Из файла .dlx…</button>
+            </div>
           )}
         </div>
       </header>
@@ -742,33 +749,93 @@ export function App() {
           onExample={openExample}
         />
       ) : (
-        <main>
-          <aside className="left">
-            <ProjectPanel
-              project={project}
-              grid={grid}
-              results={results}
-              dialux={originalGrid?.saved ? stats(originalGrid.saved) : undefined}
-              modified={project !== original}
-              scaleMax={scaleMax}
-              onGrid={setGridId}
-              standard={standardId}
-              onStandard={setStandardId}
-              custom={custom}
-              onCustom={setCustom}
-              figures={figures}
-              glare={glare}
-              reflectance={reflectance}
-              onReflectance={setReflectance}
-              onDesign={() => setDesigner({})}
-              apply={apply}
-              onMaintenance={(maintenance) => apply((p) => ({ ...p, maintenance }))}
-              display={display}
-              onDisplay={setDisplay}
-            />
-          </aside>
+        <main className={paneOpen ? undefined : 'no-pane'}>
+          {paneOpen && (
+            <aside className="left pane-side">
+              {pane === 'project' ? (
+                <section className="pane">
+                  <header className="pane-head">
+                    <h2>Проект</h2>
+                    <button className="icon ghost" onClick={() => setPaneOpen(false)} aria-label="Скрыть панель" title="Скрыть панель">
+                      <X size={15} />
+                    </button>
+                  </header>
+    <ProjectPanel
+                  project={project}
+                  grid={grid}
+                  results={results}
+                  dialux={originalGrid?.saved ? stats(originalGrid.saved) : undefined}
+                  modified={project !== original}
+                  scaleMax={scaleMax}
+                  onGrid={setGridId}
+                  standard={standardId}
+                  onStandard={setStandardId}
+                  custom={custom}
+                  onCustom={setCustom}
+                  figures={figures}
+                  glare={glare}
+                  reflectance={reflectance}
+                  onReflectance={setReflectance}
+                  onDesign={() => setDesigner({})}
+                  apply={apply}
+                  onMaintenance={(maintenance) => apply((p) => ({ ...p, maintenance }))}
+                  display={display}
+                  onDisplay={setDisplay}
+                />
+                </section>
+              ) : pane === 'tools' ? (
+                <ToolsPanel
+                  examples={examples}
+                  library={library}
+                  hasProject={!!project}
+                  onClose={() => setPaneOpen(false)}
+                  onOpenFile={() => fileInput.current?.click()}
+                  onOpenExample={(name) => void openExample(name)}
+                  onOpenSaved={(entry) => guarded(`Открыть «${entry.name}»`, () => openSaved(entry))}
+                  onNew={() => startNew(project?.sport ?? 'football')}
+                  onRoom={() => startRoom(project?.room ?? DEFAULT_ROOM)}
+                  onDesign={() => setDesigner({})}
+                  onSave={save}
+                  onShare={() => void share()}
+                  onReport={() => setReport(true)}
+                />
+              ) : (
+                <DocsPanel
+                  hasProject={!!project}
+                  onClose={() => setPaneOpen(false)}
+                  onReport={() => setReport(true)}
+                  onSave={save}
+                  onShare={() => void share()}
+                />
+              )}
+            </aside>
+          )}
           <div className="center">
-            <nav className="toolbar">
+            <nav className="catbar">
+              <div className="cats">
+                {(
+                  [
+                    ['tools', 'Все инструменты'],
+                    ['project', 'Проект'],
+                    ['docs', 'Документы'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={paneOpen && pane === id ? 'cat on' : 'cat'}
+                    onClick={() => {
+                      if (paneOpen && pane === id) setPaneOpen(false);
+                      else {
+                        setPane(id);
+                        setPaneOpen(true);
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="catbar-grow" />
               <div className="segmented pages">
                 {PAGES.map(([id, label, Icon]) => (
                   <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
@@ -776,18 +843,8 @@ export function App() {
                   </button>
                 ))}
               </div>
-              {tab === 'table' && originalGrid?.saved && (
-                <label className="check">
-                  <input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} />
-                  разница с DIALux, лк
-                </label>
-              )}
-              {tab === 'plan' && (
-                <span className="nav-hint">
-                  Колесо — масштаб · {project?.room ? 'тяните светильники' : 'тяните мачты и крестики прицелов'}
-                </span>
-              )}
               <div className="pager">
+                <span className="pager-sep" />
                 <button className="icon" onClick={undo} disabled={!doc?.past.length} title="Отменить (Ctrl+Z)" aria-label="Отменить">
                   <Undo2 size={15} />
                 </button>
@@ -804,7 +861,39 @@ export function App() {
                 </button>
               </div>
             </nav>
-            <div className="stage" ref={stageRef}>
+            <div className="stage">
+              <div className="rail" role="toolbar" aria-label="Инструменты листа">
+                <button
+                  className={!placing ? 'on' : ''}
+                  onClick={() => setPlacing(false)}
+                  title="Выбор и перетаскивание"
+                  aria-label="Выбор"
+                >
+                  <MousePointer2 size={16} />
+                </button>
+                <button
+                  className={placing ? 'on' : ''}
+                  onClick={() => {
+                    setPlacing(true);
+                    setTab('plan');
+                  }}
+                  title={project?.room ? 'Поставить светильник на плане' : 'Поставить мачту на плане'}
+                  aria-label={project?.room ? 'Светильник на плане' : 'Мачта на плане'}
+                >
+                  <MapPin size={16} />
+                </button>
+                <span className="rail-sep" />
+                <button onClick={() => changeZoom(Math.min(200, zoom + 25))} title="Крупнее" aria-label="Крупнее">
+                  <Plus size={16} />
+                </button>
+                <button onClick={() => changeZoom(Math.max(50, zoom - 25))} title="Мельче" aria-label="Мельче">
+                  <Minus size={16} />
+                </button>
+                <button onClick={() => changeZoom(100)} title="Вписать лист в окно" aria-label="Вписать в окно">
+                  <Maximize2 size={15} />
+                </button>
+              </div>
+              <div className="desk" ref={stageRef}>
               <div className="paper-hold">
                 <div
                   className="paper"
@@ -859,13 +948,22 @@ export function App() {
               )}
               {tab === 'table' && grid && values && (
                 <div className="table-scroll">
-                  <p className="table-caption muted">
-                    {grid.name} — {diff && originalGrid?.saved ? 'разница с расчётом DIALux' : 'горизонтальная освещённость'}, лк
-                  </p>
+                  <div className="table-top">
+                    <p className="table-caption muted">
+                      {grid.name} — {diff && originalGrid?.saved ? 'разница с расчётом DIALux' : 'горизонтальная освещённость'}, лк
+                    </p>
+                    {originalGrid?.saved && (
+                      <label className="check">
+                        <input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} />
+                        разница с DIALux, лк
+                      </label>
+                    )}
+                  </div>
                   <ValuesTable grid={grid} values={values} scaleMax={scaleMax} reference={diff ? originalGrid?.saved : undefined} />
                 </div>
               )}
                 </div>
+              </div>
               </div>
             </div>
           </div>
@@ -902,6 +1000,11 @@ export function App() {
           <span className="muted">
             {project.room ? 'помещение' : 'площадка'} {project.lums.length ? `· ${project.lums.length} св.` : '· без светильников'}
           </span>
+          {tab === 'plan' && (
+            <span className="status-hint muted">
+              колесо — масштаб · {project.room ? 'тяните светильники' : 'тяните мачты и прицелы'}
+            </span>
+          )}
           <span className="grow" />
           <div className="zoom-cluster">
             <button className="icon" aria-label="Уменьшить масштаб" title="Уменьшить масштаб" onClick={() => changeZoom(Math.max(50, zoom - 25))}>

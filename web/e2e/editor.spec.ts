@@ -48,13 +48,16 @@ test('an example project calculates, shows 3D and prints the report', async ({ p
 test('a new project asks before replacing the current one and keeps it', async ({ page }) => {
   const errors = await open(page);
   await example(page);
-  await page.getByRole('button', { name: 'Помещение' }).click();
+  // A room is made from the «Создать» menu of the application bar.
+  await page.getByRole('button', { name: 'Создать', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Помещение' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('останется в списке');
   await dialog.getByRole('button', { name: 'Продолжить' }).click();
   await expect(page.locator('.segmented')).toBeVisible();
-  // The project that was on screen is in the list now.
+  // The project that was on screen is in the list now: the tool pane keeps it.
+  await page.getByRole('button', { name: 'Все инструменты' }).click();
   const select = page.getByLabel('Открыть из списка');
   const options = await select.locator('option').allInnerTexts();
   expect(options.some((o) => o.includes('Мои проекты') || o.includes('·'))).toBe(true);

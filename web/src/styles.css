@@ -417,7 +417,7 @@ nav.toolbar {
 .segmented.pages button { border-radius: 5px; padding: 5px 11px; color: var(--muted); }
 .segmented.pages button.active {
   background: var(--hover); color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -2px 0 var(--blue);
 }
 .segmented.pages button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .pager { margin-left: auto; display: flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
@@ -460,4 +460,88 @@ nav.toolbar {
   .segmented.pages button { padding: 5px 8px; }
   /* On a phone the sheet number is already in the status bar: the arrows are enough. */
   .toolbar .page-count { display: none; }
+}
+
+/* ── Application bar, tool panes and the rail, after a desktop PDF viewer ──
+   Row one is the menu, the home button, the document tab and «Создать»; row
+   two is the panes of the left side and the pages of the sheet; the rail next
+   to the sheet holds the pointer, the placing tool and the page zoom. */
+.topbar { padding: 5px 8px; gap: 5px; background: var(--panel-2); }
+.topbar .brand { display: none; }
+.app-btn { padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: 12.5px; color: var(--text); }
+.app-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
+.app-btn.on { background: var(--hover); }
+.app-btn.primary { background: linear-gradient(180deg, #ffd56e, #f5b82e); color: var(--accent-ink); border-color: transparent; }
+.topbar-grow { flex: 1; }
+.doc-tab { margin-right: 0; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); padding: 4px 6px 4px 10px; }
+.doc-tab .tab-close { padding: 2px; margin-left: 2px; color: var(--muted); }
+.doc-tab .tab-close:hover { color: var(--text); background: var(--hover); }
+.doc-empty { padding: 5px 10px; font-size: 12px; color: var(--muted); }
+.app-menu, .create { position: relative; display: flex; }
+.drop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; min-width: 220px;
+  display: flex; flex-direction: column; padding: 5px; background: var(--card);
+  border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+.drop.right { left: auto; right: 0; }
+.drop button { justify-content: flex-start; padding: 6px 9px; border: 0; border-radius: 5px; background: transparent; font-size: 12.5px; font-weight: 500; }
+.drop button:hover:not(:disabled) { background: var(--hover); }
+.drop hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--line); }
+
+.catbar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.cats { display: flex; align-items: center; gap: 2px; }
+.cat { padding: 6px 9px; border: 0; border-radius: 5px; background: transparent; font-size: 12.5px; color: var(--text); }
+.cat:hover:not(:disabled) { background: var(--hover); }
+.cat.on { background: var(--hover); box-shadow: inset 0 -2px 0 var(--blue); }
+.catbar-grow { flex: 1; }
+
+aside.left.pane-side { display: block; padding: 0; overflow-y: auto; }
+.pane { display: flex; flex-direction: column; gap: 7px; padding: 10px; }
+.pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 2px; }
+.pane-head h2 { font-size: 13.5px; }
+.tool-list { display: flex; flex-direction: column; gap: 1px; }
+.tool-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border: 0; border-radius: 6px; background: transparent; text-align: left; }
+.tool-row:hover:not(:disabled) { background: var(--hover); }
+.tool-ico { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 6px; background: rgba(138, 180, 248, 0.15); color: #8ab4f8; }
+.tool-ico.b { background: rgba(255, 201, 77, 0.16); color: #ffc94d; }
+.tool-ico.c { background: rgba(120, 214, 255, 0.15); color: #7fd0ff; }
+.tool-ico.d { background: rgba(109, 220, 168, 0.15); color: #6fdca8; }
+.tool-ico.e { background: rgba(195, 163, 255, 0.16); color: #c3a3ff; }
+.tool-ico.f { background: rgba(255, 160, 122, 0.16); color: #ffa07a; }
+.tool-ico.g { background: rgba(255, 207, 107, 0.16); color: #ffcf6b; }
+.tool-ico.h { background: rgba(255, 176, 200, 0.16); color: #ffb0c8; }
+.tool-ico.i { background: rgba(159, 214, 160, 0.16); color: #9fd6a0; }
+.tool-ico.j { background: rgba(184, 176, 255, 0.18); color: #b8b0ff; }
+.tool-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.tool-text b { font-size: 12.5px; font-weight: 600; }
+.tool-text small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-select { display: flex; align-items: center; gap: 9px; padding: 6px; border-radius: 6px; }
+.tool-select:hover { background: var(--hover); }
+.tool-select .tool-text { flex: 1; }
+.tool-select select { margin-top: 3px; width: 100%; padding: 2px 5px; border-radius: 5px; font-size: 11.5px; }
+.pane-note { display: flex; gap: 6px; align-items: flex-start; padding: 6px; font-size: 11px; line-height: 1.35; color: var(--muted); }
+
+main.no-pane { grid-template-columns: minmax(0, 1fr) 284px; }
+.stage { display: flex; align-items: stretch; overflow: hidden; }
+.desk { flex: 1; min-width: 0; position: relative; overflow: auto; }
+.rail { width: 42px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0; background: var(--panel-2); border-right: 1px solid rgba(0, 0, 0, 0.45); }
+.rail button { width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); }
+.rail button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.rail button.on { background: var(--blue); border-color: var(--blue); color: #10131a; }
+.rail-sep { width: 20px; height: 1px; margin: 4px 0; background: var(--line); }
+
+.table-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.status-hint { font-size: 11px; }
+
+@media (max-width: 1180px) {
+  .status-hint { display: none; }
+}
+@media (max-width: 900px) {
+  .catbar { flex-wrap: wrap; row-gap: 2px; padding: 4px 8px; }
+  .catbar-grow { display: none; }
+  .rail { width: 38px; }
+}
+@media (max-width: 600px) {
+  .cat { padding: 5px 7px; font-size: 12px; }
+  .doc-tab { max-width: 140px; }
 }
