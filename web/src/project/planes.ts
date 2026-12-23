@@ -7,7 +7,8 @@
  *
  * Nothing here mutates: every function returns a new project, so undo works as it does elsewhere.
  */
-import type { Grid, Project } from '../model';
+import type { Grid, Project, Vec3 } from '../model';
+import { aimAt, aimPoint } from '../calc/orientation';
 
 /** A rectangle drawn on the plan, in world metres: two opposite corners, in any order. */
 export interface Corners {
@@ -161,28 +162,66 @@ export function addPlaneFromCorners(project: Project, corners: Corners, name = p
   return { project: { ...project, grids: [...project.grids, grid] }, grid };
 }
 
-/**
- * Changes a plane. Its remembered DIALux values are dropped, because they belonged to the old
- * shape: a table of numbers that no longer matches its rectangle would be a lie.
- */
-export function updatePlane(project: Project, id: string, patch: PlanePatch): Project {
-  return {
-    ...project,
-    grids: project.grids.map((grid) => {
-      if (grid.id !== id) return grid;
-      const next = planeGrid(grid, patch);
-      return { ...next, saved: undefined };
-    }),
-  };
+/** Where a point of the plan sits on a plane: along its axes from the centre, m. */
+function localOn(grid: Grid, x: number, y: number): [number, number] {
+  const dx = x - grid.center[0];
+  const dy = y - grid.center[1];
+  return [dx * grid.ax[0] + dy * grid.ax[1], dx * grid.ay[0] + dy * grid.ay[1]];
 }
 
-/** Moves a plane with its centre, keeping sizes and turn. */
+/** The world point of a place on a plane; the inverse of `localOn`. */
+function worldOn(grid: Grid, u: number, v: number): [number, number] {
+  return [grid.center[0] + grid.ax[0] * u + grid.ay[0] * v, grid.center[1] + grid.ax[1] * u + grid.ay[1] * v];
+}
+
+/**
+ * Carries the masts bound to a plane from its old shape to the new one. A mounting point moves with
+ * the same map as the rectangle — shifted, turned, stretched — and every aim point moves with it, so
+ * the light keeps falling where it fell before. The height of the plane does not lift the masts:
+ * they stand on the ground, and a working plane hung at 0,8 m is still lit from the same poles.
+ */
+function carryMasts(project: Project, before: Grid, after: Grid): Project {
+  const lums = project.lums.map((lum) => {
+    if (lum.plane !== before.id) return lum;
+    const [u, v] = localOn(before, lum.pos[0], lum.pos[1]);
+    const [x, y] = worldOn(after, u, v);
+    const pos: Vec3 = [x, y, lum.pos[2]];
+    const target = aimPoint(lum.pos, lum.rot, before.center[2]);
+    if (!target) return { ...lum, pos };
+    const [tu, tv] = localOn(before, target[0], target[1]);
+    const [tx, ty] = worldOn(after, tu, tv);
+    return { ...lum, pos, rot: aimAt(pos, lum.rot, [tx, ty, after.center[2]]) };
+  });
+  return { ...project, lums };
+}
+
+/**
+ * Changes a plane. Its remembered DIALux values are dropped, because they belonged to the old
+ * shape: a table of numbers that no longer matches its rectangle would be a lie. The masts bound to
+ * the plane go with it — see `docs/Выбор объектов и плоскости.md`.
+ */
+export function updatePlane(project: Project, id: string, patch: PlanePatch): Project {
+  const before = project.grids.find((g) => g.id === id);
+  if (!before) return project;
+  const grid: Grid = { ...planeGrid(before, patch), saved: undefined };
+  const grids = project.grids.map((g) => (g.id === id ? grid : g));
+  return carryMasts({ ...project, grids }, before, grid);
+}
+
+/** Moves a plane with its centre, keeping sizes and turn; its masts go along. */
 export const movePlane = (project: Project, id: string, x: number, y: number): Project => updatePlane(project, id, { x, y });
 
-/** Removes a plane. The last one is never removed: a project without a surface has nothing to judge. */
+/**
+ * Removes a plane. The last one is never removed: a project without a surface has nothing to judge.
+ * The masts bound to the plane go with it — they were standing on it and lighting it.
+ */
 export function removePlane(project: Project, id: string): Project {
   if (project.grids.length <= 1) return project;
-  return { ...project, grids: project.grids.filter((g) => g.id !== id) };
+  return {
+    ...project,
+    grids: project.grids.filter((g) => g.id !== id),
+    lums: project.lums.filter((l) => l.plane !== id),
+  };
 }
 
 /** Copies a plane, shifted by a metre so that it does not sit exactly on the original. */
@@ -196,7 +235,17 @@ export function duplicatePlane(project: Project, id: string): { project: Project
     center: [source.center[0] + 1, source.center[1] + 1, source.center[2]],
     saved: undefined,
   };
-  return { project: { ...project, grids: [...project.grids, copy] }, grid: copy };
+  // A plane is copied with its masts: a second court beside the first comes with its own columns,
+  // each copy on its own plane, so the two can be moved apart later.
+  const bound = project.lums.filter((l) => l.plane === source.id);
+  const poles = new Map<number, number>();
+  let lum = project.lums.reduce((n, l) => Math.max(n, l.id + 1), 0);
+  let pole = project.lums.reduce((n, l) => Math.max(n, l.poleId + 1), 0);
+  const copies = bound.map((l) => {
+    if (!poles.has(l.poleId)) poles.set(l.poleId, pole++);
+    return { ...l, id: lum++, poleId: poles.get(l.poleId)!, plane: copy.id, pos: [l.pos[0] + 1, l.pos[1] + 1, l.pos[2]] as Vec3 };
+  });
+  return { project: { ...project, grids: [...project.grids, copy], lums: [...project.lums, ...copies] }, grid: copy };
 }
 
 /** The plane the panel and the plan work with: the chosen one, or the first. */

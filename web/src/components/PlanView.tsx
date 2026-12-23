@@ -19,6 +19,8 @@ interface Props {
   onNudgePlane: (id: string, dx: number, dy: number) => void;
   onSelectPlane: (id: string) => void;
   onSelect: (mast?: number, lum?: number) => void;
+  /** A click on a stand, a building or a ready-made model: the panels follow the pick. */
+  onPickObject?: (hit: { kind: 'stand' | 'building'; index: number } | { kind: 'decor'; id: string }) => void;
   /** Dragging one mast moves every mast: the layout is shifted rigidly, aim points stay put. */
   linked?: boolean;
   /** Targets of all masts, with the layout unchanged: the call the linked drag makes. */
@@ -311,6 +313,18 @@ export function PlanView(props: Props) {
         moved: false,
         ...(linked ? { start: scene.masts.map((m) => ({ id: m.id, x: m.x, y: m.y })), ox: mast.x, oy: mast.y } : {}),
       };
+    } else if (hit?.kind === 'stand' || hit?.kind === 'building') {
+      // Everything in the object is picked by a click, not only the masts: a stand, a block of a
+      // building, a ready-made model. The drag that follows pans the plan, as on the bare ground.
+      props.onPickObject?.({ kind: hit.kind, index: hit.kind === 'stand' ? hit.stand : hit.building });
+      drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
+    } else if (hit?.kind === 'decor') {
+      props.onPickObject?.({ kind: 'decor', id: hit.decor });
+      drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
+    } else if (hit?.kind === 'plane') {
+      // A click inside a plane chooses it: its numbers, its size and its masts come to the panels.
+      props.onSelectPlane(hit.plane);
+      drag.current = { kind: 'pan', px, py, view, moved: false, plane: hit.plane };
     } else {
       drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
     }

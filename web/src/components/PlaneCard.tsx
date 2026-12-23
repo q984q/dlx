@@ -6,6 +6,7 @@ import { formatLux, short } from '../render/colormap';
 import { SPORTS, sportById } from '../calc/sports';
 import { MARKINGS, markingName, markingOfSport } from '../render/markings';
 import { duplicatePlane, planeAngle, planeOf, removePlane, updatePlane } from '../project/planes';
+import { mastsOnPlane } from '../project/edit';
 import { NumberField } from './NumberField';
 
 interface Props {
@@ -122,6 +123,10 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
             <NumberField label="ширина, м" value={current.height} min={0.5} max={500} step={0.5} onCommit={(v) => apply((p) => updatePlane(p, current.id, { height: v }))} />
             <NumberField label="поворот, °" value={turn} min={-180} max={180} step={5} digits={0} onCommit={(v) => apply((p) => updatePlane(p, current.id, { angle: (v * Math.PI) / 180 }))} />
           </div>
+          <p className="muted small">
+            Длина и ширина меняются от центра плоскости: привязанные мачты остаются на своих местах. X и Y двигают её вместе с
+            мачтами, поворот идёт вокруг того же центра и уводит их с собой, высота мачт не меняется.
+          </p>
           <div className="row wrap small-row">
             <NumberField label="X центра, м" value={current.center[0]} step={0.5} onCommit={(v) => apply((p) => updatePlane(p, current.id, { x: v }))} />
             <NumberField label="Y центра, м" value={current.center[1]} step={0.5} onCommit={(v) => apply((p) => updatePlane(p, current.id, { y: v }))} />
@@ -131,6 +136,15 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
             {current.nx} × {current.ny} точек · шаг {short(current.width / current.nx)} × {short(current.height / current.ny)} м
             {current.saved ? ' · значения DIALux' : ''}
           </p>
+          {(() => {
+            const bound = mastsOnPlane(project, current.id);
+            if (!bound.length) return <p className="muted small">Мачт на этой плоскости нет: она судится светом соседних.</p>;
+            return (
+              <p className="muted small" title="Мачта, привязанная к плоскости, едет вместе с ней и уходит вместе с ней">
+                Мачт на плоскости: {bound.length} — двигаются, поворачиваются и удаляются вместе с ней.
+              </p>
+            );
+          })()}
           <div className="row wrap">
             <button
               title="Ещё одна такая же плоскость рядом"
@@ -142,7 +156,7 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
             >
               <Copy size={14} /> Дублировать
             </button>
-            <button className="ghost" disabled={countless} onClick={() => apply((p) => removePlane(p, current.id))} title={countless ? 'Последнюю плоскость убрать нельзя' : 'Убрать плоскость'}>
+            <button className="ghost" disabled={countless} onClick={() => apply((p) => removePlane(p, current.id))} title={countless ? 'Последнюю плоскость убрать нельзя' : 'Убрать плоскость вместе с привязанными к ней мачтами'}>
               <Trash2 size={14} /> Удалить
             </button>
           </div>

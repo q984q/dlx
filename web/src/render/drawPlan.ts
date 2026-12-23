@@ -2,7 +2,7 @@
 import { standRect } from '../calc/occlusion';
 import { roofLabel } from '../calc/roof';
 import { aimPoint } from '../calc/orientation';
-import type { Area, Building, Grid, Room, Shell, Stand, Vec3 } from '../model';
+import type { Area, Building, Decor, Grid, Room, Shell, Stand, Vec3 } from '../model';
 import { pitchFrame } from '../project/frame';
 import type { Mast } from '../project/edit';
 import { color, formatLux, grayLevel, heatCanvas, isoLevels, short } from './colormap';
@@ -30,6 +30,8 @@ export interface PlanScene {
   stands?: Stand[];
   /** Blocks that shade the pitch, as boxes on the ground. */
   buildings?: Building[];
+  /** Ready-made 3D models standing on the site; a click picks them by their footprint. */
+  decor?: Decor[];
   /** A room: the plan shows its walls and dimensions as well as the markings of its floor. */
   room?: Room;
   /** The underlay of the floor: football, basketball, a rink — see render/markings. */
@@ -56,6 +58,11 @@ export interface PlanScene {
   show: { heat: boolean; isolines: boolean; values: boolean; aims: boolean; shadows?: boolean };
   /** Share of the direct light each cell loses to solids, row-major over the grid. */
   shadow?: { grid: Grid; nx: number; ny: number; values: ArrayLike<number> };
+  /**
+   * The object the user has picked, drawn with a bright outline: a stand, a block or a model is
+   * picked by a click just like a mast, and the picture has to show which one it was.
+   */
+  picked?: { kind: 'stand' | 'building' | 'decor' | 'plane'; index?: number; id?: string };
   /** White surroundings for the printed report. */
   paper?: boolean;
   /** The false colours in shades of grey: the sheet for a black-and-white printer. */
@@ -395,6 +402,34 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     });
   }
 
+  // Ready-made 3D models: their footprint is drawn, because a model that can be clicked has to be
+  // seen first. The dashed circle is the same reach the click uses — no invisible targets.
+  for (const model of scene.decor ?? []) {
+    const reach = Math.max(3, 4 * (model.scale || 1));
+    const [px, py] = screen(model.x, model.y);
+    const r = Math.max(4, reach * view.scale);
+    ctx.beginPath();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = scene.paper ? 'rgba(90,80,150,0.45)' : 'rgba(196,176,255,0.4)';
+    ctx.lineWidth = 1;
+    ctx.arc(px, py, r, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.rect(px - 3, py - 3, 6, 6);
+    ctx.fillStyle = scene.paper ? '#6f5fb0' : '#c9b6ff';
+    ctx.fill();
+    ctx.strokeStyle = '#0e1521';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    if (scene.labels === false) continue;
+    ctx.font = "600 11px 'Inter Variable', system-ui, sans-serif";
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = scene.paper ? '#43386e' : '#d9ccff';
+    ctx.fillText(model.name, px + 7, py - 9);
+  }
+
   if (scene.shadow && scene.show.shadows && scene.shadow.values.length) {
     const { grid, nx, ny, values } = scene.shadow;
     const [ox, oy] = screen(...inArea(grid, -grid.width / 2, -grid.height / 2));
@@ -609,6 +644,55 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     }
   }
 
+  // The picked object gets a bright outline, the same colour as the mark in the 3D picture: a click
+  // has to show what it took. A stand and a block are outlined by their footprint, a model by the
+  // circle its click uses.
+  const outline: [number, number][][] = [];
+  const rings: { x: number; y: number; r: number }[] = [];
+  const pick = scene.picked;
+  if (pick?.kind === 'stand' && pick.index !== undefined && scene.field && scene.stands) {
+    const rect = standCorners(scene.field, scene.stands)[pick.index];
+    if (rect) outline.push(rect.map(([x, y]) => screen(x, y)));
+  }
+  if (pick?.kind === 'building' && pick.index !== undefined) {
+    const b = scene.buildings?.[pick.index];
+    if (b) {
+      const cos = Math.cos(b.angle);
+      const sin = Math.sin(b.angle);
+      outline.push(
+        ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as [number, number][]).map(([i, j]) => {
+          const [u, v] = [(i * b.w) / 2, (j * b.d) / 2];
+          return screen(b.x + u * cos - v * sin, b.y + u * sin + v * cos);
+        }),
+      );
+    }
+  }
+  if (pick?.kind === 'decor' && pick.id !== undefined) {
+    const model = (scene.decor ?? []).find((m) => m.id === pick.id);
+    if (model) {
+      const [px, py] = screen(model.x, model.y);
+      rings.push({ x: px, y: py, r: Math.max(5, Math.max(3, 4 * (model.scale || 1)) * view.scale) });
+    }
+  }
+  if (outline.length || rings.length) {
+    for (const pass of [0, 1] as const) {
+      ctx.strokeStyle = pass === 0 ? 'rgba(8,12,18,0.75)' : '#ffd166';
+      ctx.lineWidth = pass === 0 ? 5 : 2.5;
+      ctx.setLineDash([]);
+      for (const points of outline) {
+        ctx.beginPath();
+        points.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        ctx.closePath();
+        ctx.stroke();
+      }
+      for (const { x, y, r } of rings) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
+  }
+
   // Rings of the groups under the mast markers: a scheme reads as parts, not as seventy equal dots.
   if (scene.groups?.length) {
     for (const pass of [0, 1] as const) {
@@ -709,8 +793,21 @@ function drawLegend(ctx: CanvasRenderingContext2D, w: number, h: number, scaleMa
   }
 }
 
-/** Index of the luminaire or mast under the cursor, aim crosses first. */
-export function hitTest(scene: PlanScene, view: View, w: number, h: number, px: number, py: number) {
+/** What a click on the plan lands on: any object of the project, the smallest first. */
+export type PlanHit =
+  | { kind: 'aim'; lum: number; mast: number }
+  | { kind: 'mast'; mast: number }
+  | { kind: 'stand'; stand: number }
+  | { kind: 'building'; building: number }
+  | { kind: 'decor'; decor: string }
+  | { kind: 'plane'; plane: string };
+
+/**
+ * What is under the cursor: an aim point, a mast, a stand, a building, a 3D model, or a plane.
+ * Everything in the object can be picked by a click — the rule the customer asked for — and the
+ * order is from the smallest thing to the biggest, so a mast standing on a plane is the mast.
+ */
+export function hitTest(scene: PlanScene, view: View, w: number, h: number, px: number, py: number): PlanHit | null {
   const near = (p: Vec3 | [number, number], radius: number) => {
     const [x, y] = toScreen(view, w, h, p[0], p[1]);
     return Math.hypot(x - px, y - py) <= radius;
@@ -722,5 +819,42 @@ export function hitTest(scene: PlanScene, view: View, w: number, h: number, px: 
     if (target && near(target, 9)) return { kind: 'aim' as const, lum: lum.id, mast: lum.poleId };
   }
   for (const mast of scene.masts) if (near([mast.x, mast.y], 13)) return { kind: 'mast' as const, mast: mast.id };
+  // A click in metres, for the objects that are drawn as areas rather than as marks.
+  const [wx, wy] = toWorld(view, w, h, px, py);
+  if (scene.stands?.length && scene.field) {
+    const frame = pitchFrame(scene.field);
+    for (let k = 0; k < scene.stands.length; k++) {
+      const [u0, v0, u1, v1] = standRect(frame, scene.stands[k]);
+      const [x0, y0] = frame.world(u0, v0);
+      const [x1, y1] = frame.world(u1, v1);
+      if (wx >= Math.min(x0, x1) && wx <= Math.max(x0, x1) && wy >= Math.min(y0, y1) && wy <= Math.max(y0, y1)) {
+        return { kind: 'stand' as const, stand: k };
+      }
+    }
+  }
+  for (let k = 0; k < (scene.buildings?.length ?? 0); k++) {
+    const b = scene.buildings![k];
+    const dx = wx - b.x;
+    const dy = wy - b.y;
+    const cos = Math.cos(-b.angle);
+    const sin = Math.sin(-b.angle);
+    if (Math.abs(dx * cos - dy * sin) <= b.w / 2 && Math.abs(dx * sin + dy * cos) <= b.d / 2) {
+      return { kind: 'building' as const, building: k };
+    }
+  }
+  for (const model of scene.decor ?? []) {
+    // A model is picked by its footprint: a metre per unit of scale around its base point.
+    if (Math.hypot(wx - model.x, wy - model.y) <= Math.max(3, 4 * (model.scale || 1))) {
+      return { kind: 'decor' as const, decor: model.id };
+    }
+  }
+  const planes = [...(scene.planes ?? [])].reverse();
+  for (const { grid } of planes) {
+    const dx = wx - grid.center[0];
+    const dy = wy - grid.center[1];
+    const u = dx * grid.ax[0] + dy * grid.ax[1];
+    const v = dx * grid.ay[0] + dy * grid.ay[1];
+    if (Math.abs(u) <= grid.width / 2 && Math.abs(v) <= grid.height / 2) return { kind: 'plane' as const, plane: grid.id };
+  }
   return null;
 }

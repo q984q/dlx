@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { getModel } from '../render3d/modelStore';
 import { whenSurfacesReady } from '../render3d/surfaces';
-import { Stadium, type CameraPreset, type StadiumView } from '../render3d/stadium';
+import { Stadium, type CameraPreset, type Pick3D, type StadiumView } from '../render3d/stadium';
 
 interface Props {
   project: Project;
@@ -28,6 +28,10 @@ interface Props {
   grLimit?: number;
   /** Min, average and max of the calculation: the legend says what the colours mean. */
   stats?: { min: number; avg: number; max: number };
+  /** What a click in the picture picked: a lamp, a mast, a stand, a block, a model or a plane. */
+  onPick?: (pick: Pick3D | null) => void;
+  /** The object the panels are about: it gets an outline in the picture. */
+  selected?: Pick3D;
 }
 
 /** Parsed models by key: a grandstand is loaded once and then copied for every corner of the site. */
@@ -99,9 +103,16 @@ export default function View3D({
   labels = true,
   grLimit = 50,
   stats,
+  onPick,
+  selected,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
+  /** The click handler of the latest render: the listeners are attached once, the props change. */
+  const pickHandler = useRef(onPick);
+  useEffect(() => {
+    pickHandler.current = onPick;
+  }, [onPick]);
   const framed = useRef(false);
   /** Re-frames the chosen preset after a resize, until the user moves the camera. */
   const reframe = useRef<() => void>(() => {});
@@ -203,6 +214,48 @@ export default function View3D({
     };
   }, [backdrop]);
 
+  // A click picks the object under the pointer — a mast, a lamp, a stand, a block, a model or a
+  // plane — and the panels follow. A drag turns the camera, so only a click without movement counts.
+  useEffect(() => {
+    const w = world.current;
+    if (!w || backdrop) return;
+    const canvas = w.renderer.domElement;
+    const ndc = new THREE.Vector2();
+    const under = (e: PointerEvent): Pick3D | null => {
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -(((e.clientY - rect.top) / rect.height) * 2 - 1));
+      return w.stadium.pickAt(w.camera, ndc);
+    };
+    let down: { x: number; y: number; at: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 0) down = { x: e.clientX, y: e.clientY, at: Date.now() };
+    };
+    const onUp = (e: PointerEvent) => {
+      const start = down;
+      down = null;
+      if (!start || e.button !== 0) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5 || Date.now() - start.at > 700) return;
+      pickHandler.current?.(under(e));
+    };
+    let hovered = 0;
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons) return;
+      const now = Date.now();
+      if (now - hovered < 70) return;
+      hovered = now;
+      canvas.style.cursor = under(e) ? 'pointer' : '';
+    };
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointermove', onMove);
+    return () => {
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.style.cursor = '';
+    };
+  }, [backdrop]);
+
   useEffect(() => {
     const w = world.current;
     if (!w) return;
@@ -216,6 +269,7 @@ export default function View3D({
       selectedLum,
       grid,
       floorSurface: walking,
+      selected,
     });
     reframe.current = () => {
       const side = 0.04 + covered() / Math.max(1, host.current!.clientWidth);
@@ -227,7 +281,7 @@ export default function View3D({
       reframe.current();
     }
     w.render();
-  }, [project, grid, scaleMax, aims, selectedMast, selectedLum, mode, beams, preset, backdrop, labels, walking]);
+  }, [project, grid, scaleMax, aims, selectedMast, selectedLum, mode, beams, preset, backdrop, labels, walking, selected]);
 
   useEffect(() => {
     const w = world.current;

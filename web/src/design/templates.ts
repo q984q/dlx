@@ -383,8 +383,11 @@ function assemble(t: SiteTemplate, types: LumType[], lamp: LumType, perMast: num
   const stands = templateStands(t);
   if (stands.length) project = { ...project, stands };
   const poles: number[] = [];
+  // The masts belong to the plane of the object: a field dragged to another place takes its light
+  // with it (see project/planes). A hall has no masts — its luminaires hang from the ceiling.
+  const plane = project.grids[0]?.id;
   for (const mast of templateMasts(t, behindStands)) {
-    const added = addMast(project, mast.x, mast.y, mast.z, lamp, perMast);
+    const added = addMast(project, mast.x, mast.y, mast.z, lamp, perMast, plane);
     project = added.project;
     poles.push(added.poleId);
   }

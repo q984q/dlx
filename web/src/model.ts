@@ -41,6 +41,12 @@ export interface Luminaire {
   /** Id of the group this lamp belongs to (see `LumGroup`); absent means it stands on its own. */
   group?: string;
   /**
+   * Id of the calculation plane this lamp belongs to (see `Grid`). A mast of a pitch is bound to the
+   * plane it lights: moving, turning or resizing that plane carries its masts, their mounting points
+   * and their aims with it. Absent means the lamp stays where it is, whatever happens to the planes.
+   */
+  plane?: string;
+  /**
    * The aim was set by the program and may be recalculated when the scheme changes: a new mast takes
    * its share of the pitch, so the old masts must give way. `false` means the user aimed this lamp by
    * hand and nothing touches it.

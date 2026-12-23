@@ -171,6 +171,22 @@ export function Inspector(props: Props) {
         <NumberField label="Y, м" value={mast.y} onCommit={(y) => apply((p) => edit.moveMast(p, mast.id, { y }))} />
         <NumberField label="Высота, м" value={mast.z} min={1} max={80} step={1} onCommit={(z) => apply((p) => edit.moveMast(p, mast.id, { z }))} />
         {typeSelect(common, (id) => type(id) && apply((p) => edit.setMastType(p, mast.id, type(id)!)))}
+        {!room && project.grids.length > 0 && (
+          <label className="field" title="Мачта привязана к плоскости: она едет вместе с ней и уходит вместе с ней. «Не привязана» — стоит на месте, что бы ни делали с плоскостями">
+            <span>Плоскость</span>
+            <select
+              value={edit.planeOfMast(project, mast.id) ?? ''}
+              onChange={(e) => apply((p) => edit.setMastPlane(p, mast.id, e.target.value || undefined))}
+            >
+              <option value="">не привязана</option>
+              {project.grids.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {!!project.emergencyShare && (
           <label className="check" title="Светильники этой мачты не горят, когда пропадает питание">
             <input

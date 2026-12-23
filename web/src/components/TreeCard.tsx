@@ -16,19 +16,23 @@ import { markingName } from '../render/markings';
 
 interface Props {
   project: Project;
-  /** The mast or lamp the plan has selected. */
-  selection: { mast?: number; lum?: number };
+  /** The object the plan or the 3D picture has selected. */
+  selection: { mast?: number; lum?: number; plane?: string; stand?: number; building?: number; decor?: string };
   /** The plane the numbers work with. */
   gridId?: string;
   onPickMast: (mast: number, lum?: number) => void;
   onPickPlane: (id: string) => void;
+  /** A stand, a block of a building, a ready-made model: everything is picked by a click. */
+  onPickStand: (index: number) => void;
+  onPickBuilding: (index: number) => void;
+  onPickDecor: (id: string) => void;
   /** Illuminance of every plane, so the lines say what each one is worth. */
   results: Map<string, Stats>;
 }
 
 type Group = 'lums' | 'masts' | 'planes' | 'scene';
 
-export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, results }: Props) {
+export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, onPickStand, onPickBuilding, onPickDecor, results }: Props) {
   const [open, setOpen] = useState<Set<Group>>(() => new Set<Group>(['masts', 'planes']));
   const poles = masts(project);
   const lampTypes = project.types
@@ -94,20 +98,39 @@ export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, 
           <Rows3 size={13} />,
           'Мачты',
           poles.length,
-          poles.map((mast, k) => (
-            <button
-              key={mast.id}
-              className={selection.mast === mast.id ? 'tree-row active' : 'tree-row'}
-              onClick={() => onPickMast(mast.id)}
-              title={`Мачта М${k + 1}: X ${short(mast.x)}, Y ${short(mast.y)}, высота ${short(mast.z)} м`}
-            >
-              <span className="tree-dot" />
-              <span className="tree-title">М{k + 1}</span>
-              <em>
-                {short(mast.z)} м · {mast.lums.length} св.
-              </em>
-            </button>
-          )),
+          // Masts stand under the plane they are bound to: a plane moves and its masts go with it.
+          [
+            ...project.grids.map((grid) => ({
+              key: grid.id,
+              name: grid.name,
+              list: poles.filter((m) => m.lums[0]?.plane === grid.id),
+            })),
+            { key: 'none', name: 'не привязаны', list: poles.filter((m) => !m.lums[0]?.plane) },
+          ]
+            .filter((group) => group.list.length)
+            .map((group) => (
+              <div key={group.key}>
+                <div className="tree-row static" title="Мачты этого поля едут вместе с ним и уходят вместе с ним">
+                  <span className="tree-dot" />
+                  <span className="tree-title muted">{group.name}</span>
+                  <em>{group.list.length}</em>
+                </div>
+                {group.list.map((mast) => (
+                  <button
+                    key={mast.id}
+                    className={selection.mast === mast.id ? 'tree-row active' : 'tree-row'}
+                    onClick={() => onPickMast(mast.id)}
+                    title={`Мачта М${poles.indexOf(mast) + 1}: X ${short(mast.x)}, Y ${short(mast.y)}, высота ${short(mast.z)} м`}
+                  >
+                    <span className="tree-dot" />
+                    <span className="tree-title">М{poles.indexOf(mast) + 1}</span>
+                    <em>
+                      {short(mast.z)} м · {mast.lums.length} св.
+                    </em>
+                  </button>
+                ))}
+              </div>
+            )),
         )}
 
         {branch(
@@ -118,7 +141,11 @@ export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, 
           project.grids.map((grid) => (
             <button
               key={grid.id}
-              className={grid.id === planeOf(project, gridId)?.id ? 'tree-row active' : 'tree-row'}
+              className={
+                grid.id === selection.plane || (selection.plane === undefined && grid.id === planeOf(project, gridId)?.id)
+                  ? 'tree-row active'
+                  : 'tree-row'
+              }
               onClick={() => onPickPlane(grid.id)}
               title={`${grid.name}: ${grid.nx} × ${grid.ny} точек, высота ${short(grid.center[2])} м`}
             >
@@ -136,13 +163,17 @@ export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, 
           )),
         )}
 
-        {(project.stands?.length || project.shell || project.room || project.decor?.length) && (
+        {(project.stands?.length || project.buildings?.length || project.shell || project.room || project.decor?.length) && (
           <div className="tree-branch">
             <div className="tree-row static">
               <span className="tree-dot" />
               <span className="tree-title">Сцена</span>
               <b className="tree-count">
-                {(project.stands?.length ?? 0) + (project.shell ? 1 : 0) + (project.room ? 1 : 0) + (project.decor?.length ?? 0)}
+                {(project.stands?.length ?? 0) +
+                  (project.buildings?.length ?? 0) +
+                  (project.shell ? 1 : 0) +
+                  (project.room ? 1 : 0) +
+                  (project.decor?.length ?? 0)}
               </b>
             </div>
             <div className="tree-children">
@@ -159,19 +190,41 @@ export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, 
                   <em>{short(project.shell.length)} × {short(project.shell.width)} м</em>
                 </div>
               )}
+              {project.buildings?.map((block, k) => (
+                <button
+                  key={`b${k}`}
+                  className={selection.building === k ? 'tree-row active' : 'tree-row'}
+                  onClick={() => onPickBuilding(k)}
+                  title={`Блок ${k + 1}: ${short(block.w)} × ${short(block.d)} м, высота ${short(block.h)} м`}
+                >
+                  <span className="tree-dot" />
+                  <span className="tree-title">Блок {k + 1}</span>
+                  <em>{short(block.h)} м</em>
+                </button>
+              ))}
               {project.stands?.map((stand, k) => (
-                <div className="tree-row static" key={`${stand.side}-${k}`}>
+                <button
+                  key={`${stand.side}-${k}`}
+                  className={selection.stand === k ? 'tree-row active' : 'tree-row'}
+                  onClick={() => onPickStand(k)}
+                  title="Трибуна: ряды, козырёк и место — в карточке «Проект»"
+                >
                   <span className="tree-dot" />
                   <span className="tree-title">Трибуна {stand.side === 'north' ? 'север' : stand.side === 'south' ? 'юг' : stand.side === 'east' ? 'восток' : 'запад'}</span>
                   <em>{stand.rows} ряд.</em>
-                </div>
+                </button>
               ))}
               {project.decor?.map((model) => (
-                <div className="tree-row static" key={model.id}>
+                <button
+                  key={model.id}
+                  className={selection.decor === model.id ? 'tree-row active' : 'tree-row'}
+                  onClick={() => onPickDecor(model.id)}
+                  title="Готовая 3D-модель: убрать или поставить — в карточке «3D-модели»"
+                >
                   <span className="tree-dot" />
                   <span className="tree-title">{model.name}</span>
                   <em>3D</em>
-                </div>
+                </button>
               ))}
             </div>
           </div>

@@ -95,6 +95,21 @@ export interface PersonView {
   height?: number;
 }
 
+/**
+ * What a click in the picture lands on. Every object of the project can be picked, not only the
+ * masts: a stand, a block of a building, a ready-made model, a calculation plane.
+ */
+/** Registers a mesh as something a click can land on, with the object it stands for. */
+type Pickable = <T extends THREE.Object3D>(object: T, pick: Pick3D) => T;
+
+export type Pick3D =
+  | { kind: 'lum'; id: number; mast: number }
+  | { kind: 'mast'; id: number }
+  | { kind: 'stand'; id: number }
+  | { kind: 'building'; id: number }
+  | { kind: 'decor'; id: string }
+  | { kind: 'plane'; id: string };
+
 export interface StadiumView {
   mode: 'photo' | 'lux';
   scaleMax: number;
@@ -110,6 +125,8 @@ export interface StadiumView {
    * it, because the plane would cut the person at 0,8 m.
    */
   floorSurface?: boolean;
+  /** The object the panels are about: it gets an outline in the picture. */
+  selected?: Pick3D;
 }
 
 export type CameraPreset = 'overview' | 'stand' | 'player' | 'top';
@@ -235,6 +252,8 @@ export class Stadium {
   /** The ceiling of a room and its height: it goes away only when the camera looks down on it. */
   private lid?: THREE.Mesh;
   private lidAt = 0;
+  /** Meshes a click can land on, each carrying what it stands for in `userData.pick`. */
+  private pickables: THREE.Object3D[] = [];
   private person?: THREE.Group;
   /** The ready-made worker the person is made of, and the model it is copied from. */
   private worker?: Worker;
@@ -477,8 +496,15 @@ export class Stadium {
     this.faces = [];
     this.shell = [];
     this.lid = undefined;
+    this.pickables = [];
+    const pickable = <T extends THREE.Object3D>(object: T, pick: Pick3D): T => {
+      object.userData.pick = pick;
+      this.pickables.push(object);
+      return object;
+    };
+    this.addPlanePickers(project, pickable);
     if (project.room) {
-      this.buildRoom(project, level, view);
+      this.buildRoom(project, level, view, pickable);
       return;
     }
     const group = this.objects;
@@ -498,7 +524,7 @@ export class Stadium {
         const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.12), steel);
         bracket.rotation.z = Math.atan2(field.center[1] - mast.y, field.center[0] - mast.x);
         bracket.position.set(mast.x, mast.y, mast.z);
-        group.add(bracket);
+        group.add(pickable(bracket, { kind: 'mast', id: mast.id }));
       } else if (project.shell) {
         // Under a tent the floodlights hang from the shell, not from a pole standing on the grass.
         const top = shellTopAt(project.shell, mast.x, mast.y);
@@ -506,22 +532,22 @@ export class Stadium {
           const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, top - mast.z, 6), steel);
           cable.rotation.x = Math.PI / 2;
           cable.position.set(mast.x, mast.y, (top + mast.z) / 2);
-          group.add(cable);
+          group.add(pickable(cable, { kind: 'mast', id: mast.id }));
           const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.06), steel);
           plate.position.set(mast.x, mast.y, top - 0.03);
-          group.add(plate);
+          group.add(pickable(plate, { kind: 'mast', id: mast.id }));
         }
       } else {
         const thick = Math.max(0.55, Math.min(1.5, height / 26));
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.17 * thick, 0.42 * thick, height + 0.3, 14), steel);
         pole.rotation.x = Math.PI / 2;
         pole.position.set(mast.x, mast.y, level + (height + 0.3) / 2);
-        group.add(pole);
+        group.add(pickable(pole, { kind: 'mast', id: mast.id }));
         // A footing on the ground: from above a mast reads as a base plate, not as a loose stroke.
         const footing = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * thick, 0.72 * thick, 0.18, 14), body);
         footing.rotation.x = Math.PI / 2;
         footing.position.set(mast.x, mast.y, level + 0.09);
-        group.add(footing);
+        group.add(pickable(footing, { kind: 'mast', id: mast.id }));
       }
 
       // All luminaires of a mast share one mounting point in the project; lay them out on a
@@ -536,7 +562,7 @@ export class Stadium {
         const bar = new THREE.Mesh(new THREE.BoxGeometry(perRow * 0.74 + 0.3, 0.14, 0.14), steel);
         bar.rotation.z = Math.atan2(side.y, side.x);
         bar.position.set(mast.x, mast.y, mast.z - row * 0.7);
-        group.add(bar);
+        group.add(pickable(bar, { kind: 'mast', id: mast.id }));
       }
 
       const facing = new THREE.Vector3();
@@ -557,7 +583,7 @@ export class Stadium {
         const box = new THREE.Mesh(lamp, [body, body, body, body, body, selected ? hot : face]);
         box.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r0, r1, r2));
         box.position.copy(position);
-        group.add(box);
+        group.add(pickable(box, { kind: 'lum', id: lum.id, mast: mast.id }));
 
         const sprite = new THREE.Sprite(
           new THREE.SpriteMaterial({
@@ -607,11 +633,19 @@ export class Stadium {
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.28 })));
     }
     if (!project.room) group.add(goals(field, level));
-    if (project.grids.length > 1) group.add(planeFrames(project.grids, view.grid?.id));
-    if (project.stands?.length) group.add(grandstands(field, project.stands, level, this.lights));
+    // The calculation planes are drawn even when there is only one: a click inside a plane picks
+    // it, and what can be picked has to be seen. The plane the numbers are about is the bright one.
+    group.add(planeFrames(project.grids, view.grid?.id));
+    if (project.stands?.length) {
+      group.add(grandstands(field, project.stands, level, this.lights, (mesh, index) => pickable(mesh, { kind: 'stand', id: index })));
+    }
     if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
-    const solid = project.buildings?.filter((b) => b.h > 0.01) ?? [];
-    if (solid.length) group.add(buildingBlocks(solid, level, this.lights));
+    const solid = (project.buildings ?? []).map((b, index) => ({ b, index })).filter(({ b }) => b.h > 0.01);
+    if (solid.length) {
+      group.add(buildingBlocks(solid, level, this.lights, (mesh, index) => pickable(mesh, { kind: 'building', id: index })));
+    }
+    this.collectDecor();
+    this.mark(view);
     if (project.shell) group.add(domeShell(project.shell, level, this.faces, this.lights));
   }
 
@@ -619,7 +653,7 @@ export class Stadium {
    * A room is not a pitch. Four see-through walls, a ceiling, and luminaires hanging exactly where
    * the calculation puts them: on site a metre of this model is a metre of the real room.
    */
-  private buildRoom(project: Project, level: number, view: StadiumView) {
+  private buildRoom(project: Project, level: number, view: StadiumView, pickable: Pickable) {
     const room = project.room!;
     const surface = isSurface(project.surface) && project.surface !== 'grass' ? project.surface : undefined;
     const group = this.objects;
@@ -704,7 +738,7 @@ export class Stadium {
       const box = new THREE.Mesh(lamp, [body, body, body, body, body, selected ? hot : face]);
       box.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r0, r1, r2));
       box.position.copy(position);
-      group.add(box);
+      group.add(pickable(box, { kind: 'lum', id: lum.id, mast: lum.poleId }));
 
       // A pendant rod up to the ceiling: that is how a room luminaire is actually mounted.
       const drop = level + roofHeightAt(room, position.x, position.y) - position.z;
@@ -739,7 +773,11 @@ export class Stadium {
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.3 })));
     }
     if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
-    if (project.grids.length > 1) group.add(planeFrames(project.grids, view.grid?.id));
+    // The calculation planes are drawn even when there is only one: a click inside a plane picks
+    // it, and what can be picked has to be seen. The plane the numbers are about is the bright one.
+    group.add(planeFrames(project.grids, view.grid?.id));
+    this.collectDecor();
+    this.mark(view);
   }
 
   /**
@@ -838,8 +876,11 @@ export class Stadium {
       pivot.position.set(decor.x, decor.y, decor.level ?? 0);
       pivot.rotation.z = (decor.angle * Math.PI) / 180;
       pivot.scale.setScalar(decor.scale || 1);
+      // A model is picked by its own meshes: a click on a stand model selects that model.
+      pivot.userData.pick = { kind: 'decor', id: decor.id };
       group.add(pivot);
     }
+    this.collectDecor();
   }
 
   /**
@@ -904,6 +945,64 @@ export class Stadium {
         (camera.position.x - wall.at.x) * wall.out.x + (camera.position.y - wall.at.y) * wall.out.y <= 0.02;
     }
     if (this.lid) this.lid.visible = camera.position.z <= this.lidAt + 0.05;
+  }
+
+  /**
+   * An invisible rectangle over every calculation plane, so that a click on the ground selects the
+   * plane that is judged there. It is not drawn (opacity 0), only hit by the ray.
+   */
+  private addPlanePickers(project: Project, pickable: Pickable) {
+    const invisible = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    for (const grid of project.grids) {
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(grid.width, grid.height), invisible);
+      quad.position.set(grid.center[0], grid.center[1], grid.center[2] + 0.02);
+      quad.rotation.z = Math.atan2(grid.ax[1], grid.ax[0]);
+      this.objects.add(pickable(quad, { kind: 'plane', id: grid.id }));
+    }
+  }
+
+  /** Ready-made models are loaded after the scene is built: their meshes join the pick list. */
+  private collectDecor() {
+    this.decor?.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && object.userData.pick) this.pickables.push(object);
+    });
+  }
+
+  /** An outline around the chosen object, so that a click in the picture shows what it picked. */
+  private mark(view: StadiumView) {
+    const selected = view.selected;
+    if (!selected) return;
+    const box = new THREE.Box3();
+    let found = false;
+    for (const mesh of this.pickables) {
+      const pick = mesh.userData.pick as Pick3D | undefined;
+      if (!pick || pick.kind !== selected.kind || String(pick.id) !== String(selected.id)) continue;
+      box.expandByObject(mesh);
+      found = true;
+    }
+    if (!found || box.isEmpty()) return;
+    const helper = new THREE.Box3Helper(box, new THREE.Color('#ffd166'));
+    const line = helper.material as THREE.LineBasicMaterial;
+    line.transparent = true;
+    line.opacity = 0.9;
+    line.depthTest = false;
+    this.objects.add(helper);
+  }
+
+  /**
+   * What the pointer is over, in the picture: a lamp, a mast, a stand, a building, a model or a
+   * plane. The meshes carry their own answer (see `userData.pick`), so a click selects the object
+   * the user sees instead of guessing from the model.
+   */
+  pickAt(camera: THREE.Camera, ndc: THREE.Vector2): Pick3D | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    for (const hit of ray.intersectObjects(this.pickables, false)) {
+      const pick = hit.object.userData.pick as Pick3D | undefined;
+      if (pick) return pick;
+    }
+    return null;
   }
 
   /**
@@ -1300,7 +1399,7 @@ function disposeChildren(group: THREE.Group, keep: THREE.Texture) {
 }
 
 /** Grandstands as stepped seating with a canopy: the same solids that cast the shadows. */
-function grandstands(field: Area, list: Stand[], level: number, lights: LightSet): THREE.Group {
+function grandstands(field: Area, list: Stand[], level: number, lights: LightSet, pick: (mesh: THREE.Object3D, index: number) => void): THREE.Group {
   const frame = pitchFrame(field);
   const group = new THREE.Group();
   const concrete = lights.material({ color: '#596277', emissive: '#1b2434' });
@@ -1308,7 +1407,8 @@ function grandstands(field: Area, list: Stand[], level: number, lights: LightSet
   // Slightly see-through, so that the canopy of the near stand does not hide the touchline.
   const canopy = lights.material({ color: '#8b96ad', emissive: '#10162a', transparent: true, opacity: 0.62 });
   const steel = lights.material({ color: '#8d98ab', emissive: '#283143' });
-  for (const s of list) {
+  list.forEach((s, index) => {
+    const picked = (mesh: THREE.Object3D) => pick(mesh, index);
     const along = alongTouchline(s);
     const [tx, ty] = along ? frame.eu : frame.ev;
     const [ox, oy] = (along ? frame.ev : frame.eu).map((v) => v * sideSign(s));
@@ -1319,6 +1419,7 @@ function grandstands(field: Area, list: Stand[], level: number, lights: LightSet
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), material);
       mesh.rotation.z = angle;
       mesh.position.set(field.center[0] + tx * a + ox * (offset + b), field.center[1] + ty * a + oy * (offset + b), level + z);
+      picked(mesh);
       group.add(mesh);
     };
     for (let row = 0; row < s.rows; row++) {
@@ -1326,26 +1427,32 @@ function grandstands(field: Area, list: Stand[], level: number, lights: LightSet
       const top = seats[row % 2];
       box(s.length, s.rowDepth, height, [concrete, concrete, concrete, concrete, top, concrete], 0, (row + 0.5) * s.rowDepth, height / 2);
     }
-    if (s.roof === undefined) continue;
+    if (s.roof === undefined) return;
     const depth = standDepth(s);
     box(s.length, depth, CANOPY_THICKNESS, canopy, 0, depth / 2, s.roof + CANOPY_THICKNESS / 2);
     const columns = Math.max(2, Math.round(s.length / 12) + 1);
     for (let k = 0; k < columns; k++) {
       box(0.25, 0.25, s.roof, steel, -s.length / 2 + 0.2 + (k * (s.length - 0.4)) / (columns - 1), depth - 0.2, s.roof / 2);
     }
-  }
+  });
   return group;
 }
 
 /** Buildings and other blocks from the drawing, as plain grey prisms. */
-function buildingBlocks(list: Building[], level: number, lights: LightSet): THREE.Group {
+function buildingBlocks(
+  list: { b: Building; index: number }[],
+  level: number,
+  lights: LightSet,
+  pick: (mesh: THREE.Object3D, index: number) => void,
+): THREE.Group {
   const group = new THREE.Group();
   const wall = lights.material({ color: '#3a4356', emissive: '#0c121c' });
   const top = lights.material({ color: '#4b556c', emissive: '#1c2432' });
-  for (const b of list) {
+  for (const { b, index } of list) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.d, b.h), [wall, wall, wall, wall, top, wall]);
     mesh.rotation.z = b.angle;
     mesh.position.set(b.x, b.y, level + b.h / 2);
+    pick(mesh, index);
     group.add(mesh);
   }
   return group;

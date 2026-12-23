@@ -98,8 +98,24 @@ export function addLum(project: Project, poleId: number): Project {
   const mine = project.lums.filter((l) => l.poleId === poleId);
   const last = mine[mine.length - 1];
   if (!last) return project;
+  // The new lamp joins the mast it is hung on, plane and group included.
   return reaimAuto({ ...project, lums: [...project.lums, { ...last, id: nextId(project), auto: true }] });
 }
+
+/**
+ * Binds a mast to a calculation plane, or unbinds it with `undefined`: a mast that is bound travels
+ * with its plane (see `movePlane` in project/planes), one that is not stays where it stands.
+ */
+export function setMastPlane(project: Project, poleId: number, plane: string | undefined): Project {
+  return mapLums(project, (l) => (l.poleId === poleId ? { ...l, plane } : l));
+}
+
+/** The plane a mast belongs to, if any: the first lamp of the pole says it for all of them. */
+export const planeOfMast = (project: Project, poleId: number): string | undefined =>
+  project.lums.find((l) => l.poleId === poleId)?.plane;
+
+/** The masts standing on a plane, in pitch coordinates. */
+export const mastsOnPlane = (project: Project, plane: string) => masts(project).filter((m) => m.lums[0]?.plane === plane);
 
 export function removeMast(project: Project, poleId: number): Project {
   // The masts that stay take over the pitch the removed one used to light.
@@ -198,7 +214,7 @@ export function mastsBelowRoof(project: Project): { id: number; top: number }[] 
   return out;
 }
 
-export function addMast(project: Project, x: number, y: number, z: number, type: LumType, count: number) {
+export function addMast(project: Project, x: number, y: number, z: number, type: LumType, count: number, plane?: string) {
   const poleId = nextPole(project);
   const id = nextId(project);
   const rot = rotationFrom({ azimuth: 0, tilt: 45, spin: 0 });
@@ -211,6 +227,7 @@ export function addMast(project: Project, x: number, y: number, z: number, type:
     flux: type.flux,
     power: type.power,
     factor: 1,
+    ...(plane ? { plane } : {}),
   }));
   // A new mast takes its share of the pitch, so every aim the program set earlier is cut again —
   // otherwise the first mast keeps flooding the whole field and the light ends up in hot spots.

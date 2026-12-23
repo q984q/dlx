@@ -40,6 +40,7 @@ import { demoProject } from './project/demo';
 import { DEFAULT_ROOM, roomProject } from './project/room';
 import { forgetProject, keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
 import { TYPICAL } from './design/library';
+import type { Pick3D } from './render3d/stadium';
 import { projectFromLink, shareLink } from './project/share';
 import { fmt, niceScale, plural, short } from './render/colormap';
 import { markingOf } from './render/markings';
@@ -128,7 +129,19 @@ export function App() {
   const [doc, setDoc] = useState<Doc | null>(null);
   const [original, setOriginal] = useState<Project | null>(null);
   const [loadCount, setLoadCount] = useState(0);
-  const [selection, setSelection] = useState<{ mast?: number; lum?: number }>({});
+  /**
+   * What the user has picked: a mast, one of its lamps, a plane, a stand, a block of a building or a
+   * ready-made model. One object at a time — the panels on the right and the marks in the picture
+   * follow it. A click on the plan, a click in the 3D picture and a line of the tree all land here.
+   */
+  const [selection, setSelection] = useState<{
+    mast?: number;
+    lum?: number;
+    plane?: string;
+    stand?: number;
+    building?: number;
+    decor?: string;
+  }>({});
   /** The group of luminaires the panel tunes, picked in its list or on the plan. */
   const [group, setGroup] = useState<string | undefined>();
   const [gridId, setGridId] = useState('');
@@ -487,6 +500,53 @@ export function App() {
   }, [undo, redo, designer]);
 
   const grid = project?.grids.find((g) => g.id === gridId) ?? project?.grids[0];
+
+  /** The pick as the 3D scene names it, for the outline around the chosen object. */
+  const marked = useMemo<Pick3D | undefined>(() => {
+    if (selection.lum !== undefined) return { kind: 'lum', id: selection.lum, mast: selection.mast ?? 0 };
+    if (selection.mast !== undefined) return { kind: 'mast', id: selection.mast };
+    if (selection.plane !== undefined) return { kind: 'plane', id: selection.plane };
+    if (selection.stand !== undefined) return { kind: 'stand', id: selection.stand };
+    if (selection.building !== undefined) return { kind: 'building', id: selection.building };
+    if (selection.decor !== undefined) return { kind: 'decor', id: selection.decor };
+    return undefined;
+  }, [selection]);
+
+  /**
+   * A click on an object — on the plan, in the 3D picture or in the tree. Every object of the
+   * project can be picked, not only the masts: a stand, a block of a building, a ready-made model or
+   * a calculation plane. The panels follow the pick, and a click on the empty ground clears it.
+   */
+  const pickObject = (hit: Pick3D | null) => {
+    if (!hit) {
+      setSelection({});
+      return;
+    }
+    if (hit.kind === 'lum') {
+      setSelection({ mast: hit.mast, lum: hit.id });
+      setPanel('lum');
+      setGroup(project?.lums.find((l) => l.id === hit.id)?.group);
+      return;
+    }
+    if (hit.kind === 'mast') {
+      setSelection({ mast: hit.id });
+      setPanel('lum');
+      setGroup(project?.lums.find((l) => l.poleId === hit.id)?.group);
+      return;
+    }
+    if (hit.kind === 'plane') {
+      setSelection({ plane: hit.id });
+      setGridId(hit.id);
+      setPanel('planes');
+      return;
+    }
+    // A stand, a block of a building or a model is edited by the cards of the left pane «Проект».
+    if (hit.kind === 'stand') setSelection({ stand: hit.id });
+    else if (hit.kind === 'building') setSelection({ building: hit.id });
+    else setSelection({ decor: hit.id });
+    setPane('project');
+    setPaneOpen(true);
+  };
   /** Light the walls send back in a room; zero everywhere else. */
   const indirect = useMemo(() => {
     const room = project ? enclosure(project) : undefined;
@@ -564,6 +624,16 @@ export function App() {
       masts,
       stands: project?.stands,
       buildings: project?.buildings,
+      decor: project?.decor,
+      // The picked stand, block or model is outlined on the plan, as the mast is marked by a ring.
+      picked:
+        selection.stand !== undefined
+          ? { kind: 'stand' as const, index: selection.stand }
+          : selection.building !== undefined
+            ? { kind: 'building' as const, index: selection.building }
+            : selection.decor !== undefined
+              ? { kind: 'decor' as const, id: selection.decor }
+              : undefined,
       room: project?.room,
       marking: project ? markingOf(project) : undefined,
       // A plane with its own underlay (a volleyball court on the floor of a hall) says so on the plan.
@@ -622,7 +692,8 @@ export function App() {
     if (!project) return;
     const type = project.types.find((t) => t.id === newMast.typeId) ?? project.types[0];
     if (!type) return;
-    const added = edit.addMast(project, x, y, edit.groundHeight(project) + newMast.z, type, newMast.count);
+    // The mast is bound to the plane that is chosen now: it travels with that plane and goes with it.
+    const added = edit.addMast(project, x, y, edit.groundHeight(project) + newMast.z, type, newMast.count, grid?.id);
     apply(() => added.project);
     setSelection({ mast: added.poleId });
     setPlacing(false);
@@ -1130,7 +1201,18 @@ export function App() {
                       return plane ? movePlane(p, id, plane.center[0] + dx, plane.center[1] + dy) : p;
                     })
                   }
-                  onSelectPlane={(id) => setGridId(id)}
+                  onSelectPlane={(id) => {
+                    setGridId(id);
+                    setSelection({ plane: id });
+                    setPanel('planes');
+                  }}
+                  onPickObject={(hit) =>
+                    pickObject(
+                      hit.kind === 'decor'
+                        ? { kind: 'decor', id: hit.id }
+                        : { kind: hit.kind, id: hit.index },
+                    )
+                  }
                   onPlace={place}
                   onSelect={(mast, lum) => {
                     setSelection({ mast, lum });
@@ -1215,6 +1297,8 @@ export function App() {
                     grLimit={standardFor(standardId, custom)?.gr ?? 50}
                     selectedMast={selection.mast}
                     selectedLum={selection.lum}
+                    onPick={pickObject}
+                    selected={marked}
                     stats={figures?.eh}
                   />
                 </Suspense>
@@ -1330,8 +1414,12 @@ export function App() {
                 }}
                 onPickPlane={(id) => {
                   setGridId(id);
+                  setSelection({ plane: id });
                   setPanel('planes');
                 }}
+                onPickStand={(index) => pickObject({ kind: 'stand', id: index })}
+                onPickBuilding={(index) => pickObject({ kind: 'building', id: index })}
+                onPickDecor={(id) => pickObject({ kind: 'decor', id })}
               />
             )}
             {panel === 'groups' && (
