@@ -2,6 +2,7 @@ import { Box, ChevronRight, FilePlus2, FileText, ShieldCheck, Upload, WandSparkl
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { SPORTS } from '../calc/sports';
 import { demoProject } from '../project/demo';
+import { buildTitle, VERSION } from '../version';
 import { Logo } from './Logo';
 
 const View3D = lazy(() => import('./View3D'));
@@ -68,6 +69,9 @@ export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }
         )}
         <p className="footnote" title="Проекты DIALux открываются как есть; файлы можно перетащить прямо в окно">
           <ShieldCheck size={14} /> Файлы не покидают браузер
+        </p>
+        <p className="footnote version" title={buildTitle}>
+          Версия {VERSION}
         </p>
       </div>
     </div>

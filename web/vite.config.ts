@@ -33,10 +33,19 @@ function localExamples(): Plugin {
 
 const network = { host: true, allowedHosts: ['.e2b.app'] };
 
+/**
+ * The build stamp goes into the app as «which build is on the screen» — the first question when a
+ * customer reports something odd. The version itself is read from package.json in src/version.ts.
+ */
+const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
 export default defineConfig({
   base: './',
   plugins: [react(), localExamples()],
   server: network,
   preview: network,
+  define: {
+    __APP_BUILD__: JSON.stringify(stamp),
+  },
   build: { chunkSizeWarningLimit: 800 },
 });

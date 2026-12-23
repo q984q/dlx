@@ -145,3 +145,6 @@
 .sheet table.aims.protocol th:nth-child(2), .sheet table.aims.protocol td:nth-child(2) { text-align: left; }
 .sheet table.spec.estimate th:nth-child(n+3) { text-align: right; }
 .sheet table.spec.estimate input.price { width: 17mm; }
+
+/* Версия на титуле: мелко, под шапкой, чтобы в PDF было видно, чем считали. */
+.cover-version { margin: 6px 0 0; font-size: 11px; letter-spacing: 0.02em; }

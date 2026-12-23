@@ -19,6 +19,7 @@ import { groundHeight, masts as mastsOf, type Mast } from '../project/edit';
 import { fieldOf } from '../project/frame';
 import { aimPlanImage } from '../render/aimPlan';
 import { coord, fmt, formatLux, niceScale, plural, short } from '../render/colormap';
+import { buildTitle, VERSION } from '../version';
 import { drawPlan, fitView, standCorners, type PlanScene } from '../render/drawPlan';
 import { renderStills, standIsBlocked } from '../render3d/stadium';
 import { DEFAULT_PRICES, estimate as estimateOf, estimateCsv, type EstimateItem, type PriceKey } from '../report/estimate';
@@ -371,7 +372,9 @@ export default function Report({ project, results, standard, glare, unchanged, o
           </div>
         )}
         <footer>
-          <span>Свет поля · расчёт наружного освещения</span>
+          <span title={buildTitle}>
+            Свет поля {VERSION} · {project.room ? 'расчёт освещения помещения' : 'расчёт наружного освещения'}
+          </span>
           <span>{page + 1} / {total}</span>
         </footer>
       </section>
@@ -450,6 +453,9 @@ export default function Report({ project, results, standard, glare, unchanged, o
             <span>Свет поля</span>
             <time>{date}</time>
           </div>
+          <p className="cover-version muted" title={buildTitle}>
+            версия {VERSION}
+          </p>
           <p className="kicker">Проект освещения</p>
           <h1>{titles.object}</h1>
           {pictures && (

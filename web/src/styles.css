@@ -561,3 +561,7 @@ main.no-pane { grid-template-columns: minmax(0, 1fr) 284px; }
   .cat { padding: 5px 7px; font-size: 12px; }
   .doc-tab { max-width: 140px; }
 }
+
+/* Версия сборки: видно, какая именно версия открыта — на старте и в строке состояния. */
+.version { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.statusbar .version { flex: none; }

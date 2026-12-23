@@ -39,6 +39,7 @@ import { TYPICAL } from './design/library';
 import { projectFromLink, shareLink } from './project/share';
 import { fmt, niceScale, plural, short } from './render/colormap';
 import { markingOf } from './render/markings';
+import { buildTitle, VERSION } from './version';
 import type { PlanScene } from './render/drawPlan';
 
 /** Where the editor keeps the project between reloads. */
@@ -1092,6 +1093,9 @@ export function App() {
             </span>
           )}
           <span className="grow" />
+          <span className="version" title={buildTitle}>
+            {VERSION}
+          </span>
           <div className="zoom-cluster">
             <button className="icon" aria-label="Уменьшить масштаб" title="Уменьшить масштаб" onClick={() => changeZoom(Math.max(50, zoom - 25))}>
               <Minus size={13} />
