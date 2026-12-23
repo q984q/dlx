@@ -34,6 +34,11 @@ export interface PlanScene {
   room?: Room;
   /** The underlay of the floor: football, basketball, a rink — see render/markings. */
   marking?: string;
+  /**
+   * The underlay of the selected plane when it has one of its own: a volleyball court on a plane
+   * inside a hall, drawn over the lines of the floor so the reader sees what is judged here.
+   */
+  planeMarking?: { area: Area; marking: string };
   /** A tent or dome from the drawing: its footprint is drawn around the pitch. */
   shell?: Shell;
   /** Lines of an imported drawing, x1 y1 x2 y2 in world metres. */
@@ -440,6 +445,16 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
       : 'rgba(255,255,255,0.75)';
     ctx.lineWidth = 1.2;
     drawMarkings(ctx, scene.field, screen, scene.marking);
+  }
+
+  if (scene.planeMarking) {
+    // The plane's own underlay is drawn in the accent colour: it is the game of this surface, and
+    // it must not be confused with the lines of the whole floor underneath.
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = scene.paper ? 'rgba(150,110,20,0.85)' : 'rgba(255,201,77,0.92)';
+    ctx.lineWidth = 1.3;
+    drawMarkings(ctx, scene.planeMarking.area, screen, scene.planeMarking.marking);
+    ctx.restore();
   }
 
   if (scene.room) drawRoom(ctx, scene.room, scene.paper === true, screen);

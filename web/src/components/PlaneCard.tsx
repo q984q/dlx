@@ -4,6 +4,7 @@ import type { Project } from '../model';
 import type { Stats } from '../calc/illuminance';
 import { formatLux, short } from '../render/colormap';
 import { SPORTS, sportById } from '../calc/sports';
+import { MARKINGS, markingName, markingOfSport } from '../render/markings';
 import { duplicatePlane, planeAngle, planeOf, removePlane, updatePlane } from '../project/planes';
 import { NumberField } from './NumberField';
 
@@ -65,6 +66,7 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
               <span>{g.name}</span>
               <small>
                 {short(g.width)} × {short(g.height)} м
+                {g.marking ? ` · ${markingName(g.marking).split(' ')[0].toLowerCase()}` : ''}
               </small>
             </span>
             <b>{formatLux(results.get(g.id)?.avg ?? 0)} лк</b>
@@ -83,13 +85,29 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
               onChange={(e) => {
                 // A court from the rules of the sport: the size only, the place and the turn stay.
                 const sport = sportById(e.target.value);
-                if (sport) apply((p) => updatePlane(p, current.id, { width: sport.length, height: sport.width }));
+                // A size from the rule book comes with its own lines: volleyball 18 × 9 is drawn
+                // as a volleyball court, not as a pitch squeezed into 18 m.
+                if (sport) apply((p) => updatePlane(p, current.id, { width: sport.length, height: sport.width, marking: markingOfSport(sport.id) }));
               }}
             >
               <option value="">— выберите —</option>
               {SPORTS.map((sport) => (
                 <option key={sport.id} value={sport.id}>
                   {sport.name}, м
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span title="Какой спорт нарисован на этой плоскости. «Как у объекта» — линии площадки проекта">Разметка плоскости</span>
+            <select
+              value={current.marking ?? ''}
+              onChange={(e) => apply((p) => updatePlane(p, current.id, { marking: e.target.value }))}
+            >
+              <option value="">как у объекта</option>
+              {MARKINGS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
                 </option>
               ))}
             </select>

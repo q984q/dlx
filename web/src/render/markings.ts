@@ -116,6 +116,16 @@ export const markingOf = (p: { marking?: string; sport?: string }): MarkingKind 
 export const markingKind = (id?: string): MarkingKind =>
   MARKINGS.some((m) => m.id === id) ? (id as MarkingKind) : id === 'hockey' ? 'field-hockey' : 'football';
 
+/** The underlay of one plane: its own choice, otherwise the one of the object. */
+export const markingOfPlane = (project: { marking?: string }, grid: { marking?: string }): MarkingKind =>
+  markingKind(grid.marking ?? project.marking);
+
+/** A typical size from the list of sports carries its own underlay (`swimming` is the pool). */
+export const markingOfSport = (id?: string): MarkingKind => (id === 'swimming' ? 'pool' : markingKind(id));
+
+/** The name of a marking for the panel: «Волейбол 18 × 9». */
+export const markingName = (id?: string): string => MARKINGS.find((m) => m.id === markingKind(id))?.name ?? '';
+
 const seg = (points: [number, number][]): Shape => ({ kind: 'line', points });
 const rect = (x0: number, y0: number, x1: number, y1: number): Shape => ({
   kind: 'line',

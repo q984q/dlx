@@ -258,7 +258,7 @@ export function ProjectPanel(p: Props) {
       <section className="card">
         <h3>Отображение</h3>
         <label className="field">
-          <span>Разметка объекта</span>
+          <span title="Разметка всего объекта. У отдельной плоскости может быть своя — в карточке «Плоскости»">Разметка объекта</span>
           <select value={markingOf(project)} onChange={(e) => p.apply((now) => ({ ...now, marking: e.target.value }))}>
             {MARKINGS.map((m) => (
               <option key={m.id} value={m.id}>

@@ -41,6 +41,8 @@ export interface PlanePatch {
   nx?: number;
   ny?: number;
   name?: string;
+  /** Underlay of the plane; an empty string means «as the object». */
+  marking?: string;
 }
 
 /** The smallest and the largest plane the panel accepts, m. */
@@ -81,6 +83,7 @@ export function planeGrid(base: Grid, patch: PlanePatch): Grid {
   return {
     ...base,
     ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.marking !== undefined ? { marking: patch.marking || undefined } : {}),
     center: [patch.x ?? base.center[0], patch.y ?? base.center[1], patch.z ?? base.center[2]],
     ax,
     ay,

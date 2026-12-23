@@ -67,6 +67,12 @@ export interface Grid extends Area {
   id: string;
   nx: number;
   ny: number;
+  /**
+   * The underlay of this plane: which game is drawn on it (see `render/markings`). Absent means
+   * «as the object»: the plane carries the markings of the site. A hall can hold a volleyball court
+   * on one plane and the handball lines of the whole floor on another, and each says so.
+   */
+  marking?: string;
   /** Values calculated and stored by DIALux, row-major (x fastest). */
   saved?: number[];
 }

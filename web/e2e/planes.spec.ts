@@ -88,6 +88,14 @@ test('a plane is drawn on the plan, sized by numbers, measured and removed', asy
   await card.getByLabel('Типовой размер площадки').selectOption({ label: 'Волейбол, 18 × 9, м' });
   await expect.poll(() => num('длина, м')).toBe(18);
   expect(await num('ширина, м')).toBe(9);
+  // The size comes with the underlay of the game: the plane is drawn as a volleyball court.
+  await expect(card.getByLabel('Разметка плоскости')).toHaveValue('volleyball');
+  const volleyball = await digest(page);
+  // Another game on the same plane: the lines on the plan are other lines.
+  await card.getByLabel('Разметка плоскости').selectOption({ label: 'Баскетбол 28 × 15' });
+  await expect.poll(() => digest(page)).not.toBe(volleyball);
+  await card.getByLabel('Разметка плоскости').selectOption({ label: 'Волейбол 18 × 9' });
+  await expect.poll(() => digest(page)).toBe(volleyball);
 
   // The diamond in the middle is the handle that moves the plane: the size stays as it was.
   const at = await calibrate(page);

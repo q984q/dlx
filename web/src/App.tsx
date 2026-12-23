@@ -539,6 +539,8 @@ export function App() {
       buildings: project?.buildings,
       room: project?.room,
       marking: project ? markingOf(project) : undefined,
+      // A plane with its own underlay (a volleyball court on the floor of a hall) says so on the plan.
+      planeMarking: grid?.marking ? { area: grid, marking: grid.marking } : undefined,
       shell: project?.shell,
       underlay: project?.underlay,
       ground: project ? edit.groundHeight(project) : 0,
@@ -672,7 +674,14 @@ export function App() {
         id: g.id,
         values: v,
         stats: gridStats(project, planeValues(project, g)),
-        scene: { ...scene, raster: r, grid: { grid: g, values: v }, scaleMax: display.scaleMax ?? niceScale(stats(r.values).max) },
+        scene: {
+          ...scene,
+          raster: r,
+          grid: { grid: g, values: v },
+          // Each sheet of the report shows the underlay of its own plane.
+          planeMarking: g.marking ? { area: g, marking: g.marking } : undefined,
+          scaleMax: display.scaleMax ?? niceScale(stats(r.values).max),
+        },
       };
     });
   }, [report, project, scene, display.scaleMax, indirect]);

@@ -45,6 +45,23 @@ describe('calculation planes', () => {
     expect(grid.nx).toBeGreaterThan(2);
   });
 
+  it('keeps its own underlay: volleyball lines on a plane inside a hall', () => {
+    const project = lit();
+    const grid = project.grids[0];
+    const rink = updatePlane(project, grid.id, { width: 18, height: 9, marking: 'volleyball' });
+    const plane = planeOf(rink, grid.id)!;
+    expect(plane.marking).toBe('volleyball');
+    expect(plane.width).toBeCloseTo(18, 5);
+    // «Как у объекта» clears it: the plane carries the lines of the site again.
+    const back = updatePlane(rink, grid.id, { marking: '' });
+    expect(planeOf(back, grid.id)!.marking).toBeUndefined();
+    // Sizes and place can change without losing the underlay, and a copy keeps it.
+    const moved = updatePlane(rink, grid.id, { x: 12, angle: 0.5 });
+    expect(planeOf(moved, grid.id)!.marking).toBe('volleyball');
+    const copy = duplicatePlane(rink, grid.id);
+    expect(copy.grid?.marking).toBe('volleyball');
+  });
+
   it('keeps the sampling in step with the size, within reason', () => {
     const small = sampleSize(4, 2);
     const big = sampleSize(105, 68);

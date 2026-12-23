@@ -4,7 +4,10 @@ import {
   COURT,
   MARKINGS,
   markingKind,
+  markingName,
   markingOf,
+  markingOfPlane,
+  markingOfSport,
   markingsFor,
   pitchMarkings,
   type MarkingKind,
@@ -119,5 +122,26 @@ describe('underlays of the objects', () => {
     expect(field.marking).toBe('field-hockey');
     expect(ice.marking).toBe('ice-hockey');
     expect(buildTemplate(TEMPLATES.find((t) => t.id === 'basketball-28x15')!).marking).toBe('basketball');
+  });
+});
+
+describe('underlay of one plane', () => {
+  it('is the plane own choice, and the object underlay when it has none', () => {
+    expect(markingOfPlane({ marking: 'football' }, { marking: 'volleyball' })).toBe('volleyball');
+    expect(markingOfPlane({ marking: 'basketball' }, {})).toBe('basketball');
+    // No choice anywhere: a pitch, as it has always been.
+    expect(markingOfPlane({}, {})).toBe('football');
+  });
+
+  it('comes with a typical size, and the pool is not a pitch', () => {
+    expect(markingOfSport('volleyball')).toBe('volleyball');
+    expect(markingOfSport('hockey')).toBe('field-hockey');
+    expect(markingOfSport('swimming')).toBe('pool');
+    // A volleyball court is drawn at its own size, not squeezed to a football pitch.
+    const court = markingsFor('volleyball', 18, 9);
+    const pitch = markingsFor('football', 18, 9);
+    expect(court.length).toBeGreaterThan(2);
+    expect(court).not.toEqual(pitch);
+    expect(markingName('volleyball')).toContain('Волейбол');
   });
 });
