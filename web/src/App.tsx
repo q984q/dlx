@@ -374,10 +374,13 @@ export function App() {
   }, [doc]);
 
   useEffect(() => {
+    // The .dlx files lying next to the app are served only by the local dev and preview servers
+    // (see vite.config.ts). A published build has none of them, and that is not a failure: the
+    // start screen simply has no examples, and «Открыть» / «Создать» are there as usual.
     fetch('examples/index.json')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((r) => (r.ok ? r.json() : []))
       .then((list) => Array.isArray(list) && setExamples(list))
-      .catch(() => setError('Список примеров не загрузился — откройте файл .dlx или .json кнопкой «Открыть».'));
+      .catch(() => setExamples([]));
   }, []);
 
   useEffect(() => {
