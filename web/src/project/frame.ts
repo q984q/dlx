@@ -40,3 +40,14 @@ export const plainField = (length: number, width: number): Area => ({
   width: length,
   height: width,
 });
+
+/**
+ * A point rounded to the grid of the pitch, not of the screen: 0,5 m along its axes, 0,1 m when the
+ * step is fine. Masts snapped this way stand exactly on the lines of a rotated field, which a grid of
+ * the world axes would miss by a few centimetres — and the drawing must be exact, not nearly right.
+ */
+export function snapToFrame(frame: Frame, x: number, y: number, fine = false): [number, number] {
+  const step = fine ? 0.1 : 0.5;
+  const [u, v] = frame.local(x, y);
+  return frame.world(Math.round(u / step) * step, Math.round(v / step) * step);
+}

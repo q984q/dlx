@@ -47,6 +47,12 @@ export interface Luminaire {
    */
   plane?: string;
   /**
+   * The mast is planted: its mounting point no longer moves, by mouse or by a number in the panel.
+   * The floodlights on it are still aimed, spread and mirrored — the pole stands where the drawing
+   * put it, and only the light moves. Absent means the mast can be dragged as usual.
+   */
+  fixed?: boolean;
+  /**
    * The aim was set by the program and may be recalculated when the scheme changes: a new mast takes
    * its share of the pitch, so the old masts must give way. `false` means the user aimed this lamp by
    * hand and nothing touches it.

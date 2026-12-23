@@ -729,6 +729,21 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#0e1521';
     ctx.stroke();
+    // A planted mast carries a small padlock: the point does not move, the floodlights on it do.
+    if (mast.fixed) {
+      const lx = px + 9;
+      const ly = py - 12;
+      ctx.strokeStyle = active ? '#ffd84d' : '#cbd6e6';
+      ctx.fillStyle = active ? '#ffd84d' : '#cbd6e6';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(lx + 3, ly + 1.5, 2.2, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillRect(lx - 0.5, ly + 1.5, 7, 5.5);
+      ctx.strokeStyle = '#0e1521';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx - 0.5, ly + 1.5, 7, 5.5);
+    }
     if (scene.labels === false) continue;
     // In a room the lamps are not masts: they are ceiling luminaires, and the label says so.
     const text = `${scene.room ? 'С' : 'М'}${mast.id + 1} · ${mast.lums.length} шт · ${short(mast.z - scene.ground)} м`;

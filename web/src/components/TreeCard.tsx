@@ -120,12 +120,14 @@ export function TreeCard({ project, selection, gridId, onPickMast, onPickPlane, 
                     key={mast.id}
                     className={selection.mast === mast.id ? 'tree-row active' : 'tree-row'}
                     onClick={() => onPickMast(mast.id)}
-                    title={`Мачта М${poles.indexOf(mast) + 1}: X ${short(mast.x)}, Y ${short(mast.y)}, высота ${short(mast.z)} м`}
+                    title={`Мачта М${poles.indexOf(mast) + 1}: X ${short(mast.x)}, Y ${short(mast.y)}, высота ${short(mast.z)} м${
+                      mast.fixed ? ' — закреплена: двигаются только приборы' : ''
+                    }`}
                   >
                     <span className="tree-dot" />
                     <span className="tree-title">М{poles.indexOf(mast) + 1}</span>
                     <em>
-                      {short(mast.z)} м · {mast.lums.length} св.
+                      {short(mast.z)} м · {mast.lums.length} св.{mast.fixed ? ' · замок' : ''}
                     </em>
                   </button>
                 ))}

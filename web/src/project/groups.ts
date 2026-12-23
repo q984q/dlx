@@ -3,6 +3,7 @@
  * ring, an arc or a grid, and aim every lamp at its own share of the lit area. All functions are
  * pure: they return a new project and never touch the old one.
  */
+import { MAX_TILT } from '../calc/limits';
 import { aimAt, aimPoint } from '../calc/orientation';
 import type { LumGroup, Luminaire, Project, Vec3 } from '../model';
 import { aimAtTargets, groundHeight, masts, sitesOf, zoneTargets } from './edit';
@@ -191,7 +192,7 @@ export function detachLums(project: Project, ids: number[]): Project {
  * cut between all mounting points of the project, so a group aims inside the part it is responsible
  * for instead of flooding the whole pitch from one corner.
  */
-export function aimLums(project: Project, ids: number[], maxTilt = 90): Project {
+export function aimLums(project: Project, ids: number[], maxTilt = MAX_TILT): Project {
   const area = project.field ?? project.grids[0];
   const own = new Set(ids);
   if (!area || !own.size) return project;
@@ -210,8 +211,8 @@ export function aimLums(project: Project, ids: number[], maxTilt = 90): Project 
 }
 
 /** Aims one group; without an argument, aims everything. */
-export const aimGroup = (project: Project, groupId: string, maxTilt = 90): Project => aimLums(project, idsOf(project, groupId), maxTilt);
-export const aimAll = (project: Project, maxTilt = 90): Project => aimLums(project, idsOf(project), maxTilt);
+export const aimGroup = (project: Project, groupId: string, maxTilt = MAX_TILT): Project => aimLums(project, idsOf(project, groupId), maxTilt);
+export const aimAll = (project: Project, maxTilt = MAX_TILT): Project => aimLums(project, idsOf(project), maxTilt);
 
 export type LayoutKind = 'line' | 'circle' | 'arc' | 'grid';
 

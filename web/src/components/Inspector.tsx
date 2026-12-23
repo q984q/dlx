@@ -1,5 +1,6 @@
-import { ArrowLeft, ChevronRight, Copy, Crosshair, FlipHorizontal2, FlipVertical2, LayoutGrid, MousePointerClick, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, Copy, Crosshair, FlipHorizontal2, FlipVertical2, LayoutGrid, Lock, LockOpen, MousePointerClick, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
+import * as aiming from '../calc/aiming';
 import { aimPoint, orientationOf, rotationFrom } from '../calc/orientation';
 import type { Luminaire, Project } from '../model';
 import * as edit from '../project/edit';
@@ -167,10 +168,51 @@ export function Inspector(props: Props) {
             <ArrowLeft size={14} /> {room ? 'все светильники' : 'все мачты'}
           </button>
         </div>
-        <NumberField label="X, м" value={mast.x} onCommit={(x) => apply((p) => edit.moveMast(p, mast.id, { x }))} />
-        <NumberField label="Y, м" value={mast.y} onCommit={(y) => apply((p) => edit.moveMast(p, mast.id, { y }))} />
-        <NumberField label="Высота, м" value={mast.z} min={1} max={80} step={1} onCommit={(z) => apply((p) => edit.moveMast(p, mast.id, { z }))} />
+        {mast.fixed ? (
+          <>
+            {/* A planted mast is set out on site: its point is read, not typed over. The lamps on it
+                are still aimed, spread and mirrored, so the panel keeps the work that is left. */}
+            <p className="muted small" title="Опора посажена на точку: её место не меняется ни мышью, ни числом. Прицелы и приборы двигаются как обычно">
+              <Lock size={13} /> Закреплена: X {short(mast.x)} · Y {short(mast.y)} · высота {short(mast.z)} м. Двигаются только
+              приборы — тяните прицелы или снимите замок.
+            </p>
+            <button onClick={() => apply((p) => edit.setMastFixed(p, mast.id, false))} title="Разрешить переставлять опору">
+              <LockOpen size={15} /> Снять замок
+            </button>
+          </>
+        ) : (
+          <>
+            <NumberField label="X, м" value={mast.x} onCommit={(x) => apply((p) => edit.moveMast(p, mast.id, { x }))} />
+            <NumberField label="Y, м" value={mast.y} onCommit={(y) => apply((p) => edit.moveMast(p, mast.id, { y }))} />
+            <NumberField label="Высота, м" value={mast.z} min={1} max={80} step={1} onCommit={(z) => apply((p) => edit.moveMast(p, mast.id, { z }))} />
+            <button
+              onClick={() => apply((p) => edit.setMastFixed(p, mast.id, true))}
+              title="Поставить опору на точку: после этого двигаются только приборы, а мачта стоит где поставлена"
+            >
+              <Lock size={15} /> Закрепить опору
+            </button>
+          </>
+        )}
         {typeSelect(common, (id) => type(id) && apply((p) => edit.setMastType(p, mast.id, type(id)!)))}
+        {!room && (
+          <div className="advice">
+            {/* Правила посадки и наводки — с числами: FIFA/Philips и практика монтажа, см.
+                docs/Углы лучей и наводка.md. Проверка ничего не меняет, она показывает, что не так. */}
+            <h4>Посадка и наводка по правилам</h4>
+            {/* Норма — красным (уклон оси), практика пособия и монтажа — жёлтым: это повод
+                подумать, а не брак. */}
+            {aiming.mastAdvice(project, mast.id).map((item) => (
+              <p key={item.id} className={item.ok ? 'ok' : item.soft ? 'warn' : 'bad'} title={item.soft ? 'Практика: рекомендация, а не норма' : 'Норма'}>
+                {item.ok ? <Check size={12} /> : <AlertTriangle size={12} />}
+                <span>{item.text}</span>
+              </p>
+            ))}
+            {(() => {
+              const spot = aiming.footprintOf(project, lum ?? mast.lums[0], project.types);
+              return spot ? <p className="ok"><Crosshair size={12} /><span>{spot.label}</span></p> : null;
+            })()}
+          </div>
+        )}
         {!room && project.grids.length > 0 && (
           <label className="field" title="Мачта привязана к плоскости: она едет вместе с ней и уходит вместе с ней. «Не привязана» — стоит на месте, что бы ни делали с плоскостями">
             <span>Плоскость</span>

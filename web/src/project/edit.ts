@@ -1,10 +1,13 @@
 /** Immutable editing operations. Untouched luminaires keep their identity (and cached results). */
+import { AIM_REACH, MAX_TILT } from '../calc/limits';
 import { aimAt, aimPoint, orientationOf, rotationFrom } from '../calc/orientation';
 import type { Area, Grid, LumType, Luminaire, Project, Vec3 } from '../model';
 import { fieldOf, pitchFrame, plainField } from './frame';
 
 export interface Mast {
   id: number;
+  /** The mast is planted: its point no longer moves, the floodlights on it still do. */
+  fixed: boolean;
   x: number;
   y: number;
   z: number;
@@ -18,6 +21,7 @@ export function masts(project: Project): Mast[] {
     .sort(([a], [b]) => a - b)
     .map(([id, lums]) => ({
       id,
+      fixed: lums.some((l) => l.fixed),
       x: lums.reduce((s, l) => s + l.pos[0], 0) / lums.length,
       y: lums.reduce((s, l) => s + l.pos[1], 0) / lums.length,
       z: Math.max(...lums.map((l) => l.pos[2])),
@@ -40,7 +44,9 @@ export function aimLum(project: Project, id: number, x: number, y: number): Proj
 /** Moves a mast, re-aiming its luminaires so that every aim point stays where it was. */
 export function moveMast(project: Project, poleId: number, to: { x?: number; y?: number; z?: number }): Project {
   const mast = masts(project).find((m) => m.id === poleId);
-  if (!mast) return project;
+  // A planted mast stands where the drawing put it: the panel and the arrow keys respect the lock,
+  // so a storm of stray clicks cannot shift a pole that has already been set out on site.
+  if (!mast || mast.fixed) return project;
   const d: Vec3 = [(to.x ?? mast.x) - mast.x, (to.y ?? mast.y) - mast.y, (to.z ?? mast.z) - mast.z];
   const ground = groundHeight(project);
   return mapLums(project, (l) => {
@@ -58,7 +64,8 @@ export function moveMast(project: Project, poleId: number, to: { x?: number; y?:
  */
 export function moveMasts(project: Project, to: { id: number; x: number; y: number }[]): Project {
   if (!to.length) return project;
-  const target = new Map(to.map((t) => [t.id, t]));
+  // A linked drag carries the free masts and leaves the planted ones: the lock outranks the link.
+  const target = new Map(to.filter((t) => !masts(project).find((m) => m.id === t.id)?.fixed).map((t) => [t.id, t]));
   const before = new Map(masts(project).map((m) => [m.id, m]));
   const ground = groundHeight(project);
   return mapLums(project, (l) => {
@@ -102,6 +109,18 @@ export function addLum(project: Project, poleId: number): Project {
   return reaimAuto({ ...project, lums: [...project.lums, { ...last, id: nextId(project), auto: true }] });
 }
 
+/** Plants a mast on its point, or releases it: a planted mast keeps its place and only its lamps move. */
+export function setMastFixed(project: Project, poleId: number, fixed: boolean): Project {
+  return mapLums(project, (l) => (l.poleId === poleId ? { ...l, fixed: fixed || undefined } : l));
+}
+
+/** The mast is planted: the first lamp of the pole says it for all of them. */
+export const mastFixed = (project: Project, poleId: number): boolean =>
+  project.lums.find((l) => l.poleId === poleId)?.fixed === true;
+
+/** How many masts of the project are planted — the panel says it in one line. */
+export const fixedMasts = (project: Project): number => masts(project).filter((m) => m.fixed).length;
+
 /**
  * Binds a mast to a calculation plane, or unbinds it with `undefined`: a mast that is bound travels
  * with its plane (see `movePlane` in project/planes), one that is not stays where it stands.
@@ -126,7 +145,8 @@ export function duplicateMast(project: Project, poleId: number): { project: Proj
   const mine = project.lums.filter((l) => l.poleId === poleId);
   const pole = nextPole(project);
   let id = nextId(project);
-  const copies = mine.map((l): Luminaire => ({ ...l, id: id++, poleId: pole, pos: [l.pos[0] + 5, l.pos[1] + 5, l.pos[2]], auto: false }));
+  // A copy is a new object: it stands free, even if its original was planted.
+  const copies = mine.map((l): Luminaire => ({ ...l, id: id++, poleId: pole, pos: [l.pos[0] + 5, l.pos[1] + 5, l.pos[2]], auto: false, fixed: undefined }));
   return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
 }
 
@@ -149,7 +169,8 @@ export function mirrorMast(project: Project, poleId: number, across: 'touchline'
       const rot = target ? aimAt(pos, l.rot, [...flip(target[0], target[1]), frame.ground]) : l.rot;
       // Mirroring also reverses the luminaire's turn about its own axis.
       const aim = orientationOf(rot);
-      return { ...l, id: id++, poleId: pole, pos, rot: rotationFrom({ ...aim, spin: -orientationOf(l.rot).spin }), auto: false };
+      // The mirrored mast is a new one and stands free, like any other copy.
+      return { ...l, id: id++, poleId: pole, pos, rot: rotationFrom({ ...aim, spin: -orientationOf(l.rot).spin }), auto: false, fixed: undefined };
     });
   return { project: { ...project, lums: [...project.lums, ...copies] }, poleId: pole };
 }
@@ -313,12 +334,25 @@ export function zoneTargets(area: Area, sites: Site[], z: number): Vec3[][] {
   });
 }
 
-/** Aims the lamps at the given points, keeping the trade's limit on how flat a beam may graze. */
-export function aimAtTargets(project: Project, targets: Map<number, Vec3>, maxTilt: number): Project {
+/**
+ * Aims the lamps at the given points, keeping the two limits of the trade: the beam is not laid
+ * flatter than `maxTilt` from the vertical, and its aim point is not carried further than
+ * `AIM_REACH` mounting heights — past that the light grazes the pitch, glares and never lands on it.
+ */
+export function aimAtTargets(project: Project, targets: Map<number, Vec3>, maxTilt = MAX_TILT): Project {
+  const ground = groundHeight(project);
   return mapLums(project, (l) => {
     const t = targets.get(l.id);
     if (!t) return l;
-    const rot = aimAt(l.pos, l.rot, t);
+    // A target further than the reach allows is pulled in along the same line: the azimuth, and so
+    // the share of the pitch the lamp covers, stays; only the grazing tail of the beam is cut off.
+    const dx = t[0] - l.pos[0];
+    const dy = t[1] - l.pos[1];
+    const reach = Math.hypot(dx, dy);
+    const allowed = AIM_REACH * Math.max(0.5, l.pos[2] - ground);
+    const pull = reach > allowed && reach > 1e-6 ? allowed / reach : 1;
+    const target: Vec3 = [l.pos[0] + dx * pull, l.pos[1] + dy * pull, ground];
+    const rot = aimAt(l.pos, l.rot, target);
     // A fitting is not aimed shallower than the trade allows: past `maxTilt` from the vertical the
     // light grazes the pitch and goes into people's eyes instead of onto the grass.
     const aim = orientationOf(rot);
@@ -346,7 +380,7 @@ export function sitesOf(lums: Luminaire[]): (Site & { lums: Luminaire[] })[] {
  * touchlines or a ring around a track get the band they actually face, so no part of the field is
  * left to a mast that cannot see it.
  */
-export function spreadAims(project: Project, poleId: number, maxTilt = 90): Project {
+export function spreadAims(project: Project, poleId: number, maxTilt = MAX_TILT): Project {
   const area: Area | undefined = project.field ?? project.grids[0];
   const all = masts(project);
   const mast = all.find((m) => m.id === poleId);
@@ -368,7 +402,7 @@ export function spreadAims(project: Project, poleId: number, maxTilt = 90): Proj
  * Cuts the pitch between the masts that stand now and re-aims every lamp the program aimed. A lamp
  * the user aimed by hand keeps its point: `auto === false` is the mark of a deliberate aim.
  */
-export function reaimAuto(project: Project, maxTilt = 90): Project {
+export function reaimAuto(project: Project, maxTilt = MAX_TILT): Project {
   const area: Area | undefined = project.field ?? project.grids[0];
   const all = masts(project);
   // One mast left takes the whole field back: the shares are cut between the points that stand now.

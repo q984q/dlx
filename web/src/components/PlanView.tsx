@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pitchFrame, snapToFrame } from '../project/frame';
 import { drawPlan, fitView, hitTest, toScreen, toWorld, type PlanScene, type View } from '../render/drawPlan';
 import { coord, formatLux, short } from '../render/colormap';
 
@@ -85,6 +86,8 @@ export function PlanView(props: Props) {
   const [view, setView] = useState<View | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; lux: number } | null>(null);
   const [hover, setHover] = useState(false);
+  /** The pointer is over a planted mast: the cursor says it will not move. */
+  const [locked, setLocked] = useState(false);
   /** Which handle of the selected plane the pointer is over, so the cursor says what will happen. */
   const [handle, setHandle] = useState<'corner' | 'centre' | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -227,6 +230,14 @@ export function PlanView(props: Props) {
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
   const snap = (v: number, fine: boolean) => (fine ? Math.round(v * 10) / 10 : Math.round(v * 2) / 2);
+  /**
+   * A point rounded to the grid of the pitch, not of the world: 0,5 m along its own axes, 0,1 m with
+   * Shift. On a field turned by a few degrees a grid of X and Y would put a mast a few centimetres
+   * off the line it is meant to stand on; the frame of the field never does.
+   */
+  const frame = scene.field ? pitchFrame(scene.field) : undefined;
+  const onGrid = (x: number, y: number, fine: boolean): [number, number] =>
+    frame ? snapToFrame(frame, x, y, fine) : [snap(x, fine), snap(y, fine)];
 
   /** The smallest plane under the cursor: overlapping planes are picked from the top one down. */
   const planeAt = (x: number, y: number): string | undefined => {
@@ -247,7 +258,8 @@ export function PlanView(props: Props) {
     const [px, py] = local(e);
     const [x, y] = toWorld(view, size.w, size.h, px, py);
     if (placing) {
-      props.onPlace(snap(x, e.shiftKey), snap(y, e.shiftKey));
+      const [gx, gy] = onGrid(x, y, e.shiftKey);
+      props.onPlace(gx, gy);
       return;
     }
     if (drawing) {
@@ -300,6 +312,13 @@ export function PlanView(props: Props) {
     } else if (hit?.kind === 'mast') {
       props.onSelect(hit.mast);
       const mast = scene.masts.find((m) => m.id === hit.mast)!;
+      if (mast.fixed) {
+        // A planted mast stays put; the drag pans the plan instead, and the aim crosses are the only
+        // handles on this mast that still move.
+        drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
+        canvas.current!.setPointerCapture(e.pointerId);
+        return;
+      }
       const [mx, my] = toScreen(view, size.w, size.h, mast.x, mast.y);
       // With the link on, the whole group is carried by the same offset: the picture keeps its shape.
       const linked = props.linked && scene.masts.length > 1 && !!props.onDragMasts;
@@ -337,7 +356,9 @@ export function PlanView(props: Props) {
     const d = drag.current;
     if (!d) {
       setCursor({ x, y, lux: props.probe(x, y) });
-      setHover(!!hitTest(scene, view, size.w, size.h, px, py) || (!drawing && planeAt(x, y) !== undefined));
+      const over = hitTest(scene, view, size.w, size.h, px, py);
+      setHover(!!over || (!drawing && planeAt(x, y) !== undefined));
+      setLocked(over?.kind === 'mast' && scene.masts.find((m) => m.id === over.mast)?.fixed === true);
       setHandle(cornerAt(px, py) ? 'corner' : centreAt(px, py) ? 'centre' : null);
       return;
     }
@@ -381,10 +402,11 @@ export function PlanView(props: Props) {
     if (!d.moved) props.onDragStart(d.kind);
     d.moved = true;
     if (d.kind === 'aim') {
-      props.onDragAim(d.lum, snap(x, e.shiftKey), snap(y, e.shiftKey));
+      const [ax, ay] = onGrid(x, y, e.shiftKey);
+      props.onDragAim(d.lum, ax, ay);
     } else {
       const [mx, my] = toWorld(view, size.w, size.h, px + d.dx, py + d.dy);
-      const [tx, ty] = [snap(mx, e.shiftKey), snap(my, e.shiftKey)];
+      const [tx, ty] = onGrid(mx, my, e.shiftKey);
       if (d.start && props.onDragMasts) {
         const offX = tx - (d.ox ?? tx);
         const offY = ty - (d.oy ?? ty);
@@ -407,13 +429,16 @@ export function PlanView(props: Props) {
     if (!mast && !plane) return;
     e.preventDefault();
     const step = e.shiftKey ? 0.1 : 0.5;
+    // Arrows step along the axes of the pitch, as the mouse does: on a turned field X and Y are not
+    // the directions the plan is drawn in.
+    const [sx, sy] = frame ? [frame.eu[0] * dx + frame.ev[0] * dy, frame.eu[1] * dx + frame.ev[1] * dy] : [dx, dy];
     if (!mast) {
       props.onNudgePlane(plane!.id, dx * step, dy * step);
       return;
     }
     const lum = mast.lums.find((l) => l.id === scene.selectedLum);
-    if (lum) props.onNudge('aim', lum.id, dx * step, dy * step);
-    else props.onNudge('mast', mast.id, dx * step, dy * step);
+    if (lum) props.onNudge('aim', lum.id, sx * step, sy * step);
+    else if (!mast.fixed) props.onNudge('mast', mast.id, sx * step, sy * step);
   };
 
   const onUp = () => {
@@ -451,9 +476,11 @@ export function PlanView(props: Props) {
                 ? 'nwse-resize'
                 : handle === 'centre'
                   ? 'move'
-                  : hover
-                    ? 'grab'
-                    : 'default',
+                  : locked
+                    ? 'not-allowed'
+                    : hover
+                      ? 'grab'
+                      : 'default',
         }}
         onPointerDown={(e) => {
           box.current?.focus({ preventScroll: true });
