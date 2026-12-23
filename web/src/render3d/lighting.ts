@@ -337,11 +337,11 @@ export const LIT_FRAGMENT = /* glsl */ `
   varying float vLight;
   #include <fog_pars_fragment>
   void main() {
-    // The same response as the ground: sky fill plus the calculated light, with the eye's fourth
-    // root and a soft shoulder, so that a stand lit unevenly reads as unevenly lit.
-    float e = pow(clamp(vLight * uExposure, 0.0, 12.0), 0.45);
+    // The same metring as the ground: the light stays proportional, bright faces burn out, the
+    // shaded part of a stand stays dark.
+    float e = clamp(vLight * uExposure, 0.0, 16.0);
     vec3 lit = uColour * (uEmissive + vec3(1.0, 0.965, 0.91) * e * 1.35);
-    vec3 colour = lit / (1.0 + lit * 0.5);
+    vec3 colour = lit / (1.0 + lit * 0.35);
     gl_FragColor = vec4(colour, uOpacity);
     #include <colorspace_fragment>
     #include <fog_fragment>

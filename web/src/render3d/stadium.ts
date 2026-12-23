@@ -167,14 +167,14 @@ const fragmentShader = /* glsl */ `
     if (surface.g > surface.r * 1.5) {
       surface *= 0.74 + 0.36 * texture2D(grain, vWorld / 9.0).r + 0.16 * texture2D(grain, vWorld / 70.0).g;
     }
-    // The eye, not a camera meter: brightness follows the fourth root of the illuminance, so a
-    // threefold brighter patch reads as about 1,6 times brighter and the dark corner stays visible.
-    // A linear response clips everything above the average to white and flattens the picture — that
-    // is why an evenly blown-out lawn said nothing about where the light is.
-    float e = pow(clamp(lux * exposure, 0.0, 12.0), 0.45);
+    // A camera, not a compressor: the exposure is metered on the average of the pitch, so the light
+    // stays proportional — the dark corner is visibly dark, and a patch many times brighter than the
+    // average burns out to white. That white IS the overexposure, and a gamma curve over everything
+    // would hide it: a compressed picture reads as an evenly lit lawn, which is what it looked like.
+    float e = clamp(lux * exposure, 0.0, 16.0);
     vec3 lit = surface * (vec3(0.03, 0.045, 0.08) + vec3(1.0, 0.965, 0.91) * e * 1.35);
-    // A soft shoulder instead of a hard clip: the brightest spots keep their tone, not a white hole.
-    vec3 colour = lit / (1.0 + lit * 0.5);
+    // A gentle shoulder keeps a smooth transition into the clipped white instead of a hard edge.
+    vec3 colour = lit / (1.0 + lit * 0.35);
     if (falseColour > 0.5) {
       vec2 d = vWorld - gridCentre;
       if (abs(dot(d, gridAx)) <= gridHalf.x && abs(dot(d, gridAy)) <= gridHalf.y) {
@@ -421,10 +421,14 @@ export class Stadium {
     return this.exposureOf(sum / count);
   }
 
-  /** 1 / lux of a well-exposed surface for an average illuminance of the pitch. */
+  /**
+   * Metring of the picture: the average of the pitch lands on a mid-tone, and a pitch ten times
+   * brighter still looks brighter, only not ten times. Everything far above that metred average
+   * clips to white in the shader — that is what makes the overexposed patches visible.
+   */
   private exposureOf(average: number): number {
     if (!average) return 0;
-    return Math.min(1.2, Math.max(0.5, (average / 500) ** 0.2)) / average;
+    return (0.42 * Math.min(1.6, Math.max(0.55, (average / 500) ** 0.2))) / average;
   }
 
   private updateUniforms(view: StadiumView, field: Area) {
