@@ -50,7 +50,19 @@ export const TYPICAL: LumType[] = [
   indoor(100, 120, 12000, 'Типовой промышленный 100 Вт, 12 000 лм'),
   indoor(150, 90, 19000, 'Типовой зал 150 Вт, 19 000 лм'),
   indoor(200, 90, 26000, 'Типовой зал 200 Вт, 26 000 лм'),
+  indoor(300, 90, 42000, 'Типовой зал 300 Вт, 42 000 лм'),
 ];
+
+/**
+ * Court floodlights: a club tennis court hangs two of these on each of four columns at 10 m, and that
+ * is the scheme a fitter recognises. They live apart from the library the auto-design searches, so
+ * that a 75-lux training pitch is still offered a plan with a few big floodlights rather than ninety
+ * small ones.
+ */
+export const COURT: LumType[] = [typical(100, 60, 3, 14000), typical(150, 60, 3, 21000)];
+
+/** What a template may hang: the trade's floodlights plus the small ones a court takes. */
+export const TEMPLATE_TYPES: LumType[] = [...TYPICAL, ...COURT];
 
 export const isTypical = (type: LumType) => type.id.startsWith('typical-');
 

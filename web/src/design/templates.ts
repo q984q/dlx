@@ -10,7 +10,7 @@
  * refines it.
  */
 import type { LumType, Project, Room, Stand } from '../model';
-import { TYPICAL } from './library';
+import { TEMPLATE_TYPES } from './library';
 import { createEvaluator, gridPoints, stats } from '../calc/illuminance';
 import { STANDARDS, standardById } from '../calc/standards';
 import { addMast, newProject, spreadAims } from '../project/edit';
@@ -62,10 +62,16 @@ export interface SiteTemplate {
   height?: number;
   surface: Surface;
   /**
-   * Standing masts for a pitch: where they stand (`scheme`) and how high. A mast that a stand gets in
-   * the way of moves behind the stand and rises above its canopy — see design/mounting.
+   * Standing masts for a pitch: where they stand (`scheme`), how many, how high, and how many
+   * floodlights each carries. A mast that a stand gets in the way of moves behind the stand and rises
+   * above its canopy — see design/mounting.
+   *
+   * `count` and `per` are the practice of the sport, not a guess: four corner masts for a stadium
+   * bowl, six along the touchlines for a club ground, four columns with two floodlights each for a
+   * club tennis court. The flux of the floodlight is then fitted inside that layout, so the template
+   * reaches its class with a scheme an installer would recognise.
    */
-  masts?: { height: number; scheme?: MastScheme };
+  masts?: { height: number; scheme?: MastScheme; count?: number; per?: [number, number] };
   /** Floodlight power from the typical library, W. */
   lampW?: number;
   stands?: StandsSpec;
@@ -91,7 +97,7 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 68,
     runoff: 8.5,
     surface: 'grass',
-    masts: { height: 45.8, scheme: 'corners' },
+    masts: { height: 45.8, scheme: 'corners', per: [6, 8] },
     lampW: 1500,
     stands: { preset: 'four', rows: 24, rise: 0.3, rowDepth: 0.8, front: 1.0, distance: 8.5, cover: 0.95, canopy: 3 },
     model: { file: 'sets/vinish/football-stadium.glb', name: 'Футбольная чаша', size: '182,20 × 144,20 × 29,50 м', licence: 'CC BY 4.0', credit: VINISH('Футбольная чаша') },
@@ -111,7 +117,7 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 68,
     runoff: 5,
     surface: 'grass',
-    masts: { height: 25, scheme: 'sides' },
+    masts: { height: 25, scheme: 'sides', count: 6, per: [4, 6] },
     lampW: 1200,
     stands: { preset: 'two', rows: 12, rise: 0.3, rowDepth: 0.8, front: 1.0, distance: 6, cover: 0.9, canopy: 2.6 },
     model: { file: 'sets/vinish/covered-grandstand.glb', name: 'Крытая трибуна', size: '62,00 × 19,05 × 22,93 м', licence: 'CC BY 4.0', credit: VINISH('Крытая трибуна') },
@@ -130,7 +136,7 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 64,
     runoff: 3,
     surface: 'grass',
-    masts: { height: 20, scheme: 'corners' },
+    masts: { height: 20, scheme: 'corners', per: [2, 4] },
     lampW: 600,
     model: { file: 'sets/vinish/standing-terrace.glb', name: 'Терраса', size: '30,10 × 8,46 × 5,15 м', licence: 'CC BY 4.0', credit: VINISH('Терраса') },
     rule: 'Поле 100 × 64 — допуск FIFA для тренировочных полей; свободная зона 3 м; класс III EN 12193 — 75 лк',
@@ -148,13 +154,13 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 92.5,
     runoff: 2,
     surface: 'tartan',
-    masts: { height: 30, scheme: 'perimeter' },
+    masts: { height: 30, scheme: 'perimeter', count: 8, per: [6, 8] },
     lampW: 1200,
     stands: { preset: 'two', rows: 16, rise: 0.3, rowDepth: 0.8, front: 1.0, distance: 3, cover: 0.9, canopy: 2.6 },
     model: { file: 'sets/vinish/athletics-stadium.glb', name: 'Легкоатлетический стадион', size: 'по модели автора', licence: 'CC BY 4.0', credit: VINISH('Легкоатлетический стадион') },
     rule: 'Дорожка 400 м: радиус 36,5 м по брусу (линия бега 36,8 м), прямая 84,39 м, 8 дорожек × 1,22 м — World Athletics; габарит 176,9 × 92,5 м; класс III EN 12193 — 75 лк',
     practice:
-      'Кольцо из шести мачт вокруг дорожки, не ближе 4,5 м от её края: две за прямыми и четыре у виражей. Мачты вдоль прямых светят и на середину — это нужно для прыжков и метаний. Четырёх мачт на 400 м не хватает: дальние виражи остаются тёмными.',
+      'Кольцо из восьми мачт вокруг дорожки, не ближе 4,5 м от её края: две за прямыми и шесть у виражей. Мачты вдоль прямых светят и на середину — это нужно для прыжков и метаний. Четырёх мачт на 400 м не хватает: дальние виражи остаются тёмными, а шесть оставляют пятна на виражах.',
   },
   {
     id: 'hockey-field',
@@ -167,11 +173,14 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 55,
     runoff: 5,
     surface: 'grass',
-    masts: { height: 20, scheme: 'sides' },
+    // Not six along the touchlines: the middle mast would stand right in front of a goal, and FIH
+    // keeps floodlights out of the 10° cone behind the goal line. Two behind the back lines and four
+    // beside the 25-yard lines is the ring the guide shows.
+    masts: { height: 20, scheme: 'perimeter', count: 6, per: [4, 6] },
     lampW: 600,
     rule: 'Площадка 91,4 × 55 — FIH Rules of Hockey; класс II EN 12193 — 200 лк',
     practice:
-      'FIH советует боковую схему (4, 6 или 8 мачт) и запрещает ставить мачты в зоне 10–15° от оси ворот, чтобы не слепить вратаря и судью. Мачты — не ближе 5 м за линиями ворот и 6 м за боковыми, прицел не ниже 25° над горизонтом (65° от вертикали).',
+      'FIH советует схему по периметру: две мачты за линиями ворот и четыре у боковых, 4, 6 или 8 всего, и не разрешает ставить их в зоне 10–15° от оси ворот, чтобы не слепить вратаря и судью. Мачты — не ближе 5 м за линиями ворот и 6 м за боковыми, прицел не ниже 25° над горизонтом (65° от вертикали).',
   },
   {
     id: 'rugby-100x70',
@@ -184,7 +193,7 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 70,
     runoff: 5,
     surface: 'grass',
-    masts: { height: 25, scheme: 'sides' },
+    masts: { height: 25, scheme: 'sides', count: 6, per: [4, 6] },
     lampW: 1200,
     rule: 'Поле 94–100 × 68–70 — World Rugby Laws; взято 100 × 70; класс II EN 12193 — 200 лк',
     practice:
@@ -201,7 +210,7 @@ export const TEMPLATES: SiteTemplate[] = [
     width: 20,
     runoff: 2,
     surface: 'asphalt',
-    masts: { height: 12, scheme: 'corners' },
+    masts: { height: 12, scheme: 'corners', per: [2, 4] },
     lampW: 300,
     rule: 'Площадка 40 × 20 — FIFA Futsal Laws (38–42 × 20–25); класс II EN 12193 — 200 лк',
     practice:
@@ -210,20 +219,40 @@ export const TEMPLATES: SiteTemplate[] = [
   {
     id: 'tennis-23x11',
     marking: 'tennis',
-    name: 'Теннис 23,77 × 10,97',
+    name: 'Теннис, клубный корт 23,8 × 11',
     kind: 'pitch',
     sport: 'tennis',
-    standard: 'en2',
+    standard: 'en3-tennis',
     length: 23.8,
     width: 11,
     runoff: 3.66,
     surface: 'tartan',
-    masts: { height: 12, scheme: 'sides' },
+    // The club scheme of ITF and of every installer's catalogue: four columns beside the long sides,
+    // two floodlights each, 10 m high. A third floodlight per column is what a 300-lux court takes.
+    masts: { height: 10, scheme: 'sides', count: 4, per: [2, 3] },
     lampW: 300,
-    rule: 'Корт 23,77 × 10,97 (пара) — ITF Rules of Tennis; забег 3,66 м по бокам и 6,4 м за линией; класс II EN 12193 — 200 лк',
-    note: 'Для турниров ITF просит 500 лк и равномерность 0,7 — переключите норму на класс I.',
+    rule: 'Корт 23,8 × 11 (пара) — ITF Rules of Tennis; забег 3,66 м по бокам и 6,4 м за задней линией; класс III — 200 лк',
+    note: 'Клубная схема: 4 опоры по 2 прожектора, 8–12 м. Турнирам нужны шесть опор по 4 прожектора — см. шаблон «Теннис, турнирный корт».',
     practice:
-      'ITF: для одиночного корта хватает колонн 8–12 м по длинным сторонам, по две-четыре с каждой, с резкой отсечкой луча. Колонны ставят вне площадки с забегами — ближе 3 м от боковой линии игрок может в них влететь. Восемь колонн и 12–18 м нужны только турнирам с телетрансляцией.',
+      'Свет ставят вдоль длинных сторон и только вне площадки: над кортом и над зонами подачи шириной по 3 м приборов быть не должно (СП 440.1325800.2023, ITF Facilities Guide). Клубный корт — 4 опоры 8–12 м по 2 прожектора, турнирный — 6 опор по 4; ближе 3 м от боковой линии опору не ставят, иначе игрок в неё влетает.',
+  },
+  {
+    id: 'tennis-pro',
+    marking: 'tennis',
+    name: 'Теннис, турнирный корт 23,8 × 11',
+    kind: 'pitch',
+    sport: 'tennis',
+    standard: 'en1-tennis',
+    length: 23.8,
+    width: 11,
+    runoff: 3.66,
+    surface: 'tartan',
+    masts: { height: 12, scheme: 'sides', count: 6, per: [4, 4] },
+    lampW: 300,
+    rule: 'Корт 23,8 × 11 — ITF; шесть опор 12 м по 4 прожектора — турнирная схема; класс I — 500 лк и U0 ≥ 0,7',
+    note: 'Уровень класса I на открытом корте — 500 лк (в закрытом 750); для клубных матчей хватает 300 лк — есть норма «EN 12193, класс II — теннис».',
+    practice:
+      'Шесть опор по 4 прожектора — турнирная схема ITF: средняя пара светит на центральную зону и линию подачи, крайние — на задние. Так держится равномерность 0,7, которую требует класс I; с четырьмя опорами её на 500 лк не получить.',
   },
   {
     id: 'basketball-28x15',
@@ -316,7 +345,7 @@ export const templateById = (id: string) => TEMPLATES.find((t) => t.id === id);
 export const templateStandard = (t: SiteTemplate) => standardById(t.standard) ?? STANDARDS[0];
 
 /** The typical floodlight of the requested power, nearest by wattage (a starting point for fitting). */
-export function templateLamp(t: SiteTemplate, types: LumType[] = TYPICAL): LumType {
+export function templateLamp(t: SiteTemplate, types: LumType[] = TEMPLATE_TYPES): LumType {
   const floodlights = types.filter((type) => type.power >= 150);
   const want = t.lampW ?? 600;
   return floodlights.reduce((best, type) => (Math.abs(type.power - want) < Math.abs(best.power - want) ? type : best), floodlights[0] ?? types[0]);
@@ -344,7 +373,7 @@ const MAST_SCHEME_NAMES: Record<MastScheme, string> = {
 /** Where the masts of a template stand: the scheme of the sport, moved out behind any stand. */
 export function templateMasts(t: SiteTemplate, behindStands = false): TemplateMast[] {
   if (!t.masts) return [];
-  const spots = mastSpots({ length: t.length, width: t.width, runoff: t.runoff, scheme: t.masts.scheme ?? 'corners' });
+  const spots = mastSpots({ length: t.length, width: t.width, runoff: t.runoff, scheme: t.masts.scheme ?? 'corners', count: t.masts.count });
   return placeMasts(spots, templateStands(t), { length: t.length, width: t.width }, t.masts.height, behindStands);
 }
 
@@ -404,7 +433,7 @@ const fitted = new Map<string, Fitted>();
  * first when two are equally close. A template that cannot reach its class with the typical library
  * says so in `avg`, instead of pretending.
  */
-export function templateLamps(t: SiteTemplate, types: LumType[] = TYPICAL, behindStands = false): Fitted {
+export function templateLamps(t: SiteTemplate, types: LumType[] = TEMPLATE_TYPES, behindStands = false): Fitted {
   if (t.kind === 'hall' || !t.masts) return { lamp: types[0], perMast: 0, total: 0, avg: 0, min: 0 };
   // Behind the stands the light has further to travel and the canopies take their share, so that
   // arrangement is measured on its own and cached apart.
@@ -412,10 +441,16 @@ export function templateLamps(t: SiteTemplate, types: LumType[] = TYPICAL, behin
   const hit = fitted.get(key);
   if (hit) return hit;
   const { avg: target, u2 } = templateStandard(t).eh;
-  const floodlights = types.filter((type) => type.power >= 150).sort((a, b) => a.flux - b.flux);
+  // Only floodlights stand on a mast: a 150 W interior fixture in the list is not a stadium lamp.
+  const floodlights = types.filter((type) => type.id.startsWith('typical-') && type.power >= 150).sort((a, b) => a.flux - b.flux);
+  // The practice of the sport sets the layout: how many floodlights a mast carries is what the trade
+  // hangs on it, not what the flux alone would ask for. A tennis column takes two, a stadium mast six
+  // to eight — twenty-four floodlights on one pole are a picture no fitter would draw.
+  const [fewest, most] = t.masts?.per ?? [1, 8];
+  const counts = [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24].filter((n) => n >= fewest && n <= most);
   const tried: { lamp: LumType; perMast: number; avg: number; min: number; error: number; pass: boolean; under: boolean }[] = [];
   for (const lamp of floodlights) {
-    for (const perMast of [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24]) {
+    for (const perMast of counts.length ? counts : [fewest]) {
       const { avg, min } = measureOnGrid(assemble(t, types, lamp, perMast, behindStands), 13, 9);
       const error = Math.abs(avg - target) / target;
       // The class holds when the grid is at least as bright as asked and no point is darker than
@@ -479,7 +514,7 @@ export interface BuildOptions {
 }
 
 /** Builds the project a template describes: sizes, masts or ceiling luminaires, stands, surface. */
-export function buildTemplate(t: SiteTemplate, types: LumType[] = TYPICAL, options: BuildOptions = {}): Project {
+export function buildTemplate(t: SiteTemplate, types: LumType[] = TEMPLATE_TYPES, options: BuildOptions = {}): Project {
   const std = templateStandard(t);
   if (t.kind === 'hall') {
     const room = roomOf(t);
@@ -515,7 +550,7 @@ export interface FittedHall {
 
 const halls = new Map<string, FittedHall>();
 
-export function templateHallLamps(t: SiteTemplate, types: LumType[] = TYPICAL): FittedHall {
+export function templateHallLamps(t: SiteTemplate, types: LumType[] = TEMPLATE_TYPES): FittedHall {
   const room = roomOf(t);
   const fallback: FittedHall = { lamp: usualHallLamp(types), cols: 1, rows: 1, height: room.height - 0.1, avg: 0 };
   if (t.kind !== 'hall') return fallback;
@@ -523,36 +558,44 @@ export function templateHallLamps(t: SiteTemplate, types: LumType[] = TYPICAL): 
   const hit = halls.get(key);
   if (hit) return hit;
   const { avg: target, u2 } = templateStandard(t).eh;
-  const indoor = types.filter((type) => type.power < 200).sort((a, b) => b.flux - a.flux);
+  // Hall luminaires, not office panels: a sports hall hangs high-bay fixtures of 100–300 W on the
+  // ceiling, so the grid stays coarse (3–6 m between rows) and the flux per fixture does the work.
+  const indoor = types.filter((type) => type.id.startsWith('indoor-') && type.power <= 400).sort((a, b) => b.flux - a.flux);
   const height = room.height - 0.1;
   const tried: FittedHall[] = [];
+  const seen = new Set<string>();
   for (const lamp of indoor.length ? indoor : types) {
-    const ideal = (target * t.length * t.width) / (lamp.flux * 0.5 * 0.8);
-    for (const factor of [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.8]) {
-      const count = Math.max(1, Math.round(ideal * factor));
-      const cols = Math.max(1, Math.round(Math.sqrt((count * t.length) / t.width)));
-      const rows = Math.max(1, Math.ceil(count / cols));
-      if (cols * rows > 180) continue;
+    for (const spacing of [6.5, 5.5, 4.5, 4, 3.5, 3, 2.5]) {
+      const cols = Math.max(2, Math.round(t.length / spacing));
+      const rows = Math.max(1, Math.round(t.width / spacing));
+      const key = `${lamp.id}|${cols}x${rows}`;
+      if (cols * rows > 180 || seen.has(key)) continue;
+      seen.add(key);
       const project = placeLuminaires(roomProject(room, types), room, { cols, rows, height, type: lamp, tilt: 0 });
       const { avg, min } = measureOnGrid(project, 13, 9);
       tried.push({ lamp, cols, rows, height, avg, min, error: Math.abs(avg - target) / target });
-      if (avg > target * 1.5) break;
+      if (avg > target * 1.6) break;
     }
   }
   const nearest = Math.min(...tried.map((c) => c.error ?? Infinity));
-  // Same order as outdoors: a level-holding option first, then the fewest luminaires on the ceiling.
-  const pass = (c: FittedHall) => (c.avg >= target * 0.99 && (!u2 || (c.min ?? 0) / c.avg >= u2 * 0.95) ? 1 : 0);
-  const best = [...tried]
-    .filter((c) => (c.error ?? Infinity) <= nearest + 0.05 || pass(c))
-    .sort((a, b) => pass(b) - pass(a) || Number(a.avg < target * 0.99) - Number(b.avg < target * 0.99) || a.cols * a.rows - b.cols * b.rows)[0] ?? fallback;
+  // Fewer, brighter fixtures are the practice of a hall: a ceiling of 90 small panels is what a
+  // warehouse has, not what a handball court has. Among the options that land within a quarter of the
+  // level the smallest grid wins (the largest fixture, the widest spacing); only when none does, the
+  // nearest option is taken and the card says how far it is from the norm.
+  const good = tried.filter((c) => (c.error ?? Infinity) <= 0.25 && c.avg >= target * 0.95 && (!u2 || (c.min ?? 0) / c.avg >= u2 * 0.9));
+  const pool = good.length ? good : tried.filter((c) => (c.error ?? Infinity) <= nearest + 0.05);
+  const best = pool
+    .sort((a, b) => a.cols * a.rows - b.cols * b.rows || b.lamp.flux - a.lamp.flux || (a.error ?? 0) - (b.error ?? 0))[0] ?? fallback;
   halls.set(key, best);
   return best;
 }
 
 /** The brightest typical interior type, used before the fitting has run. */
 const usualHallLamp = (types: LumType[]) => {
-  const indoor = types.filter((type) => type.power < 200);
-  return indoor.reduce((best, type) => (type.flux > best.flux ? type : best), indoor[0] ?? types[0]);
+  const indoor = types.filter((type) => type.id.startsWith('indoor-'));
+  const hall = indoor.filter((type) => type.power >= 150 && type.power <= 300);
+  const pool = hall.length ? hall : indoor;
+  return pool.reduce((best, type) => (type.flux > best.flux ? type : best), pool[0] ?? types[0]);
 };
 
 /** Metres and luxes with a decimal comma, as they are written in Russian. */
@@ -562,7 +605,7 @@ const num = (v: number) => String(v).replace('.', ',');
 export function templateSummary(t: SiteTemplate, options: BuildOptions = {}) {
   const std = templateStandard(t);
   const u2 = std.eh.u2 ?? 0;
-  const lamps = templateLamps(t, TYPICAL, options.behindStands);
+  const lamps = templateLamps(t, TEMPLATE_TYPES, options.behindStands);
   const stands = t.stands ? `${t.stands.preset === 'four' ? 'вокруг' : t.stands.preset === 'two' ? 'две' : 'одна'}, ${t.stands.rows} ряд.` : '—';
   const masts = t.masts ? templateMasts(t, options.behindStands) : [];
   // How the lowest floodlight of the nearest mast is seen from the centre spot: the older rule of
@@ -593,7 +636,7 @@ export function templateSummary(t: SiteTemplate, options: BuildOptions = {}) {
     gr: { value: lamps.gr, limit: std.gr, ok: !std.gr || (lamps.gr ?? Infinity) <= std.gr },
     even: (() => {
       const hall = t.kind === 'hall';
-      const lamps = hall ? templateHallLamps(t) : templateLamps(t, TYPICAL, options.behindStands);
+      const lamps = hall ? templateHallLamps(t) : templateLamps(t, TEMPLATE_TYPES, options.behindStands);
       const u = lamps.avg ? (lamps.min ?? 0) / lamps.avg : 0;
       return { value: u, need: u2, ok: !u2 || u >= u2 * 0.95 };
     })(),

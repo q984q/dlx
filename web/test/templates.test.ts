@@ -124,14 +124,16 @@ describe('size templates', () => {
     // Football: corner masts for the stadium bowl and for training; side masts for a club ground.
     expect(templateMasts(byId('stadium-105')).every((m) => Math.abs(m.x) > 50 && Math.abs(m.y) > 30)).toBe(true);
     const club = templateMasts(byId('football-club'));
-    expect(club.every((m) => Math.abs(m.y) > 34 && Math.abs(m.x) < 30)).toBe(true);
+    // Six masts, three a side, evenly spaced along the touchlines: ±35 m and the middle.
+    expect(club).toHaveLength(6);
+    expect(club.every((m) => Math.abs(m.y) > 34 && Math.abs(m.x) <= 36)).toBe(true);
     // Tennis: columns beside the total playing area, outside the 30 × 15 m court, 8–12 m high.
     const tennis = templateMasts(byId('tennis-23x11'));
     expect(tennis).toHaveLength(4);
     expect(tennis.every((m) => m.z >= 8 && m.z <= 12)).toBe(true);
     expect(tennis.every((m) => Math.abs(m.x) < 15 && Math.abs(m.y) > 6.5)).toBe(true);
-    // Athletics: a ring of six masts, not four.
-    expect(templateMasts(byId('athletics-400'))).toHaveLength(6);
+    // Athletics: a ring of eight masts, not four — the curves take six of them.
+    expect(templateMasts(byId('athletics-400'))).toHaveLength(8);
     // Hockey keeps its masts out of the goal axis: no mast within 10° of the goal centre line.
     for (const m of templateMasts(byId('hockey-field'))) {
       const angle = (Math.atan2(Math.abs(m.x), Math.abs(m.y)) * 180) / Math.PI;
@@ -156,6 +158,36 @@ describe('size templates', () => {
     expect(behind.every((m) => m.z >= 7.2 + 2 - 1e-9)).toBe(true);
     const project = buildTemplate(byId('football-club'), undefined, { behindStands: true });
     expect(new Set(project.lums.map((l) => Math.round(l.pos[1]))).size).toBe(2);
+  });
+
+  it('hangs the floodlights the trade hangs: two on a tennis column, eight at most on a mast', () => {
+    // The scheme of the sport, not the cheapest way to reach the level: a court takes four columns of
+    // two, a club ground six masts of four to six, a stadium bowl four corner masts of six to eight.
+    const tennis = byId('tennis-23x11');
+    expect(templateMasts(tennis)).toHaveLength(4);
+    expect(templateLamps(tennis).perMast).toBe(2);
+    expect(templateMasts(byId('tennis-pro'))).toHaveLength(6);
+    expect(templateLamps(byId('tennis-pro')).perMast).toBe(4);
+    expect(byId('football-club').masts?.count).toBe(6);
+    expect(byId('stadium-105').masts?.count ?? 4).toBe(4);
+    expect(templateMasts(byId('athletics-400'))).toHaveLength(8);
+    // No template hangs a forest of floodlights on one pole: 24 lamps a mast is not a design.
+    for (const t of TEMPLATES.filter((x) => x.kind === 'pitch')) {
+      const lamps = templateLamps(t);
+      expect(lamps.perMast, `${t.id}: ${lamps.perMast} прожекторов на опоре`).toBeLessThanOrEqual(8);
+      expect(lamps.lamp.id.startsWith('typical-'), `${t.id}: ${lamps.lamp.name}`).toBe(true);
+    }
+  });
+
+  it('judges tennis by the tennis row of EN 12193, not by the football ladder', () => {
+    expect(templateStandard(byId('tennis-23x11')).eh.avg).toBe(200);
+    expect(templateStandard(byId('tennis-pro')).eh.avg).toBe(500);
+    expect(STANDARDS.find((s) => s.id === 'en2-tennis')?.eh.avg).toBe(300);
+    for (const id of ['en3-tennis', 'en2-tennis', 'en1-tennis']) {
+      const std = STANDARDS.find((s) => s.id === id)!;
+      expect(std.gr, id).toBeLessThanOrEqual(40);
+      expect(std.eh.u2, id).toBeGreaterThanOrEqual(0.5);
+    }
   });
 
   it('lights a hall to its level, not to one lamp per ceiling metre', () => {

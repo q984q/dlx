@@ -58,29 +58,33 @@ export const heightForThrow = (distance: number): number =>
  * Where the masts of a scheme stand, in pitch coordinates (the centre spot is the origin).
  * `runoff` keeps them outside the free zone; a stand on that side pushes them further out later.
  */
-export function mastSpots({ length, width, runoff, scheme }: { length: number; width: number; runoff: number; scheme: MastScheme }): Spot[] {
+export function mastSpots({ length, width, runoff, scheme, count }: { length: number; width: number; runoff: number; scheme: MastScheme; count?: number }): Spot[] {
   const x = length / 2 + runoff;
   const y = width / 2 + runoff;
+  /** How many masts stand on one side of a two-sided scheme. */
+  const perSide = (n: number) => Math.max(1, Math.round(n / 2));
   if (scheme === 'sides') {
     // Four masts along the touchlines, at a quarter and three quarters of the length: the usual
-    // football, hockey and rugby arrangement, and the one that needs the lowest masts.
-    return [
-      { x: -length / 4, y: -y },
-      { x: length / 4, y: -y },
-      { x: length / 4, y },
-      { x: -length / 4, y },
-    ];
+    // football, hockey and rugby arrangement, and the one that needs the lowest masts. A club ground
+    // and a tennis court of class II take six — three a side, evenly spaced.
+    const per = perSide(count ?? 4);
+    const spots: Spot[] = [];
+    for (const side of [-y, y]) {
+      for (let i = 0; i < per; i++) spots.push({ x: -length / 2 + (length * (i + 0.5)) / per, y: side });
+    }
+    return spots;
   }
   if (scheme === 'perimeter') {
     // A ring around a running track: two behind the ends of the straights, four beside the curves.
-    return [
+    const per = Math.max(1, Math.round(((count ?? 6) - 2) / 2));
+    const spots: Spot[] = [
       { x: -x, y: 0 },
       { x, y: 0 },
-      { x: -length / 4, y: -y },
-      { x: length / 4, y: -y },
-      { x: length / 4, y },
-      { x: -length / 4, y },
     ];
+    for (const side of [-y, y]) {
+      for (let i = 0; i < per; i++) spots.push({ x: -length / 2 + (length * (i + 0.5)) / per, y: side });
+    }
+    return spots;
   }
   return [
     { x: -x, y: -y },

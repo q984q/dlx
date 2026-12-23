@@ -226,6 +226,15 @@ export class Stadium {
   private glows: Glow[] = [];
   /** Walls of an enclosed court, each with its own materials so the near one can be faded. */
   private faces: WallFace[] = [];
+  /**
+   * Walls of a room, each with the way it looks out. A hall is shown the way a dollhouse is: the
+   * walls between the camera and the floor are taken away on every camera move, the far ones stay
+   * solid. That is what makes the picture read as a room instead of a glass box.
+   */
+  private shell: { mesh: THREE.Mesh; at: THREE.Vector3; out: THREE.Vector3 }[] = [];
+  /** The ceiling of a room and its height: it goes away only when the camera looks down on it. */
+  private lid?: THREE.Mesh;
+  private lidAt = 0;
   private person?: THREE.Group;
   /** The ready-made worker the person is made of, and the model it is copied from. */
   private worker?: Worker;
@@ -250,6 +259,12 @@ export class Stadium {
   private readonly glow = glowTexture();
   private readonly grain = grainTexture();
   private readonly shared: { dispose: () => void }[];
+  /** Sky and stars of a night photo; a hall gets neither and stands in a studio instead. */
+  private readonly sky: THREE.Texture;
+  private readonly night: THREE.Fog;
+  private starField?: THREE.Points;
+  /** The neutral backdrop a room is shown against. */
+  private readonly studio = new THREE.Color('#141b23');
 
   /**
    * With `memory` the exposure is chosen once and kept there, so that edits show as brighter or
@@ -257,8 +272,10 @@ export class Stadium {
    */
   constructor(private readonly memory?: { current: number }) {
     const sky = skyTexture();
+    this.sky = sky;
+    this.night = new THREE.Fog('#131c33', 200, 900);
     this.scene.background = sky;
-    this.scene.fog = new THREE.Fog('#131c33', 200, 900);
+    this.scene.fog = this.night;
     this.scene.add(this.objects);
     const hemisphere = new THREE.HemisphereLight('#9db2dc', '#15181f', 1.6);
     hemisphere.position.set(0, 0, 1);
@@ -279,7 +296,8 @@ export class Stadium {
     const starGeometry = new THREE.BufferGeometry();
     starGeometry.setAttribute('position', new THREE.BufferAttribute(stars, 3));
     const starMaterial = new THREE.PointsMaterial({ color: '#cdd9ff', size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0.55, fog: false });
-    this.scene.add(new THREE.Points(starGeometry, starMaterial));
+    this.starField = new THREE.Points(starGeometry, starMaterial);
+    this.scene.add(this.starField);
     this.shared = [sky, this.ramp, this.glow, this.grain, starGeometry, starMaterial];
   }
 
@@ -295,6 +313,7 @@ export class Stadium {
     // the same surface the norm and the report talk about. While walking, the floor takes over.
     const level = project.room && !view.floorSurface ? project.room.plane : floor;
     const masts = mastsOf(project);
+    this.backdrop(!!project.room);
     this.lights.update(project, floor);
     this.updateGround(project, field, masts, level, floor);
     this.updateUniforms(view, field);
@@ -456,6 +475,8 @@ export class Stadium {
     disposeChildren(this.objects, this.glow);
     this.glows = [];
     this.faces = [];
+    this.shell = [];
+    this.lid = undefined;
     if (project.room) {
       this.buildRoom(project, level, view);
       return;
@@ -613,20 +634,34 @@ export class Stadium {
     );
     const rays: number[] = [];
 
-    // Walls and ceiling are see-through, otherwise the room could only be looked at from outside.
-    const wall = this.lights.material({ color: '#46536b', emissive: '#101827', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
-    const thickness = 0.15;
-    const sides: [number, number, number, number][] = [
-      [room.length + thickness, thickness, 0, -room.width / 2],
-      [room.length + thickness, thickness, 0, room.width / 2],
-      [thickness, room.width + thickness, -room.length / 2, 0],
-      [thickness, room.width + thickness, room.length / 2, 0],
+    // Walls and ceiling are solid. The room is shown the way a dollhouse is: the walls between the
+    // camera and the floor are taken away on every camera move (see follow), the far ones stay. A
+    // see-through box with stars behind it is not what a client is shown.
+    const wall = this.lights.material({ color: '#cfccc4', emissive: '#1d222a', side: THREE.DoubleSide });
+    const thickness = 0.3;
+    const half = { x: room.length / 2 + thickness / 2, y: room.width / 2 + thickness / 2 };
+    const sides: { size: [number, number]; at: [number, number]; out: [number, number] }[] = [
+      { size: [room.length + thickness, thickness], at: [0, -half.y], out: [0, -1] },
+      { size: [room.length + thickness, thickness], at: [0, half.y], out: [0, 1] },
+      { size: [thickness, room.width + thickness], at: [-half.x, 0], out: [-1, 0] },
+      { size: [thickness, room.width + thickness], at: [half.x, 0], out: [1, 0] },
     ];
-    for (const [sx, sy, x, y] of sides) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, room.height), wall);
+    // Two metres per cell: the light is summed per vertex of the wall, and one quad would smear it.
+    const cells = (m: number) => Math.max(2, Math.round(m / 2));
+    this.shell = [];
+    for (const { size: [sx, sy], at: [x, y], out } of sides) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, room.height, cells(sx), 1, cells(room.height)), wall);
       mesh.position.set(x, y, level + room.height / 2);
       group.add(mesh);
+      this.shell.push({ mesh, at: new THREE.Vector3(x, y, level), out: new THREE.Vector3(out[0], out[1], 0) });
     }
+    // The outline of the volume: with a wall taken away the room still reads as a room.
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(room.length, room.width, room.height)),
+      new THREE.LineBasicMaterial({ color: '#9fc4e6', transparent: true, opacity: 0.35, fog: false }),
+    );
+    outline.position.set(0, 0, level + room.height / 2);
+    group.add(outline);
     // The floor itself, visible only while the calculation surface hangs above it on the working
     // plane. A hall with the plane on the floor (ice, parquet) shows the lit floor instead: the
     // painted surface would otherwise be covered by a flat slab.
@@ -643,10 +678,12 @@ export class Stadium {
     const pitched = !roofIsFlat(roofOf(room));
     const ceiling = new THREE.Mesh(
       pitched ? roofSurface(room, level) : new THREE.PlaneGeometry(room.length, room.width, 32, 24),
-      this.lights.material({ color: '#59657c', emissive: '#131a27', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
+      this.lights.material({ color: '#b9b5ad', emissive: '#1b2027', side: THREE.DoubleSide }),
     );
     if (!pitched) ceiling.position.set(0, 0, level + room.height);
     group.add(ceiling);
+    this.lid = ceiling;
+    this.lidAt = level + room.height;
     // Above the eaves a pitched roof leaves triangles and wedges: the walls must reach it.
     if (pitched) group.add(roofGables(room, level, wall));
 
@@ -689,8 +726,10 @@ export class Stadium {
       if (!target) continue;
       const end = new THREE.Vector3(...target);
       if (view.aims || selected) rays.push(...position.toArray(), ...target);
-      if (view.beams && view.mode === 'photo' && type) {
-        group.add(beam(position, end, spread.get(type.id) ?? 60, selected ? '#ff8a4a' : '#bcd0ff', selected ? 0.16 : 0.07));
+      // In a hall only the chosen luminaire throws a beam: forty overlapping cones would fill the room
+      // with a blue haze instead of showing the light.
+      if (view.beams && view.mode === 'photo' && type && selected) {
+        group.add(beam(position, end, spread.get(type.id) ?? 60, '#ff8a4a', 0.16));
       }
     }
 
@@ -858,6 +897,23 @@ export class Stadium {
         material.needsUpdate = true;
       });
     }
+    // The room: a wall between the camera and the floor is taken away, the rest stay solid. The
+    // ceiling goes only when the camera looks down from above it.
+    for (const wall of this.shell) {
+      wall.mesh.visible =
+        (camera.position.x - wall.at.x) * wall.out.x + (camera.position.y - wall.at.y) * wall.out.y <= 0.02;
+    }
+    if (this.lid) this.lid.visible = camera.position.z <= this.lidAt + 0.05;
+  }
+
+  /**
+   * A hall is not under the sky. Stars behind the ceiling and a night fog in the room are what made a
+   * glass box out of a gym, so a room is shown against a plain studio backdrop.
+   */
+  private backdrop(room: boolean) {
+    this.scene.background = room ? this.studio : this.sky;
+    this.scene.fog = room ? null : this.night;
+    if (this.starField) this.starField.visible = !room;
   }
 
   /** Lamps glare more the closer the camera is to their beam. */
@@ -903,8 +959,11 @@ export class Stadium {
         target.set(0, 0, level);
         fit(camera, target, new THREE.Vector3(0, -0.01, 1).normalize(), anchors, { side, top, bottom });
       } else {
+        // From just above the ceiling, three quarters of the way round: the walls the camera faces are
+        // taken away (see follow) and the roof is off, so the hall reads as a model of itself — the
+        // picture a client is shown, not a glass box with stars behind it.
         camera.fov = 38;
-        const from = new THREE.Vector3(-room.length * 0.5, -(room.width * 0.8 + room.height * 0.9), room.height * 0.9);
+        const from = new THREE.Vector3(-room.length * 0.35, -(room.width * 0.75 + room.height * 0.5), room.height * 1.15);
         fit(camera, target, from, anchors, { side, top, bottom });
       }
       camera.updateProjectionMatrix();
