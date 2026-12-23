@@ -5,7 +5,7 @@ import { aimPoint } from '../calc/orientation';
 import type { Area, Building, Grid, Room, Shell, Stand, Vec3 } from '../model';
 import { pitchFrame } from '../project/frame';
 import type { Mast } from '../project/edit';
-import { color, formatLux, heatCanvas, isoLevels, short } from './colormap';
+import { color, formatLux, grayLevel, heatCanvas, isoLevels, short } from './colormap';
 import { isoSegments } from './isolines';
 import { markingsFor } from './markings';
 
@@ -58,6 +58,8 @@ export interface PlanScene {
   shadow?: { grid: Grid; nx: number; ny: number; values: ArrayLike<number> };
   /** White surroundings for the printed report. */
   paper?: boolean;
+  /** The false colours in shades of grey: the sheet for a black-and-white printer. */
+  heatGray?: boolean;
   legend?: boolean;
 }
 
@@ -432,7 +434,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     ctx.transform(grid.ax[0] * du, -grid.ax[1] * du, grid.ay[0] * dv, -grid.ay[1] * dv, ox, oy);
     ctx.globalAlpha = 0.9;
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(heatCanvas(raster.values, nx, ny, scene.scaleMax), 0, 0);
+    ctx.drawImage(heatCanvas(raster.values, nx, ny, scene.scaleMax, scene.heatGray), 0, 0);
     ctx.restore();
   }
 
@@ -668,7 +670,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     ctx.fillText(text, left + 5, top + 10);
   }
 
-  if (scene.legend !== false) drawLegend(ctx, w, h, scene.scaleMax);
+  if (scene.legend !== false) drawLegend(ctx, w, h, scene.scaleMax, scene.heatGray);
 }
 
 function drawCross(ctx: CanvasRenderingContext2D, x: number, y: number, active: boolean) {
@@ -686,7 +688,7 @@ function drawCross(ctx: CanvasRenderingContext2D, x: number, y: number, active: 
   ctx.stroke();
 }
 
-function drawLegend(ctx: CanvasRenderingContext2D, w: number, h: number, scaleMax: number) {
+function drawLegend(ctx: CanvasRenderingContext2D, w: number, h: number, scaleMax: number, gray = false) {
   const barHeight = Math.min(260, h - 60);
   if (barHeight < 80) return;
   const x = w - 46;
@@ -694,7 +696,7 @@ function drawLegend(ctx: CanvasRenderingContext2D, w: number, h: number, scaleMa
   ctx.fillStyle = 'rgba(10,14,22,0.82)';
   ctx.fillRect(x - 8, top - 26, 52, barHeight + 38);
   for (let k = 0; k < barHeight; k++) {
-    ctx.fillStyle = color(1 - k / barHeight);
+    ctx.fillStyle = gray ? grayLevel(1 - k / barHeight) : color(1 - k / barHeight);
     ctx.fillRect(x, top + k, 10, 1.5);
   }
   ctx.fillStyle = '#fff';

@@ -76,6 +76,16 @@ test('a plane is drawn on the plan, sized by numbers, measured and removed', asy
   await page.mouse.up();
   await page.keyboard.up('Shift');
 
+  // The window «Новая плоскость» opens with the drawn size already in the fields: name, height
+  // and the game are written down here, as DIALux asks for a face.
+  const window = page.getByRole('dialog', { name: 'Новая плоскость' });
+  await expect(window).toBeVisible();
+  await expect(window.getByLabel('длина, м')).not.toHaveValue('');
+  await expect(window.getByLabel('ширина, м')).not.toHaveValue('');
+  await expect(window.getByLabel('высота, м')).toHaveValue('0');
+  await window.getByRole('button', { name: /Создать плоскость/ }).click();
+  await expect(window).toBeHidden();
+
   await expect(card.locator('button.plane-row')).toHaveCount(2);
   await expect(card.locator('button.plane-row').nth(1)).toContainText('Плоскость 1');
   // The drawn plane is the one the numbers are about: its own size, its own average.

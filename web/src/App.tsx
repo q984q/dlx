@@ -1,4 +1,4 @@
-import { Box, CircleCheck, CircleX, Columns2, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, CircleCheck, CircleX, Columns2, FileText, Home, Link2, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -12,12 +12,14 @@ import { SPORTS, sportById } from './calc/sports';
 import { CUSTOM_ID, DEFAULT_CUSTOM, standardFor } from './calc/standards';
 import { checkStandard } from './calc/check';
 import { Inspector } from './components/Inspector';
+import { PlaneDialog, type PlaneDraft } from './components/PlaneDialog';
+import { TreeCard } from './components/TreeCard';
 import { ModelCard } from './components/ModelCard';
 import { TemplateCard } from './components/TemplateCard';
 import { buildTemplate, type SiteTemplate } from './design/templates';
 import { saveModel } from './render3d/modelStore';
 import { addDecor } from './project/decor';
-import { addPlaneFromCorners, movePlane, planeOf, updatePlane } from './project/planes';
+import { addPlane, movePlane, planeOf, updatePlane, type Corners } from './project/planes';
 import { PlanView } from './components/PlanView';
 import GroupCard from './components/GroupCard';
 import PlaneCard from './components/PlaneCard';
@@ -46,6 +48,8 @@ import type { PlanScene } from './render/drawPlan';
 
 /** Where the editor keeps the project between reloads. */
 const AUTOSAVE = 'svet-pole:autosave';
+/** The switch «двигать мачты вместе» lives in the browser, as a tool does. */
+const LINK_MASTS = 'svet-polya:link-masts';
 
 /**
  * The working window: the plan and the 3D picture stand side by side by default, so that a mast is
@@ -63,6 +67,7 @@ type Tab = (typeof PAGES)[number][0];
 /** The panel on the right: one card at a time, the one the work needs now. */
 const PANELS = [
   ['lum', 'Мачты'],
+  ['tree', 'Дерево'],
   ['groups', 'Группы'],
   ['planes', 'Плоскости'],
   ['templates', 'Шаблоны'],
@@ -139,6 +144,28 @@ export function App() {
   const [placing, setPlacing] = useState(false);
   /** The plan is waiting for a rectangle: a new calculation plane is being drawn. */
   const [drawingPlane, setDrawingPlane] = useState(false);
+  /** The window «Новая плоскость»: open with the rectangle drawn on the plan, or with empty fields. */
+  const [planeNew, setPlaneNew] = useState<{ corners?: Corners } | null>(null);
+  /**
+   * «Двигать мачты вместе», as a document viewer keeps a tool: one drag shifts the whole layout and
+   * the aim points stay where they were aimed. Remembered between sessions, because it is a way of
+   * working, not a property of the project.
+   */
+  const [linked, setLinked] = useState(() => {
+    try {
+      return localStorage.getItem(LINK_MASTS) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const linkMasts = (v: boolean) => {
+    setLinked(v);
+    try {
+      localStorage.setItem(LINK_MASTS, v ? '1' : '0');
+    } catch {
+      // Private browsing: the switch lasts until the page is closed.
+    }
+  };
   const [dragging, setDragging] = useState<'mast' | 'aim' | 'plane' | null>(null);
   const [designer, setDesigner] = useState<{ file?: File } | null>(null);
   const [notice, setNotice] = useState('');
@@ -619,6 +646,28 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
+  /** The drawing and the luminaire files DIALux imports: the only bridge between the two. */
+  const toDialux = async () => {
+    if (!project) return;
+    const { dialuxPackage, downloadDialux } = await import('./export/dialux');
+    const pkg = dialuxPackage(project);
+    downloadDialux(pkg);
+    setNotice(`Для DIALux: ${pkg.files.join(', ')} — в архиве «${pkg.fileName}», рядом README.txt с порядком импорта.`);
+  };
+
+  /** A plane out of the «Новая плоскость» window: sizes from the form, marking from its list. */
+  const createPlane = (draft: PlaneDraft) => {
+    if (!project) return;
+    const made = addPlane(project, draft.shape, draft.name);
+    const next = draft.marking ? updatePlane(made.project, made.grid.id, { marking: draft.marking }) : made.project;
+    apply(() => next);
+    setGridId(made.grid.id);
+    setPlaneNew(null);
+    setPanel('planes');
+    setDisplay((d) => ({ ...d, scaleMax: null }));
+    setNotice(`Плоскость «${draft.name}»: ${short(draft.shape.width)} × ${short(draft.shape.height)} м, ${made.grid.nx} × ${made.grid.ny} точек. Числа и разметку можно поправить в карточке «Плоскости».`);
+  };
+
   const startNewNow = (sportId = 'football') => {
     const sport = sportById(sportId) ?? SPORTS[0];
     // A pitch takes floodlights: when the open project was a room, its ceiling panels stay behind.
@@ -749,6 +798,9 @@ export function App() {
               <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }}>Открыть файл…</button>
               <button role="menuitem" onClick={() => { setMenu(false); save(); }} disabled={!project}>Скачать .json</button>
               <button role="menuitem" onClick={() => { setMenu(false); void share(); }} disabled={!project}>Ссылка на проект</button>
+              <button role="menuitem" onClick={() => { setMenu(false); void toDialux(); }} disabled={!project} title="План .dxf и светильники .ies в архиве: их DIALux импортирует">
+                Для DIALux: план .dxf + IES
+              </button>
               <hr />
               <button role="menuitem" onClick={() => { setMenu(false); setPane('tools'); setPaneOpen(true); }}>Все инструменты</button>
               <button role="menuitem" onClick={() => { setMenu(false); setPane('project'); setPaneOpen(true); }}>Проект и нормы</button>
@@ -918,6 +970,7 @@ export function App() {
                   onDesign={() => setDesigner({})}
                   onSave={save}
                   onShare={() => void share()}
+                  onDialux={() => void toDialux()}
                   onReport={() => setReport(true)}
                 />
               ) : (
@@ -1023,6 +1076,19 @@ export function App() {
                 >
                   <Square size={16} />
                 </button>
+                <button
+                  className={linked ? 'on' : ''}
+                  onClick={() => linkMasts(!linked)}
+                  aria-pressed={linked}
+                  title={
+                    linked
+                      ? 'Мачты двигаются вместе: включено. Тяните любую — едут все, прицелы остаются на местах. Нажмите, чтобы двигать по одной'
+                      : 'Двигать все мачты вместе: включите, чтобы сдвигать расстановку целиком, не теряя прицелов'
+                  }
+                  aria-label="Двигать мачты вместе"
+                >
+                  <Link2 size={16} />
+                </button>
                 <span className="rail-sep" />
                 <button onClick={() => changeZoom(Math.min(200, zoom + 25))} title="Крупнее" aria-label="Крупнее">
                   <Plus size={16} />
@@ -1051,14 +1117,10 @@ export function App() {
                   placing={placing}
                   drawing={drawingPlane}
                   onDrawPlane={(corners) => {
-                    // A rectangle drawn on the plan becomes a plane and is selected at once, so the
-                    // sizes are there to be typed over.
-                    const made = addPlaneFromCorners(project!, corners);
-                    apply(() => made.project);
-                    setGridId(made.grid.id);
+                    // The rectangle is measured already; the window asks for the rest — its name,
+                    // its height and which game is drawn on it — as DIALux does when a face is added.
                     setDrawingPlane(false);
-                    setDisplay((d) => ({ ...d, scaleMax: null }));
-                    setNotice(`Плоскость «${made.grid.name}»: ${short(made.grid.width)} × ${short(made.grid.height)} м. Размеры можно поправить в карточке «Плоскости».`);
+                    setPlaneNew({ corners });
                   }}
                   onResizePlane={(id, shape) => amend((p) => updatePlane(p, id, shape))}
                   onMovePlane={(id, x, y) => amend((p) => movePlane(p, id, x, y))}
@@ -1082,11 +1144,19 @@ export function App() {
                   onDragEnd={() => setDragging(null)}
                   onDragAim={(lum, x, y) => amend((p) => edit.aimLum(p, lum, x, y))}
                   onDragMast={(mast, x, y) => amend((p) => edit.moveMast(p, mast, { x, y }))}
+                  linked={linked}
+                  onDragMasts={(to) => amend((p) => edit.moveMasts(p, to))}
                   onNudge={(kind, id, dx, dy) =>
                     apply((p) => {
                       if (kind === 'mast') {
-                        const m = edit.masts(p).find((mm) => mm.id === id);
-                        return m ? edit.moveMast(p, id, { x: m.x + dx, y: m.y + dy }) : p;
+                        const all = edit.masts(p);
+                        const m = all.find((mm) => mm.id === id);
+                        if (!m) return p;
+                        // Arrows obey the same switch as the mouse: the layout moves as one.
+                        if (linked && all.length > 1) {
+                          return edit.moveMasts(p, all.map((mm) => ({ id: mm.id, x: mm.x + dx, y: mm.y + dy })));
+                        }
+                        return edit.moveMast(p, id, { x: m.x + dx, y: m.y + dy });
                       }
                       const l = p.lums.find((x) => x.id === id);
                       const target = l && aimPoint(l.pos, l.rot, edit.groundHeight(p));
@@ -1245,7 +1315,24 @@ export function App() {
                   focusPlan();
                 }
               }}
+              onNew={() => setPlaneNew({})}
             />
+            )}
+            {panel === 'tree' && (
+              <TreeCard
+                project={project!}
+                selection={selection}
+                gridId={gridId}
+                results={results ?? new Map()}
+                onPickMast={(mast) => {
+                  setSelection({ mast });
+                  setPanel('lum');
+                }}
+                onPickPlane={(id) => {
+                  setGridId(id);
+                  setPanel('planes');
+                }}
+              />
             )}
             {panel === 'groups' && (
               <GroupCard
@@ -1300,6 +1387,9 @@ export function App() {
             </button>
           </div>
         </footer>
+      )}
+      {planeNew && project && (
+        <PlaneDialog project={project} corners={planeNew.corners} onClose={() => setPlaneNew(null)} onCreate={createPlane} />
       )}
       {report && project && (
         <div className="report-overlay" role="dialog" aria-modal="true" aria-label="Отчёт">

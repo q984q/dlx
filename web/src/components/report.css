@@ -148,3 +148,95 @@
 
 /* Версия на титуле: мелко, под шапкой, чтобы в PDF было видно, чем считали. */
 .cover-version { margin: 6px 0 0; font-size: 11px; letter-spacing: 0.02em; }
+
+/* «Состав отчёта»: the DIALux-style list of documents with a check box each. */
+.output-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 11, 18, 0.62);
+}
+.output-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 100%);
+  max-height: min(84vh, 760px);
+  overflow: hidden;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+.output-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.output-dialog > header h2 { font-size: 14px; }
+.output-dialog > p { padding: 10px 12px 0; }
+.output-list { flex: 1; overflow: auto; padding: 8px 12px 12px; }
+.output-list section { margin-top: 10px; }
+.output-list h3 {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line);
+}
+.output-list h3 small { color: var(--muted); font-size: 10.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.output-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.output-row:hover { background: var(--hover); }
+.output-row input[type='checkbox'] { position: absolute; opacity: 0; pointer-events: none; }
+.output-row .tick { color: var(--muted); }
+.output-row.on .tick { color: var(--accent); }
+.output-row .output-text { display: flex; flex-direction: column; min-width: 0; }
+.output-row .output-text b { font-size: 12.5px; font-weight: 600; }
+.output-row .output-text small { color: var(--muted); font-size: 11px; }
+.output-row em { margin-left: auto; color: var(--muted); font-size: 11px; font-style: normal; }
+.output-dialog > footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.output-dialog > footer .grow { flex: 1; }
+
+/* Point values: three narrow columns of numbers, as many as a sheet holds. */
+.points-3 { display: flex; gap: 4mm; align-items: flex-start; }
+.points-3 table.points { flex: 1; min-width: 0; font-size: 8.4px; }
+.points-3 table.points th,
+.points-3 table.points td { padding: 1px 3px; }
+.points-3 table.points thead th { font-size: 8.4px; }
+
+/* «Новая плоскость»: every number has its label, as in the DIALux face dialogue. */
+.plane-dialog { width: min(520px, 100%); }
+.plane-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  padding: 10px 12px 0;
+}
+.plane-form .field.wide { grid-column: 1 / -1; }
+.plane-form h3.sub { grid-column: 1 / -1; margin: 4px 0 0; font-size: 11px; }
+.plane-form-note { padding: 8px 12px 0; }

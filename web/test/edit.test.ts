@@ -97,6 +97,22 @@ describe('editing', () => {
     expect(stats(undone).avg).toBeCloseTo(average(added.project), 4);
   });
 
+  it('moves several masts as one piece, keeping every aim point where it was', () => {
+    const second = edit.addMast(added.project, 55, 40, 20, type, 6).project;
+    const before = edit.masts(second);
+    const targets = before.map((m) => ({ id: m.id, x: m.x + 3.5, y: m.y - 1.25 }));
+    const moved = edit.moveMasts(second, targets);
+    const after = edit.masts(moved);
+    expect(after).toHaveLength(2);
+    // The shape of the layout is what a linked drag keeps: both masts go by the same offset.
+    after.forEach((m, k) => {
+      expect(m.x).toBeCloseTo(before[k].x + 3.5, 6);
+      expect(m.y).toBeCloseTo(before[k].y - 1.25, 6);
+    });
+    // And the light still falls where it was aimed: only the mounting point has moved.
+    aims(moved).forEach((point, k) => point.forEach((v, axis) => expect(v).toBeCloseTo(aims(second)[k][axis], 6)));
+  });
+
   it('adds, copies and removes luminaires with unique ids', () => {
     const copy = edit.duplicateMast(edit.addLum(added.project, added.poleId), added.poleId);
     expect(copy.project.lums).toHaveLength(14);

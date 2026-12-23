@@ -20,6 +20,15 @@ const LUT = Array.from({ length: 256 }, (_, k) => {
 });
 
 export const colorRGB = (t: number) => LUT[Math.max(0, Math.min(255, Math.round(t * 255)))];
+
+/** CSS colour of one shade of the grey scale. */
+export const grayLevel = (t: number) => `rgb(${grayRGB(t).join(',')})`;
+
+/** The same scale in shades of grey: dark where the light is weak, white where it is strong. */
+export const grayRGB = (t: number): [number, number, number] => {
+  const v = Math.round(30 + 225 * Math.max(0, Math.min(1, t)));
+  return [v, v, v];
+};
 export const color = (t: number) => `rgb(${colorRGB(t).join(',')})`;
 
 const SCALES = [20, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000];
@@ -32,14 +41,14 @@ export function isoLevels(max: number): number[] {
 }
 
 /** Paints row-major values (row 0 = smallest y) into a canvas of the same size. */
-export function heatCanvas(values: ArrayLike<number>, nx: number, ny: number, scaleMax: number): HTMLCanvasElement {
+export function heatCanvas(values: ArrayLike<number>, nx: number, ny: number, scaleMax: number, gray = false): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = nx;
   canvas.height = ny;
   const ctx = canvas.getContext('2d')!;
   const image = ctx.createImageData(nx, ny);
   for (let k = 0; k < nx * ny; k++) {
-    const [r, g, b] = colorRGB(values[k] / scaleMax);
+    const [r, g, b] = (gray ? grayRGB : colorRGB)(values[k] / scaleMax);
     image.data.set([r, g, b, 255], 4 * k);
   }
   ctx.putImageData(image, 0, 0);

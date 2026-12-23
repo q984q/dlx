@@ -51,6 +51,26 @@ export function moveMast(project: Project, poleId: number, to: { x?: number; y?:
   });
 }
 
+/**
+ * Moves several masts rigidly: each goes where it is told, and every aim point stays where it was.
+ * Dragging one mast with the link on sends the whole group through here, so the layout keeps its
+ * shape — that is how a row of masts is shifted half a metre without re-aiming eight floodlights.
+ */
+export function moveMasts(project: Project, to: { id: number; x: number; y: number }[]): Project {
+  if (!to.length) return project;
+  const target = new Map(to.map((t) => [t.id, t]));
+  const before = new Map(masts(project).map((m) => [m.id, m]));
+  const ground = groundHeight(project);
+  return mapLums(project, (l) => {
+    const where = target.get(l.poleId);
+    const was = before.get(l.poleId);
+    if (!where || !was) return l;
+    const pos: Vec3 = [l.pos[0] + where.x - was.x, l.pos[1] + where.y - was.y, l.pos[2]];
+    const aim = aimPoint(l.pos, l.rot, ground);
+    return { ...l, pos, rot: aim ? aimAt(pos, l.rot, aim) : l.rot };
+  });
+}
+
 export function setType(project: Project, id: number, type: LumType): Project {
   return mapLums(project, (l) => (l.id === id ? { ...l, typeId: type.id, flux: type.flux, power: type.power, factor: 1 } : l));
 }

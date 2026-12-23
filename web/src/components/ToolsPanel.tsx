@@ -15,6 +15,8 @@ interface Props {
   onDesign: () => void;
   onSave: () => void;
   onShare: () => void;
+  /** The drawing and the luminaire files DIALux imports. */
+  onDialux: () => void;
   onReport: () => void;
 }
 
@@ -83,6 +85,7 @@ export function ToolsPanel(props: Props) {
         </label>
         {row(<Save size={15} />, 'Скачать проект', 'файл .json на диск: переносит проект на другой компьютер', props.onSave, !props.hasProject, 'd')}
         {row(<Link2 size={15} />, 'Ссылка на проект', 'числа внутри ссылки, без сервера', props.onShare, !props.hasProject, 'e')}
+        {row(<Box size={15} />, 'Для DIALux: .dxf и IES', 'план со слоями и светильники в архиве — их DIALux импортирует', props.onDialux, !props.hasProject, 'c')}
       </div>
 
       <h3>Проект</h3>

@@ -1,6 +1,6 @@
 /** Client report on A4 sheets; the browser's "Save as PDF" turns it into a file. */
-import { ArrowLeft, Download, Minus, Plus, Printer, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Download, ListChecks, Minus, Plus, Printer, TriangleAlert } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { beamAngle, efficacy, peakIntensity } from '../calc/beam';
 import { checkStandard, passes } from '../calc/check';
 import { emergencySurvey, emergencyVerdict, PANIC_LUX, ROUTE_LUX } from '../calc/emergency';
@@ -29,6 +29,9 @@ import { controlPoints, protocolCsv, protocolSummary } from '../report/protocol'
 import { Logo } from './Logo';
 import { PolarDiagram } from './PolarDiagram';
 import { ValuesTable } from './ValuesTable';
+import { OutputDialog } from './OutputDialog';
+import { barsImage } from '../render/bars';
+import { printed, readParts, writeParts, type PartId } from '../report/parts';
 import './report.css';
 
 export interface GridResult {
@@ -81,7 +84,7 @@ function storedTitles(): Partial<Titles> {
 }
 
 /** The plan as an image as wide as the sheet's text column (182 mm), at most `maxHeight` mm tall. */
-function planImage(scene: PlanScene, maxHeight: number) {
+function planImage(scene: PlanScene, maxHeight: number, show = { heat: true, isolines: true }, gray = false) {
   // Masts far behind the pitch call for a taller picture, or the pitch comes out tiny.
   const view = fitView(scene, 1000, 1000);
   const extent = (points: number[]) => (Math.max(...points) - Math.min(...points)) * view.scale + 90;
@@ -108,14 +111,15 @@ function planImage(scene: PlanScene, maxHeight: number) {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(2.4, 2.4);
   // Aim points have their own sheets; here they would hide the isolines.
-  const printed: PlanScene = {
+  const sheetScene: PlanScene = {
     ...scene,
     selectedMast: undefined,
     selectedLum: undefined,
-    show: { heat: true, isolines: true, values: false, aims: false },
+    show: { ...show, values: false, aims: false },
     paper: true,
+    heatGray: gray,
   };
-  drawPlan(ctx, w, h, fitView(printed, w, h), printed);
+  drawPlan(ctx, w, h, fitView(sheetScene, w, h), sheetScene);
   return canvas.toDataURL('image/png');
 }
 
@@ -189,6 +193,32 @@ function aimingPages(masts: Mast[]): Block[][] {
   return pages;
 }
 
+/** Rows of point values one sheet holds: three columns of sixty, the size of a readable table. */
+const POINTS_PER_SHEET = 180;
+
+/** Every sample of a plane with its place on the plan, in the order the grid stores them. */
+function pointRows(grid: Grid, values: ArrayLike<number>) {
+  return Array.from({ length: grid.nx * grid.ny }, (_, n) => {
+    const i = n % grid.nx;
+    const j = Math.floor(n / grid.nx);
+    const u = -grid.width / 2 + ((i + 0.5) * grid.width) / grid.nx;
+    const v = -grid.height / 2 + ((j + 0.5) * grid.height) / grid.ny;
+    return {
+      n: n + 1,
+      x: grid.center[0] + grid.ax[0] * u + grid.ay[0] * v,
+      y: grid.center[1] + grid.ax[1] * u + grid.ay[1] * v,
+      e: values[n] ?? 0,
+    };
+  });
+}
+
+/** Splits a list into pages of `size` items. */
+function chunks<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let k = 0; k < list.length; k += size) out.push(list.slice(k, k + size));
+  return out;
+}
+
 export default function Report({ project, results, standard, glare, unchanged, onClose, onTitles }: Props) {
   const [titles, setTitles] = useState<Titles>(() => {
     const saved = storedTitles();
@@ -200,6 +230,13 @@ export default function Report({ project, results, standard, glare, unchanged, o
     };
   });
   const [stills, setStills] = useState<string[] | null>(null);
+  /** Which documents the report prints, chosen in the «Вывод» window (see report/parts). */
+  const [parts, setParts] = useState<Set<PartId>>(readParts);
+  const [output, setOutput] = useState(false);
+  const chooseParts = (next: Set<PartId>) => {
+    setParts(next);
+    writeParts(next);
+  };
   const [zoom, setZoom] = useState(1);
   /** Once the page is zoomed by hand, a window resize must not pull it back. */
   const zoomedByHand = useRef(false);
@@ -295,10 +332,27 @@ export default function Report({ project, results, standard, glare, unchanged, o
   }, [project, results]);
 
   const masts = useMemo(() => mastsOf(project), [project]);
-  const plans = useMemo(
-    // What the values table below the plan leaves of the sheet.
-    () => results.map((r) => planImage(r.scene, 212 - 4.4 * ((project.grids.find((g) => g.id === r.id)?.ny ?? 13) + 1))),
-    [results, project],
+  /**
+   * The pictures of every plane, one per document. Only what is printed is drawn: a canvas is not
+   * free, and six styles over five planes would be thirty of them behind a report nobody asked for.
+   */
+  const shots = useMemo(
+    () =>
+      results.map((r) => {
+        const grid = project.grids.find((g) => g.id === r.id);
+        // What the values table below the plan leaves of the sheet.
+        const height = 212 - 4.4 * ((grid?.ny ?? 13) + 1);
+        return {
+          color: parts.has('color') ? planImage(r.scene, height) : '',
+          isolines: parts.has('isolines') ? planImage(r.scene, height, { heat: false, isolines: true }) : '',
+          gray: parts.has('gray') ? planImage(r.scene, height, { heat: true, isolines: false }, true) : '',
+          bars:
+            parts.has('bars') && grid
+              ? barsImage(grid, r.values, { width: 640, height: 360, scaleMax: r.scene.scaleMax })
+              : '',
+        };
+      }),
+    [results, project, parts],
   );
   const ground = groundHeight(project);
   const aimPlans = useMemo(
@@ -377,7 +431,17 @@ export default function Report({ project, results, standard, glare, unchanged, o
   const mounting = mountingRows(project);
   const mountPages = Array.from({ length: Math.ceil(mounting.length / 26) }, (_, k) => mounting.slice(k * 26, k * 26 + 26));
   const secondView = standIsBlocked(project) ? 'Вид с поля' : 'Вид с трибуны';
-  const total = 3 + results.length + aiming.length + mountPages.length + (vertical ? 1 : 0) + 3;
+  // Documents the «Вывод» window allows, counted exactly: the footer numbers the sheets with it.
+  const planDocs = (['isolines', 'gray', 'color', 'bars'] as PartId[]).filter((id) => parts.has(id));
+  const pointPagesOf = (grid: Grid) => (parts.has('points') ? Math.max(1, Math.ceil((grid.nx * grid.ny) / POINTS_PER_SHEET)) : 0);
+  const total =
+    1 + // the cover
+    (printed(parts, 'summary') ? 1 : 0) +
+    results.reduce((n, r) => n + planDocs.length + (parts.has('table') ? 1 : 0) + pointPagesOf(gridOf(r.id)), 0) +
+    (vertical && parts.has('vertical') ? 1 : 0) +
+    (parts.has('aiming') ? aiming.length : 0) +
+    (parts.has('mounting') ? mountPages.length : 0) +
+    (['equipment', 'power', 'estimate', 'act'] as PartId[]).filter((id) => parts.has(id)).length;
   let page = 0;
   /** `formal` draws the ГОСТ 2.301 frame and the corner stamp, as a drawing for the customer's file. */
   const sheet = (title: string, children: ReactNode, formal = false) => {
@@ -451,6 +515,12 @@ export default function Report({ project, results, standard, glare, unchanged, o
             <Download size={16} /> Протокол
           </button>
         )}
+        <button
+          onClick={() => setOutput(true)}
+          title="Какие листы печатать: список документов с отметками, как окно вывода DIALux"
+        >
+          <ListChecks size={16} /> Состав
+        </button>
         <button
           className="primary"
           onClick={() => window.print()}
@@ -553,7 +623,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
           )}
         </section>
 
-        {sheet(
+        {printed(parts, 'summary') &&
+          sheet(
           'Результаты расчёта',
           // A column in which the picture gives way when the tables are long.
           <div className="summary">
@@ -699,9 +770,9 @@ export default function Report({ project, results, standard, glare, unchanged, o
                 ` Значения сверены с расчётом DIALux, сохранённым в файле проекта: расхождение по средней освещённости — не более ${fmt(Math.max(0.1, check.avg), 1)} %, в отдельных точках — не более ${Math.max(1, Math.ceil(check.point))} лк.`}
             </p>
           </div>,
-        )}
+          )}
 
-        {vertical &&
+        {vertical && parts.has('vertical') &&
           sheet(
             'Вертикальная освещённость',
             <>
@@ -746,29 +817,127 @@ export default function Report({ project, results, standard, glare, unchanged, o
 
         {results.map((r, k) => {
           const grid = gridOf(r.id);
-          return sheet(
-            grid.name,
-            <>
-              <img className="plan-image" src={plans[k]} alt={`План освещённости: ${grid.name}`} />
-              <div className="stat-line">
-                <span>Eср <b>{formatLux(r.stats.avg)} лк</b></span>
-                <span>Eмин <b>{formatLux(r.stats.min)} лк</b></span>
-                <span>Eмакс <b>{formatLux(r.stats.max)} лк</b></span>
-                <span>Eмин/Eср <b>{fmt(r.stats.u0, 2)}</b></span>
-                <span>Eмин/Eмакс <b>{fmt(r.stats.u1, 2)}</b></span>
-              </div>
-              <h3>
-                Освещённость в расчётных точках, лк · {grid.nx} × {grid.ny}, высота {short(grid.center[2])} м
-              </h3>
-              <div className={grid.nx > 25 ? 'grid-values denser' : grid.nx > 21 ? 'grid-values dense' : 'grid-values'}>
-                <ValuesTable grid={grid} values={r.values} scaleMax={r.scene.scaleMax} />
-              </div>
-            </>,
-            true,
+          const shot = shots[k];
+          const stats = (
+            <div className="stat-line">
+              <span>Eср <b>{formatLux(r.stats.avg)} лк</b></span>
+              <span>Eмин <b>{formatLux(r.stats.min)} лк</b></span>
+              <span>Eмакс <b>{formatLux(r.stats.max)} лк</b></span>
+              <span>Eмин/Eср <b>{fmt(r.stats.u0, 2)}</b></span>
+              <span>Eмин/Eмакс <b>{fmt(r.stats.u1, 2)}</b></span>
+            </div>
+          );
+          const where = `${grid.nx} × ${grid.ny} точек, высота ${short(grid.center[2])} м`;
+          const points = pointRows(grid, r.values);
+          const pointPages = chunks(points, POINTS_PER_SHEET);
+          return (
+            <Fragment key={grid.id}>
+              {planDocs.includes('isolines') &&
+                sheet(
+                  `Изолинии (E): ${grid.name}`,
+                  <>
+                    <img className="plan-image" src={shot.isolines} alt={`Изолинии освещённости: ${grid.name}`} />
+                    {stats}
+                    <p className="note">
+                      Линии равной освещённости через ступени шкалы, подписи — в люксах; {where}. Считано по той же
+                      сетке, что и таблица.
+                    </p>
+                  </>,
+                  true,
+                )}
+              {planDocs.includes('gray') &&
+                sheet(
+                  `Градации серого (E): ${grid.name}`,
+                  <>
+                    <img className="plan-image" src={shot.gray} alt={`Освещённость в оттенках серого: ${grid.name}`} />
+                    {stats}
+                    <p className="note">
+                      Тёмное — мало света, светлое — много; шкала справа в люксах. Такой лист читается на чёрно-белом
+                      принтере. {where}.
+                    </p>
+                  </>,
+                  true,
+                )}
+              {planDocs.includes('color') &&
+                sheet(
+                  `Цветные градации (E): ${grid.name}`,
+                  <>
+                    <img className="plan-image" src={shot.color} alt={`План освещённости: ${grid.name}`} />
+                    {stats}
+                    <p className="note">Ложные цвета со шкалой в люксах и линиями равной освещённости; {where}.</p>
+                  </>,
+                  true,
+                )}
+              {planDocs.includes('bars') &&
+                sheet(
+                  `График значений (E): ${grid.name}`,
+                  <>
+                    <img className="plan-image" src={shot.bars} alt={`График значений по точкам: ${grid.name}`} />
+                    {stats}
+                    <p className="note">
+                      Столбик над каждой точкой сетки: высота — освещённость, шкала до {formatLux(r.scene.scaleMax)} лк.
+                      Провалы видно с первого взгляда, без поиска чисел в таблице. {where}.
+                    </p>
+                  </>,
+                  true,
+                )}
+              {parts.has('table') &&
+                sheet(
+                  `Таблица (E): ${grid.name}`,
+                  <>
+                    <h3>Освещённость в расчётных точках, лк · {grid.nx} × {grid.ny}, высота {short(grid.center[2])} м</h3>
+                    <div className={grid.nx > 25 ? 'grid-values denser' : grid.nx > 21 ? 'grid-values dense' : 'grid-values'}>
+                      <ValuesTable grid={grid} values={r.values} scaleMax={r.scene.scaleMax} />
+                    </div>
+                    {stats}
+                  </>,
+                  true,
+                )}
+              {parts.has('points') &&
+                pointPages.map((page, n) =>
+                  sheet(
+                    pointPages.length > 1
+                      ? `Значения точек (E): ${grid.name} (${n + 1} из ${pointPages.length})`
+                      : `Значения точек (E): ${grid.name}`,
+                    <>
+                      <div className="points-3">
+                        {chunks(page, 60).map((column, c) => (
+                          <table className="data points" key={c}>
+                            <thead>
+                              <tr>
+                                <th>№</th>
+                                <th>X, м</th>
+                                <th>Y, м</th>
+                                <th>E, лк</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {column.map((p) => (
+                                <tr key={p.n}>
+                                  <td>{p.n}</td>
+                                  <td>{coord(p.x)}</td>
+                                  <td>{coord(p.y)}</td>
+                                  <td>{formatLux(p.e)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        ))}
+                      </div>
+                      <p className="note">
+                        Координаты от начала плана, метры; номер точки — тот же, что в таблице значений. Точки идут по
+                        строкам сетки, слева направо. Высота плоскости {short(grid.center[2])} м.
+                      </p>
+                    </>,
+                    true,
+                  ),
+                )}
+            </Fragment>
           );
         })}
 
-        {sheet(
+        {parts.has('equipment') &&
+          sheet(
           'Оборудование',
           <>
             {types.map((t) => (
@@ -864,7 +1033,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
           </>,
         )}
 
-        {aiming.map((blocks, k) =>
+        {parts.has('aiming') &&
+          aiming.map((blocks, k) =>
           sheet(
             aiming.length > 1 ? `Прицеливание прожекторов (${k + 1} из ${aiming.length})` : 'Прицеливание прожекторов',
             <div className="aiming">
@@ -911,7 +1081,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
             </div>,
           ),
         )}
-        {mountPages.map((rows, k) =>
+        {parts.has('mounting') &&
+          mountPages.map((rows, k) =>
           sheet(mountPages.length > 1 ? `Монтажная ведомость (${k + 1} из ${mountPages.length})` : 'Монтажная ведомость', (
             <>
               <table className="aims mount">
@@ -963,7 +1134,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
           )),
         )}
 
-        {sheet(
+        {parts.has('power') &&
+          sheet(
           'Электрика: линии, защита, заземление',
           <>
             <p className="note">
@@ -1040,7 +1212,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
           true,
         )}
 
-        {sheet(
+        {parts.has('estimate') &&
+          sheet(
           'Смета',
           <>
             <table className="spec estimate">
@@ -1131,6 +1304,7 @@ export default function Report({ project, results, standard, glare, unchanged, o
         )}
 
         {protocol && (
+          parts.has('act') &&
           sheet(
             'Акт приёмки и протокол измерений',
             <>
@@ -1200,6 +1374,15 @@ export default function Report({ project, results, standard, glare, unchanged, o
           )
         )}
       </div>
+      {output && (
+        <OutputDialog
+          parts={parts}
+          onChange={chooseParts}
+          onClose={() => setOutput(false)}
+          planes={results.length}
+          sheets={total}
+        />
+      )}
     </div>
   );
 }

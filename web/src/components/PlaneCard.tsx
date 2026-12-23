@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Copy, MousePointerClick, Trash2 } from 'lucide-react';
+import { Copy, MousePointerClick, SquarePlus, Trash2 } from 'lucide-react';
 import type { Project } from '../model';
 import type { Stats } from '../calc/illuminance';
 import { formatLux, short } from '../render/colormap';
@@ -19,6 +19,8 @@ interface Props {
   /** True while the plan waits for a rectangle to be dragged. */
   drawing: boolean;
   onDrawing: (v: boolean) => void;
+  /** Opens the labelled window «Новая плоскость». */
+  onNew: () => void;
 }
 
 /**
@@ -27,7 +29,7 @@ interface Props {
  * shown on its own. Sizes, turn and height are numbers here; the rectangle itself can be dragged on
  * the plan.
  */
-export default function PlaneCard({ project, selected, onSelect, apply, results, drawing, onDrawing }: Props) {
+export default function PlaneCard({ project, selected, onSelect, apply, results, drawing, onDrawing, onNew }: Props) {
   const current = planeOf(project, selected);
   const turn = current ? (planeAngle(current) * 180) / Math.PI : 0;
   const countless = useMemo(() => project.grids.length < 2, [project.grids.length]);
@@ -47,9 +49,12 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
       <button
         className={drawing ? 'primary' : undefined}
         onClick={() => onDrawing(!drawing)}
-        title="Потяните мышью по плану: от угла к углу"
+        title="Потяните мышью по плану: от угла к углу, затем окно спросит название и высоту"
       >
         <MousePointerClick size={15} /> {drawing ? 'Отменить рисование' : 'Нарисовать плоскость'}
+      </button>
+      <button onClick={onNew} title="Окно с названием, размером, высотой и разметкой плоскости">
+        <SquarePlus size={15} /> Новая плоскость…
       </button>
       {drawing && <div className="muted small">Потяните мышью по плану от одного угла к другому. Shift — шаг 10 см.</div>}
 

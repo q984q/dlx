@@ -19,6 +19,10 @@ interface Props {
   onNudgePlane: (id: string, dx: number, dy: number) => void;
   onSelectPlane: (id: string) => void;
   onSelect: (mast?: number, lum?: number) => void;
+  /** Dragging one mast moves every mast: the layout is shifted rigidly, aim points stay put. */
+  linked?: boolean;
+  /** Targets of all masts, with the layout unchanged: the call the linked drag makes. */
+  onDragMasts?: (to: { id: number; x: number; y: number }[]) => void;
   onDragStart: (kind: 'aim' | 'mast' | 'plane') => void;
   onDragEnd: () => void;
   onDragAim: (lum: number, x: number, y: number) => void;
@@ -57,7 +61,19 @@ type Drag =
       moved: boolean;
     }
   | { kind: 'aim'; lum: number; px: number; py: number; moved: boolean }
-  | { kind: 'mast'; mast: number; px: number; py: number; dx: number; dy: number; moved: boolean };
+  | {
+      kind: 'mast';
+      mast: number;
+      px: number;
+      py: number;
+      dx: number;
+      dy: number;
+      moved: boolean;
+      /** Where every mast stood when the drag began, and where the dragged one stood: the link. */
+      start?: { id: number; x: number; y: number }[];
+      ox?: number;
+      oy?: number;
+    };
 
 export function PlanView(props: Props) {
   const { scene, fitKey, placing, drawing } = props;
@@ -283,7 +299,18 @@ export function PlanView(props: Props) {
       props.onSelect(hit.mast);
       const mast = scene.masts.find((m) => m.id === hit.mast)!;
       const [mx, my] = toScreen(view, size.w, size.h, mast.x, mast.y);
-      drag.current = { kind: 'mast', mast: hit.mast, px, py, dx: mx - px, dy: my - py, moved: false };
+      // With the link on, the whole group is carried by the same offset: the picture keeps its shape.
+      const linked = props.linked && scene.masts.length > 1 && !!props.onDragMasts;
+      drag.current = {
+        kind: 'mast',
+        mast: hit.mast,
+        px,
+        py,
+        dx: mx - px,
+        dy: my - py,
+        moved: false,
+        ...(linked ? { start: scene.masts.map((m) => ({ id: m.id, x: m.x, y: m.y })), ox: mast.x, oy: mast.y } : {}),
+      };
     } else {
       drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
     }
@@ -343,7 +370,14 @@ export function PlanView(props: Props) {
       props.onDragAim(d.lum, snap(x, e.shiftKey), snap(y, e.shiftKey));
     } else {
       const [mx, my] = toWorld(view, size.w, size.h, px + d.dx, py + d.dy);
-      props.onDragMast(d.mast, snap(mx, e.shiftKey), snap(my, e.shiftKey));
+      const [tx, ty] = [snap(mx, e.shiftKey), snap(my, e.shiftKey)];
+      if (d.start && props.onDragMasts) {
+        const offX = tx - (d.ox ?? tx);
+        const offY = ty - (d.oy ?? ty);
+        props.onDragMasts(d.start.map((m) => ({ id: m.id, x: Math.round((m.x + offX) * 100) / 100, y: Math.round((m.y + offY) * 100) / 100 })));
+      } else {
+        props.onDragMast(d.mast, tx, ty);
+      }
     }
     setCursor({ x, y, lux: NaN });
   };
@@ -433,6 +467,9 @@ export function PlanView(props: Props) {
       )}
       {placing && <div className="hint">Щёлкните на плане, где поставить мачту</div>}
       {drawing && <div className="hint">Потяните мышью по плану от угла к углу — это будет плоскость</div>}
+      {props.linked && !placing && !drawing && scene.masts.length > 1 && (
+        <div className="hint link">Мачты связаны: тянете одну — едут все</div>
+      )}
       {!placing && !drawing && scene.selectedMast !== undefined && view && (
         <div className="hint keys">Стрелки — сдвинуть {scene.selectedLum !== undefined ? 'прицел' : 'мачту'} на 0,5 м · с Shift — на 0,1 м</div>
       )}
