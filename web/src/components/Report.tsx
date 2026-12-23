@@ -47,6 +47,8 @@ interface Props {
   /** Not edited since it was opened, so DIALux's saved values still describe it. */
   unchanged: boolean;
   onClose: () => void;
+  /** Saves the titles into the project, so that they travel in the file and do not leak to the next one. */
+  onTitles: (titles: { object: string; client: string; author: string }) => void;
 }
 
 interface Titles {
@@ -187,23 +189,47 @@ function aimingPages(masts: Mast[]): Block[][] {
   return pages;
 }
 
-export default function Report({ project, results, standard, glare, unchanged, onClose }: Props) {
+export default function Report({ project, results, standard, glare, unchanged, onClose, onTitles }: Props) {
   const [titles, setTitles] = useState<Titles>(() => {
     const saved = storedTitles();
-    return { object: project.name, client: saved.client ?? '', author: saved.author ?? '' };
+    return {
+      // The project keeps its own titles; the performer is remembered across projects, being one person.
+      object: project.titles?.object ?? project.name,
+      client: project.titles?.client ?? '',
+      author: project.titles?.author ?? saved.author ?? '',
+    };
   });
   const [stills, setStills] = useState<string[] | null>(null);
   const [zoom, setZoom] = useState(1);
   /** Once the page is zoomed by hand, a window resize must not pull it back. */
   const zoomedByHand = useRef(false);
 
-  useEffect(() => {
+  /**
+   * A title is typed letter by letter, and every letter of it would be an undo step and a recount of
+   * the whole report. So the project gets the names when the field loses focus or the report closes.
+   */
+  const pendingTitles = useRef<Titles | null>(null);
+  const commitTitles = useCallback(() => {
+    const value = pendingTitles.current;
+    if (!value) return;
+    pendingTitles.current = null;
+    onTitles(value);
+  }, [onTitles]);
+  useEffect(() => commitTitles, [commitTitles]);
+
+  /** The field shows the letter at once; the project gets it on blur. */
+  const setTitle = (key: keyof Titles, value: string) => {
+    const next = { ...titles, [key]: value };
+    setTitles(next);
+    pendingTitles.current = next;
+    if (key !== 'author') return;
     try {
-      localStorage.setItem(STORAGE, JSON.stringify({ client: titles.client, author: titles.author }));
+      // The performer is the same person for every project, so it is remembered for the next one too.
+      localStorage.setItem(STORAGE, JSON.stringify({ author: next.author }));
     } catch {
-      // Private browsing without storage: the fields simply are not remembered.
+      // Private browsing without storage: the field simply is not remembered.
     }
-  }, [titles.client, titles.author]);
+  };
 
   /** A4 is 794 px wide at 96 dpi: the sheet is shown whole when the window allows. */
   const fitWidth = useCallback(() => {
@@ -384,7 +410,13 @@ export default function Report({ project, results, standard, glare, unchanged, o
   const field = (key: keyof Titles, label: string) => (
     <label>
       <span>{label}</span>
-      <input value={titles[key]} onChange={(e) => setTitles({ ...titles, [key]: e.target.value })} placeholder="не указано" />
+      <input
+        value={titles[key]}
+        onChange={(e) => setTitle(key, e.target.value)}
+        onBlur={commitTitles}
+        onKeyDown={(e) => e.key === 'Enter' && commitTitles()}
+        placeholder="не указано"
+      />
     </label>
   );
 
@@ -419,8 +451,13 @@ export default function Report({ project, results, standard, glare, unchanged, o
             <Download size={16} /> Протокол
           </button>
         )}
-        <button className="primary" onClick={() => window.print()} disabled={!stills}>
-          <Printer size={16} /> {stills ? 'Сохранить в PDF' : 'Готовлю картинки…'}
+        <button
+          className="primary"
+          onClick={() => window.print()}
+          disabled={!stills}
+          title="Откроется печать браузера: в списке принтеров выберите «Сохранить как PDF». Картинки уже готовы."
+        >
+          <Printer size={16} /> {stills ? 'Печать / PDF' : 'Готовлю картинки…'}
         </button>
         <span className="report-count">
           Листов: {total}
@@ -1085,9 +1122,10 @@ export default function Report({ project, results, standard, glare, unchanged, o
               </tbody>
             </table>
             <p className="note">
-              Цены в таблице — ваши: подставьте прайс поставщика, они запомнятся в браузере и попадут в PDF. Количество взято
-              из проекта и из листа электрики: мачты — по метрам, кабель — по линиям плюс ввод, автоматы — по числу линий.
-              НДС и доставку добавьте отдельной строкой в своей смете.
+              <b>Цены в таблице — ваши.</b> Числа, которые стоят в начале, — ориентировочные, для проверки порядка суммы;
+              подставьте прайс поставщика, и они запомнятся в браузере и попадут в PDF. Количество взято из проекта и из
+              листа электрики: мачты — по метрам, кабель — по линиям плюс ввод, автоматы — по числу линий. НДС и доставку
+              добавьте отдельной строкой в своей смете: смета здесь — основа для коммерческого предложения, а не замена ему.
             </p>
           </>,
         )}

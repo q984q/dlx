@@ -245,4 +245,9 @@ export interface Project {
    * emergency lighting. A single lamp can override it with its own `emergency`.
    */
   emergencyShare?: number;
+  /**
+   * Titles of the report: the object, the client and the performer. They belong to the project — not
+   * to the browser — so that a file carries them and the next project does not inherit them.
+   */
+  titles?: { object?: string; client?: string; author?: string };
 }

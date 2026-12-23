@@ -30,8 +30,8 @@ export function DocsPanel({ hasProject, onClose, onReport, onSave, onShare }: Pr
         <button className="tool-row" onClick={onReport} disabled={!hasProject} title="Печать листов отчёта в PDF">
           <span className="tool-ico j"><FileDown size={15} /></span>
           <span className="tool-text">
-            <b>Сохранить в PDF</b>
-            <small>кнопка печати на панели отчёта</small>
+            <b>Печать и PDF</b>
+            <small>отчёт → «Печать / PDF» → «Сохранить как PDF»</small>
           </span>
         </button>
         <button className="tool-row" onClick={onSave} disabled={!hasProject} title="Сохранить проект в .json">

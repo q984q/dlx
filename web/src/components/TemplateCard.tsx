@@ -105,7 +105,8 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
           </p>
         )}
         <p>
-          Текстуры: public/textures, CC0 — газон 12 м, тартан 8, лёд 16, паркет 6, асфальт 10, бетон 8.
+          Покрытие — рисунок в 3D и на плане: газон, тартан, лёд, паркет, асфальт, бетон. Плитка
+          каждого покрытия своего размера, поэтому разметка поля ложится на швы без растяжения.
         </p>
       </More>
 
@@ -126,7 +127,7 @@ export function TemplateCard({ project, onCreate, apply }: Props) {
       </button>
 
       <label className="field">
-        <span title="Текстура площадки: тайлы лежат в public/textures, CC0">Покрытие проекта</span>
+        <span title="Как выглядит покрытие в 3D и на плане: газон, тартан, лёд, паркет, асфальт, бетон">Покрытие проекта</span>
         <select value={surface.id} onChange={(e) => apply((p) => ({ ...p, surface: e.target.value as SurfaceKind }))}>
           {SURFACES.map((s) => (
             <option key={s.id} value={s.id}>

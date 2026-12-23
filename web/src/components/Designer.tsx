@@ -392,7 +392,7 @@ export default function Designer({ project, drawingFile, standard, custom, refle
               <input
                 ref={dxfInput}
                 type="file"
-                accept=".dxf,.dwg"
+                accept=".dxf"
                 hidden
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
@@ -570,10 +570,13 @@ export default function Designer({ project, drawingFile, standard, custom, refle
         )}
         <span className="spacer" />
         <button onClick={onClose}>Отмена</button>
+        {!types.some((t) => picked.has(t.id)) && <span className="muted small">отметьте прожектор в шаге 5</span>}
+        {source === 'drawing' && !candidate && <span className="muted small">на чертеже не нашлось поле</span>}
         <button
           className="primary large"
           onClick={run}
           disabled={!types.some((t) => picked.has(t.id)) || (source === 'drawing' && !candidate)}
+          title="Расставит мачты и прожекторы по введённым шагам и проверит расчёт по норме"
         >
           <WandSparkles size={17} /> Подобрать
         </button>
@@ -703,7 +706,10 @@ export default function Designer({ project, drawingFile, standard, custom, refle
           <WandSparkles size={18} />
           <div>
             <h2>Подбор освещения</h2>
-            <p className="muted small">Программа расставит мачты зеркально, выберет прожекторы и прицелы и проверит норму расчётом.</p>
+            <p className="muted small">
+              Программа расставит мачты зеркально, выберет прожекторы и прицелы и проверит норму расчётом.
+              Шаги ниже уже заполнены — можно сразу нажать «Подобрать».
+            </p>
           </div>
           <button className="icon ghost" onClick={onClose} aria-label="Закрыть">
             <X size={17} />

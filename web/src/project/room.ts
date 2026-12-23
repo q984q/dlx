@@ -38,6 +38,8 @@ export function roomProject(room: Room, types: LumType[], name = 'Новое п�
     field: roomArea(room),
     warnings: [],
     room,
+    // A room starts as an office: the usual 300 lx and UGR 19, to be changed in the panel.
+    standard: 'in-office',
   };
 }
 

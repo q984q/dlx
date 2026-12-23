@@ -1,22 +1,32 @@
-import { Box, ChevronRight, FilePlus2, FileText, ShieldCheck, Upload, WandSparkles } from 'lucide-react';
+import { Box, ChevronRight, Clock, FilePlus2, FileText, FolderOpen, Play, ShieldCheck, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { SPORTS } from '../calc/sports';
 import { demoProject } from '../project/demo';
+import type { SavedProject } from '../project/library';
 import { buildTitle, VERSION } from '../version';
 import { Logo } from './Logo';
 
 const View3D = lazy(() => import('./View3D'));
 
 interface Props {
+  /** Projects kept in this browser, newest first: the first thing a returning person looks for. */
+  library: SavedProject[];
+  /** .dlx next to the app; a published build has none and the block stays hidden. */
   examples: string[];
   onDesign: () => void;
   onOpen: () => void;
   onNew: (sportId: string) => void;
   onRoom: () => void;
+  /** A ready-made stadium, so that the first visit has something to look at. */
+  onDemo: () => void;
   onExample: (name: string) => void;
+  onOpenSaved: (entry: SavedProject) => void;
+  onForget: (id: string) => void;
 }
 
-export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }: Props) {
+const size = (bytes: number) => (bytes > 1024 * 1024 ? `${Math.round(bytes / 1024 / 102.4) / 10} МБ` : `${Math.max(1, Math.round(bytes / 1024))} КБ`);
+
+export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, onDemo, onExample, onOpenSaved, onForget }: Props) {
   const demo = useMemo(demoProject, []);
   const [sport, setSport] = useState(SPORTS[0].id);
   return (
@@ -28,36 +38,82 @@ export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }
       </div>
       <div className="welcome-card">
         <Logo size={44} />
-        <h2>
-          Свет на поле и в помещении — ещё до монтажа
-        </h2>
+        <h2>Свет на поле и в помещении — ещё до монтажа</h2>
         <p className="lead">Площадка или комната, норма EN 12193 и EN 12464-1, подбор света, расчёт и отчёт.</p>
-        <button className="primary large" onClick={onDesign}>
-          <WandSparkles size={17} /> Подобрать освещение
-        </button>
-        <div className="row">
-          <button className="large" onClick={onOpen}>
-            <Upload size={17} /> Открыть файл .dlx
+
+        <div className="start-option">
+          <button className="primary large" onClick={onDesign}>
+            <WandSparkles size={17} /> Подобрать освещение
           </button>
-          <button className="large" onClick={onRoom}>
-            <Box size={17} /> Новое помещение
-          </button>
+          <p className="hint">Программа сама расставит мачты, выберет прожекторы и проверит норму расчётом</p>
         </div>
+
+        <button className="link start-demo" onClick={onDemo}>
+          <Play size={14} /> Посмотреть пример: стадион 105 × 68
+        </button>
+
+        <div className="start-row">
+          <div className="start-option">
+            <button className="large" onClick={onOpen}>
+              <Upload size={17} /> Открыть проект
+            </button>
+            <p className="hint">.dlx из DIALux, .json этого приложения, IES/LDT, DXF</p>
+          </div>
+          <div className="start-option">
+            <button className="large" onClick={onRoom}>
+              <Box size={17} /> Новое помещение
+            </button>
+            <p className="hint">комната, зал, склад: стены, потолок, ряды светильников</p>
+          </div>
+        </div>
+
         <div className="new-object">
-          <select value={sport} onChange={(e) => setSport(e.target.value)} aria-label="Вид площадки">
-            {SPORTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <div className="start-option">
+            <select value={sport} onChange={(e) => setSport(e.target.value)} aria-label="Вид площадки">
+              {SPORTS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <p className="hint">пустое поле: мачты ставите сами</p>
+          </div>
           <button className="large" onClick={() => onNew(sport)}>
             <FilePlus2 size={17} /> Новая площадка
           </button>
         </div>
+
+        {library.length > 0 && (
+          <div className="library">
+            <h3>
+              <Clock size={13} /> Мои проекты
+            </h3>
+            {library.map((entry) => (
+              <div key={entry.id} className="library-row">
+                <button className="library-open" onClick={() => onOpenSaved(entry)} title="Открыть проект из браузера">
+                  <FolderOpen size={15} />
+                  <span>{entry.name}</span>
+                  <small>
+                    {new Date(entry.at).toLocaleDateString('ru-RU')} · {size(entry.size)}
+                  </small>
+                  <ChevronRight size={14} />
+                </button>
+                <button
+                  className="icon ghost library-forget"
+                  onClick={() => onForget(entry.id)}
+                  aria-label={`Убрать «${entry.name}» из списка`}
+                  title="Убрать из списка (файл .json, если он скачан, останется)"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {examples.length > 0 && (
           <div className="examples">
-            <h3>Ваши проекты</h3>
+            <h3>Примеры проектов</h3>
             {examples.map((name) => (
               <button key={name} onClick={() => onExample(name)}>
                 <FileText size={16} />
@@ -67,8 +123,9 @@ export function Welcome({ examples, onDesign, onOpen, onNew, onRoom, onExample }
             ))}
           </div>
         )}
-        <p className="footnote" title="Проекты DIALux открываются как есть; файлы можно перетащить прямо в окно">
-          <ShieldCheck size={14} /> Файлы не покидают браузер
+
+        <p className="footnote" title="Проекты DIALux открываются как есть; файл можно перетащить прямо в окно">
+          <ShieldCheck size={14} /> Файлы не загружаются на сервер: работа сохраняется в браузере, в файл — кнопкой «Скачать .json»
         </p>
         <p className="footnote version" title={buildTitle}>
           Версия {VERSION}

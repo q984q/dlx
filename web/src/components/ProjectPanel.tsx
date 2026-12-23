@@ -176,6 +176,14 @@ export function ProjectPanel(p: Props) {
       <section className="card">
         <h3>Проверка по норме</h3>
         <StandardSelect optional value={p.standard} onChange={p.onStandard} room={!!project.room} />
+        {!p.standard && (
+          <p className="alert soft">
+            <TriangleAlert size={15} />
+            <span title="Пока норма не выбрана, расчёт идёт, но сравнивать его не с чем">
+              Норма не выбрана — результаты считаются, но проверять их не с чем. Для площадки обычно EN 12193, для помещения EN 12464-1.
+            </span>
+          </p>
+        )}
         {p.standard === CUSTOM_ID && (
           <CustomNormFields
             value={p.custom}

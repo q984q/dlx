@@ -17,5 +17,6 @@ export function demoProject(): Project {
   };
   let project = newProject(105, 68, [type]);
   for (const [x, y] of [[-55, -42], [55, -42], [-55, 42], [55, 42]]) project = addMast(project, x, y, 30, type, 24).project;
-  return project;
+  // Its own name, so that a demo in «Мои проекты» is not taken for work of the user.
+  return { ...project, name: 'Пример: стадион 105 × 68' };
 }

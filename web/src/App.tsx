@@ -1,4 +1,4 @@
-import { Box, ChevronLeft, ChevronRight, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -33,8 +33,9 @@ import { parseLdt } from './photometry/ldt';
 import * as edit from './project/edit';
 import { groupsOf } from './project/groups';
 import { fieldOf } from './project/frame';
+import { demoProject } from './project/demo';
 import { DEFAULT_ROOM, roomProject } from './project/room';
-import { keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
+import { forgetProject, keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
 import { TYPICAL } from './design/library';
 import { projectFromLink, shareLink } from './project/share';
 import { fmt, niceScale, plural, short } from './render/colormap';
@@ -203,10 +204,6 @@ export function App() {
     });
   };
   const pageIndex = PAGES.findIndex(([id]) => id === tab);
-  const turnPage = (step: number) => {
-    const next = PAGES[pageIndex + step];
-    if (next) setTab(next[0]);
-  };
 
   /** The project in the editor right now, readable from callbacks created once. */
   const docRef = useRef<Doc | null>(null);
@@ -247,10 +244,44 @@ export function App() {
     setLoadCount((n) => n + 1);
   }, [keep]);
 
+  /** A finished stadium in one click: the first visit gets a project with masts, light and a report. */
+  const openDemo = useCallback(() => load(demoProject()), [load]);
+
+  /** Drops a project from «Мои проекты» after a question, so that a click on the bin cannot lose it. */
+  const forget = useCallback(
+    (id: string) => {
+      const entry = library.find((e) => e.id === id);
+      setAsk({
+        title: 'Убрать проект из списка?',
+        text: `«${entry?.name ?? 'Проект'}» исчезнет из этого браузера. Если файл .json скачан, проект останется в нём.`,
+        run: () => {
+          const result = forgetProject(id);
+          setLibrary(result.library);
+          if (result.error) setError(result.error);
+        },
+      });
+    },
+    [library],
+  );
+
   const apply = useCallback((fn: (p: Project) => Project) => {
     // A new change throws the undone steps away, as every editor does.
     setDoc((d) => d && { past: [...d.past.slice(-99), d.now], now: fn(d.now), future: [] });
   }, []);
+  /**
+   * The chosen norm is a property of the project: it goes into the file and into the autosave, so a
+   * reload keeps the check that was on the screen, and the report cannot pick a norm of its own.
+   */
+  const chooseStandard = useCallback(
+    (id: string) => {
+      // A select that fires on its current value must not add an undo step that changes nothing.
+      if (id === standardId) return;
+      setStandardId(id);
+      apply((p) => ({ ...p, standard: id || undefined, custom: id === CUSTOM_ID ? custom : undefined }));
+    },
+    [apply, custom, standardId],
+  );
+
   /** Changes the project without a new undo step (used while dragging). */
   const amend = useCallback((fn: (p: Project) => Project) => {
     setDoc((d) => d && { past: d.past, now: fn(d.now), future: d.future });
@@ -276,7 +307,8 @@ export function App() {
     for (const { name, blob } of files) {
       try {
         if (/\.(ies|ldt)$/i.test(name)) types.push(await readType(name, blob, types.length));
-        else if (/\.(dxf|dwg)$/i.test(name)) drawing = new File([blob], name);
+        else if (/\.dwg$/i.test(name)) errors.push(`${name}: DWG не читается — сохраните чертёж как DXF.`);
+        else if (/\.dxf$/i.test(name)) drawing = new File([blob], name);
         else if (/\.json$/i.test(name)) {
           const data = JSON.parse(await blob.text()) as Project;
           if (data.format !== 'dlx-web/1') throw new Error('это не проект, сохранённый этим приложением.');
@@ -577,7 +609,9 @@ export function App() {
         try {
           const response = await fetch(new URL(`models/${model.file}`, document.baseURI).href);
           if (!response.ok) {
-            setNotice(`Модель «${model.name}» не входит в поставку: скачайте набор командой node web/scripts/models.mjs fetch vinish`);
+            setNotice(
+              `Модель «${model.name}» в этот набор не входит — объект создан без неё. Свою модель в формате glTF можно загрузить в карточке «3D-модели (glTF)».`,
+            );
             return;
           }
           const stored = await saveModel(await response.arrayBuffer(), model.name);
@@ -611,7 +645,7 @@ export function App() {
     <input
       ref={fileInput}
       type="file"
-      accept=".dlx,.json,.ies,.ldt,.dxf,.dwg"
+      accept=".dlx,.json,.ies,.ldt,.dxf"
       multiple
       hidden
       onChange={async (e) => {
@@ -642,6 +676,7 @@ export function App() {
           glare={reportGlare}
           unchanged={project === original}
           onClose={() => setReport(false)}
+          onTitles={(titles) => apply((p) => ({ ...p, titles }))}
         />
       </Suspense>
     );
@@ -658,7 +693,7 @@ export function App() {
           {menu && (
             <div className="drop" role="menu">
               <button role="menuitem" onClick={() => { setMenu(false); fileInput.current?.click(); }}>Открыть файл…</button>
-              <button role="menuitem" onClick={() => { setMenu(false); save(); }} disabled={!project}>Сохранить .json</button>
+              <button role="menuitem" onClick={() => { setMenu(false); save(); }} disabled={!project}>Скачать .json</button>
               <button role="menuitem" onClick={() => { setMenu(false); void share(); }} disabled={!project}>Ссылка на проект</button>
               <hr />
               <button role="menuitem" onClick={() => { setMenu(false); setPane('tools'); setPaneOpen(true); }}>Все инструменты</button>
@@ -688,7 +723,7 @@ export function App() {
         <span className="topbar-grow" />
         {project && (
           <>
-            <button className="icon app-btn" onClick={save} title="Сохранить проект в .json" aria-label="Сохранить">
+            <button className="icon app-btn" onClick={save} title="Скачать проект в файл .json" aria-label="Скачать .json">
               <Save size={16} />
             </button>
             <button className="app-btn" onClick={() => setReport(true)} disabled={!project.grids.length} title="Листы отчёта">
@@ -774,7 +809,11 @@ export function App() {
           onOpen={() => fileInput.current?.click()}
           onNew={startNew}
           onRoom={() => startRoom()}
+          onDemo={openDemo}
           onExample={openExample}
+          library={library}
+          onOpenSaved={(entry) => guarded(`Открыть «${entry.name}»`, () => openSaved(entry))}
+          onForget={forget}
         />
       ) : (
         <main className={paneOpen ? undefined : 'no-pane'}>
@@ -797,7 +836,7 @@ export function App() {
                   scaleMax={scaleMax}
                   onGrid={setGridId}
                   standard={standardId}
-                  onStandard={setStandardId}
+                  onStandard={chooseStandard}
                   custom={custom}
                   onCustom={setCustom}
                   figures={figures}
@@ -864,6 +903,7 @@ export function App() {
                 ))}
               </div>
               <span className="catbar-grow" />
+              <span className="catbar-label">Вид</span>
               <div className="segmented pages">
                 {PAGES.map(([id, label, Icon]) => (
                   <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
@@ -878,14 +918,6 @@ export function App() {
                 </button>
                 <button className="icon" onClick={redo} disabled={!doc?.future.length} title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть">
                   <Redo2 size={15} />
-                </button>
-                <span className="pager-sep" />
-                <button className="icon" onClick={() => turnPage(-1)} disabled={pageIndex <= 0} title="Предыдущая страница" aria-label="Предыдущая страница">
-                  <ChevronLeft size={15} />
-                </button>
-                <span className="page-count">Стр. {pageIndex + 1} из {PAGES.length}</span>
-                <button className="icon" onClick={() => turnPage(1)} disabled={pageIndex >= PAGES.length - 1} title="Следующая страница" aria-label="Следующая страница">
-                  <ChevronRight size={15} />
                 </button>
               </div>
             </nav>
@@ -994,6 +1026,24 @@ export function App() {
                   probe={probe}
                 />
               )}
+              {tab === 'plan' && !project.lums.length && !placing && (
+                <div className="plan-empty">
+                  <b>{project.room ? 'Пока ни одного светильника' : 'Пока ни одной мачты'}</b>
+                  <p>
+                    {project.room
+                      ? 'Поставьте первый светильник на плане — он повиснет под потолком. Или нажмите «Подобрать»: программа расставит ряды.'
+                      : 'Мачта — это столб со светильниками: щёлкните по полю, и они встанут туда. Или нажмите «Подобрать»: программа расставит мачты сама.'}
+                  </p>
+                  <div className="plan-empty-actions">
+                    <button className="primary" onClick={() => setPlacing(true)}>
+                      <MapPin size={15} /> {project.room ? 'Поставить светильник' : 'Поставить мачту'}
+                    </button>
+                    <button onClick={() => setDesigner({})}>
+                      <WandSparkles size={15} /> Подобрать
+                    </button>
+                  </div>
+                </div>
+              )}
               {tab === '3d' && (
                 <Suspense fallback={<p className="muted pad">Загрузка 3D…</p>}>
                   <View3D
@@ -1032,6 +1082,9 @@ export function App() {
             </div>
           </div>
           <aside className="right">
+            <div className="side-head">
+              <h2>Свойства</h2>
+            </div>
             <Inspector
               project={project}
               selectedMast={selection.mast}
@@ -1077,12 +1130,15 @@ export function App() {
       )}
       {project && (
         <footer className="statusbar">
-          <i className={project === original ? 'state ok' : 'state'} title={project === original ? 'Совпадает с сохранённым файлом' : 'Есть несохранённые правки'} />
-          <span>{project === original ? 'Сохранено' : 'Есть правки'}</span>
-          <span className="sep">·</span>
-          <span>
-            Стр. {pageIndex + 1} из {PAGES.length} — {PAGES[pageIndex][1]}
+          <i
+            className={project === original ? 'state ok' : 'state'}
+            title="Работа автосохраняется в браузере. В файл — кнопкой «Скачать .json» в шапке"
+          />
+          <span title="Работа автосохраняется в браузере. Файл .json обновляется кнопкой «Скачать .json» в шапке">
+            {project === original ? 'Файл .json: без изменений' : 'Файл .json: есть правки'}
           </span>
+          <span className="sep">·</span>
+          <span>Вид: {PAGES[pageIndex][1]}</span>
           <span className="sep">·</span>
           <span className="muted">
             {project.room ? 'помещение' : 'площадка'} {project.lums.length ? `· ${project.lums.length} св.` : '· без светильников'}

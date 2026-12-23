@@ -20,19 +20,21 @@ interface ModelSet {
 }
 
 /** The models that ship with the program, described in public/models/manifest.json. */
-const useModelSets = (): ModelSet[] => {
+const useModelSets = (): { sets: ModelSet[]; failed: boolean } => {
   const [sets, setSets] = useState<ModelSet[]>([]);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
     void fetch(new URL('models/manifest.json', document.baseURI).href)
       .then((r) => (r.ok ? (r.json() as Promise<{ sets: ModelSet[] }>) : Promise.reject(new Error(String(r.status)))))
       .then((json) => alive && setSets(json.sets ?? []))
-      .catch(() => undefined);
+      // A missing list of models must not look like an empty one: the card says so instead.
+      .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
   }, []);
-  return sets;
+  return { sets, failed };
 };
 
 interface Props {
@@ -49,7 +51,7 @@ export function ModelCard({ project, apply }: Props) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const decor = project.decor ?? [];
-  const sets = useModelSets();
+  const { sets, failed } = useModelSets();
 
   const fromSet = async (set: ModelSet, model: SetModel) => {
     setError('');
@@ -102,6 +104,11 @@ export function ModelCard({ project, apply }: Props) {
         <Upload size={15} /> {busy ? 'Читаю файл…' : 'Загрузить .glb'}
       </button>
       {error && <p className="advice">{error}</p>}
+      {failed && (
+        <p className="muted small">
+          Набор готовых моделей не загрузился — на расчёт это не влияет. Свой .glb можно загрузить кнопкой выше.
+        </p>
+      )}
       {sets.map((set) => (
         <div key={set.title} className="model-set">
           <p className="set-title" title={set.credit}>

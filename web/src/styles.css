@@ -240,7 +240,7 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
 .ask h3 { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); }
 .ask p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .ask .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-.welcome-card { position: relative; margin: auto auto auto clamp(16px, 6vw, 96px); width: min(470px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 14px; padding: 26px; border-radius: 20px; background: rgba(30, 31, 35, 0.8); border: 1px solid var(--line-strong); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5); }
+.welcome-card { position: relative; margin: auto auto auto clamp(16px, 6vw, 96px); width: min(470px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 26px; border-radius: 20px; background: rgba(30, 31, 35, 0.8); border: 1px solid var(--line-strong); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5); }
 .welcome-card h2 { font-size: 27px; font-weight: 750; letter-spacing: -0.025em; line-height: 1.2; }
 .welcome-card .lead { font-size: 14px; color: #b9bcc2; }
 .examples { display: flex; flex-direction: column; gap: 5px; }
@@ -251,6 +251,36 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
 .examples button > svg:last-child { color: var(--muted); }
 .footnote { display: flex; gap: 7px; font-size: 11.5px; color: var(--muted); }
 .footnote svg { margin-top: 2px; color: var(--ok); }
+/* A start screen reads top-down: a big button, a hint under it, then the quieter ways in. */
+.start-option { display: flex; flex-direction: column; gap: 4px; }
+.start-option .hint { position: static; transform: none; padding: 0; background: none; color: var(--muted); font-size: 11.5px; font-weight: 400; white-space: normal; line-height: 1.35; }
+.start-option select { width: 100%; }
+.start-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.new-object { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; }
+.welcome-card button.large { width: 100%; justify-content: center; padding: 10px 12px; font-size: 13.5px; }
+.welcome-card button.link.start-demo { align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 0; background: none; border: 0; color: var(--accent); font-size: 12.5px; }
+.welcome-card button.link.start-demo:hover { text-decoration: underline; }
+.library { display: flex; flex-direction: column; gap: 4px; }
+.library h3 { display: flex; align-items: center; gap: 5px; }
+.library-row { display: flex; align-items: center; gap: 4px; }
+.library-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; background: rgba(12, 19, 34, 0.7); padding: 8px 11px; }
+.library-open span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-open small { color: var(--muted); font-size: 10.5px; }
+.library-open svg:first-child { color: var(--accent); }
+.library-open svg:last-child { color: var(--muted); }
+.library-forget { flex: none; color: var(--muted); }
+.library-forget:hover { color: var(--bad); }
+.catbar-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.side-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 2px; }
+.side-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+.alert.soft { background: rgba(255, 255, 255, 0.04); border-color: var(--line-strong); color: var(--muted); }
+.alert.soft svg { color: var(--muted); }
+/* An empty plan says what to do first: the right column is far away on a big screen. */
+.plan-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: min(340px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: rgba(20, 24, 32, 0.92); border: 1px solid var(--line-strong); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); text-align: center; }
+.plan-empty b { font-size: 14px; }
+.plan-empty p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.plan-empty-actions { display: flex; gap: 8px; justify-content: center; margin-top: 2px; }
+.plan-empty-actions button { display: flex; align-items: center; gap: 6px; }
 
 @media (max-width: 1180px) {
   main { grid-template-columns: 272px minmax(0, 1fr) 250px; }
@@ -283,6 +313,8 @@ table.values th { color: var(--muted); font-weight: 500; background: var(--card)
   main > .center { height: 76vh; order: -1; }
   aside { overflow: visible; border: 0 !important; }
   .welcome-card { margin: auto; }
+  .start-row { grid-template-columns: 1fr; }
+  .new-object { grid-template-columns: 1fr; }
   .welcome-scene::after { background: rgba(12, 13, 15, 0.5); }
 }
 

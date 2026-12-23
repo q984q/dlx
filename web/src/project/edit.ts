@@ -331,5 +331,7 @@ export function newProject(length: number, width: number, types: LumType[]): Pro
   const area = plainField(length, width);
   const [nx, ny] = gridSize(length, width);
   const grid: Grid = { ...area, id: 'g0', name: 'Расчётный растр (PA)', nx, ny };
-  return { format: 'dlx-web/1', name: 'Новый проект', source: '', maintenance: 0.8, types, lums: [], grids: [grid], field: area, warnings: [] };
+  // A new pitch is checked by the club-level norm of EN 12193 until the user picks another: an empty
+  // «не проверять» left a newcomer without a single verdict after the first mast.
+  return { format: 'dlx-web/1', name: 'Новый проект', source: '', maintenance: 0.8, types, lums: [], grids: [grid], field: area, warnings: [], standard: 'en2' };
 }

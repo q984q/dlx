@@ -115,6 +115,12 @@ export default function GroupCard({ project, selected, onSelect, apply }: Props)
         )}
       </div>
 
+      {groups.length === 0 && (
+        <p className="muted small">
+          Групп пока нет: «{project.room ? 'По рядам' : 'По мачтам'}» разложит светильники по группам, чтобы включать их по частям.
+        </p>
+      )}
+
       {groups.length > 0 && (
         <div className="group-list">
           {groups.map((g) => (

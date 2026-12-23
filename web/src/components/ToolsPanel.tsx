@@ -70,7 +70,7 @@ export function ToolsPanel(props: Props) {
                 </optgroup>
               )}
               {props.examples.length > 0 && (
-                <optgroup label="Из репозитория">
+                <optgroup label="Примеры">
                   {props.examples.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -81,7 +81,7 @@ export function ToolsPanel(props: Props) {
             </select>
           </span>
         </label>
-        {row(<Save size={15} />, 'Сохранить проект', '.json на диск', props.onSave, !props.hasProject, 'd')}
+        {row(<Save size={15} />, 'Скачать проект', 'файл .json на диск: переносит проект на другой компьютер', props.onSave, !props.hasProject, 'd')}
         {row(<Link2 size={15} />, 'Ссылка на проект', 'числа внутри ссылки, без сервера', props.onShare, !props.hasProject, 'e')}
       </div>
 
@@ -95,7 +95,7 @@ export function ToolsPanel(props: Props) {
       <div className="tool-list">
         {row(<WandSparkles size={15} />, 'Подобрать освещение', 'мачты, прожекторы и прицелы под норму', props.onDesign, !props.hasProject, 'h')}
         {row(<FileText size={15} />, 'Отчёт', 'листы A4: расчёт, ведомость, смета, протокол', props.onReport, !props.hasProject, 'i')}
-        {row(<Printer size={15} />, 'Сохранить в PDF', 'через печать браузера, из отчёта', props.onReport, !props.hasProject, 'j')}
+        {row(<Printer size={15} />, 'Печать и PDF', 'открыть отчёт: кнопка печати → «Сохранить как PDF»', props.onReport, !props.hasProject, 'j')}
       </div>
 
       <p className="pane-note">
