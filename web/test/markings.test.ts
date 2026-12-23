@@ -108,7 +108,7 @@ describe('underlays of the objects', () => {
   });
 
   it('gives every ready-made object its own underlay, and the object keeps it', () => {
-    const known = new Set(MARKINGS.map((m) => m.id));
+    const known = new Set<string>(MARKINGS.map((m) => m.id));
     for (const template of TEMPLATES) {
       expect(known.has(template.marking), template.id).toBe(true);
       expect(template.marking).not.toBe('none');

@@ -16,6 +16,7 @@ import { short } from '../render/colormap';
 import { shellTopAt } from '../dlx/acis';
 import { standCorners } from '../render/drawPlan';
 import { type Land, glowTexture, grainTexture, labelSprite, paintGround, paintRoom, rampTexture, random, runOff, skyTexture } from './textures';
+import { LIGHT_FUNCTIONS, LIGHT_UNIFORMS, LightSet } from './lighting';
 import { isSurface, type SurfaceKind, surfaceOf } from './surfaces';
 
 /**
@@ -123,11 +124,18 @@ export interface Framing {
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
   varying vec2 vWorld;
+  varying float vLux;
   #include <fog_pars_vertex>
+  ${LIGHT_UNIFORMS}
+  ${LIGHT_FUNCTIONS}
   void main() {
     vUv = uv;
-    vWorld = (modelMatrix * vec4(position, 1.0)).xy;
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xy;
+    // The pitch is lit at every vertex of its grid by the project's own lamps, with the same
+    // photometry, distance and angle as the numbers; the grandstands cast their shadow here too.
+    vLux = lightAt(world.xyz, vec3(0.0, 0.0, 1.0));
+    vec4 mvPosition = viewMatrix * world;
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
   }
@@ -141,16 +149,20 @@ const fragmentShader = /* glsl */ `
   uniform float exposure;
   uniform float scaleMax;
   uniform float falseColour;
+  uniform float useMap;
   uniform vec2 gridCentre;
   uniform vec2 gridAx;
   uniform vec2 gridAy;
   uniform vec2 gridHalf;
   varying vec2 vUv;
   varying vec2 vWorld;
+  varying float vLux;
   #include <fog_pars_fragment>
   void main() {
     vec3 surface = texture2D(albedo, vUv).rgb;
-    float lux = texture2D(light, vUv).r;
+    // Lux per pixel: the shaders' own sum, or the calculated map when a scheme has more lamps than
+    // the uniform arrays hold. Both are the same light, the map is just baked on the CPU.
+    float lux = useMap > 0.5 ? texture2D(light, vUv).r : vLux;
     // Grain and faint patches on the grass only; lines and paving stay even.
     if (surface.g > surface.r * 1.5) {
       surface *= 0.74 + 0.36 * texture2D(grain, vWorld / 9.0).r + 0.16 * texture2D(grain, vWorld / 70.0).g;
@@ -174,6 +186,16 @@ const fragmentShader = /* glsl */ `
     #include <fog_fragment>
   }
 `;
+
+/** A 1 × 1 black texture: the ground reads `light` only when it falls back to the calculated map. */
+let blank: THREE.DataTexture | undefined;
+function blankLight(): THREE.DataTexture {
+  if (!blank) {
+    blank = new THREE.DataTexture(new Uint8Array([0, 0]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+    blank.needsUpdate = true;
+  }
+  return blank;
+}
 
 interface Glow {
   sprite: THREE.Sprite;
@@ -209,6 +231,10 @@ export class Stadium {
   /** 1 / lux of a well-exposed surface. */
   private exposure = 0;
   private lit?: Project;
+  /** The project's lamps as the shaders read them. */
+  private readonly lights = new LightSet();
+  /** A coarse calculation over the pitch, only to pick the exposure of the picture. */
+  private probe?: ReturnType<typeof createEvaluator>;
   private readonly ramp = rampTexture();
   private readonly glow = glowTexture();
   private readonly grain = grainTexture();
@@ -258,6 +284,7 @@ export class Stadium {
     // the same surface the norm and the report talk about. While walking, the floor takes over.
     const level = project.room && !view.floorSurface ? project.room.plane : floor;
     const masts = mastsOf(project);
+    this.lights.update(project, floor);
     this.updateGround(project, field, masts, level, floor);
     this.updateUniforms(view, field);
     this.build(project, field, masts, floor, view);
@@ -278,10 +305,13 @@ export class Stadium {
     const x0 = down(Math.min(...xs) - margin);
     const y0 = down(Math.min(...ys) - margin);
     const land: Land = { x0, y0, width: up(Math.max(...xs) + margin) - x0, height: up(Math.max(...ys) + margin) - y0 };
-    // Coarser for very many lamps, to keep the first calculation short.
-    const cells = project.lums.length > 250 ? 150 : 200;
+    // When the shaders can sum the scheme, the light is summed on the GPU and the grid only has to
+    // be fine enough for the eye. A scheme with more lamps than the uniform arrays hold keeps the
+    // calculated map, which is exact and costs one texture fetch.
+    const fallback = this.lights.truncated;
+    const cells = fallback ? (project.lums.length > 250 ? 150 : 200) : 120;
     const surface = isSurface(project.surface) ? project.surface : 'grass';
-    const key = JSON.stringify([land, field.center, field.width, field.height, level, cells, project.stands ?? [], !!project.room, surface, project.marking ?? project.sport]);
+    const key = JSON.stringify([land, field.center, field.width, field.height, level, cells, fallback, project.stands ?? [], !!project.room, surface, project.marking ?? project.sport]);
 
     if (this.ground?.key !== key) {
       this.disposeGround();
@@ -303,24 +333,26 @@ export class Stadium {
 
         uniforms: {
           ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+          ...this.lights.uniforms,
           albedo: {
             value: project.room
               ? paintRoom(field, land, project.room && surface !== 'grass' ? surface : undefined, project.marking ?? project.sport)
               : paintGround(field, land, surface, project.marking ?? project.sport),
           },
-          light: { value: null },
+          light: { value: blankLight() },
           ramp: { value: this.ramp },
           grain: { value: this.grain },
           exposure: { value: 0 },
           scaleMax: { value: 1 },
           falseColour: { value: 0 },
+          useMap: { value: 0 },
           gridCentre: { value: new THREE.Vector2() },
           gridAx: { value: new THREE.Vector2(1, 0) },
           gridAy: { value: new THREE.Vector2(0, 1) },
           gridHalf: { value: new THREE.Vector2() },
         },
       });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(land.width, land.height), material);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(land.width, land.height, nx, ny), material);
       mesh.position.set(area.center[0], area.center[1], level);
       this.scene.add(mesh);
       const apron = new THREE.Mesh(
@@ -330,22 +362,34 @@ export class Stadium {
       apron.position.set(area.center[0], area.center[1], floor - 0.3);
       apron.name = 'apron';
       this.scene.add(apron);
-      const evaluate = createEvaluator(gridPoints(area, nx, ny, level), [0, 0, 1], blockerFor(field, project.stands, project.buildings));
+      const blocker = blockerFor(field, project.stands, project.buildings);
+      const evaluate = createEvaluator(gridPoints(area, nx, ny, level), [0, 0, 1], blocker);
+      const plane: Area = { ...field, center: [field.center[0], field.center[1], level] };
+      this.probe = createEvaluator(gridPoints(plane, 32, 24, level), [0, 0, 1], blocker);
       this.ground = { key, land, nx, ny, mesh, evaluate, painting: { field, land, surface, marking: project.marking ?? project.sport, room: !!project.room } };
       this.lit = undefined;
     }
 
     if (this.lit !== project) {
       const { evaluate, nx, ny, mesh } = this.ground!;
-      const values = evaluate(project.lums, project.types, project.maintenance);
-      const half = new Uint16Array(values.length);
-      for (let k = 0; k < values.length; k++) half[k] = THREE.DataUtils.toHalfFloat(Math.min(values[k], 60000));
-      const texture = new THREE.DataTexture(half, nx, ny, THREE.RedFormat, THREE.HalfFloatType);
-      texture.magFilter = texture.minFilter = THREE.LinearFilter;
-      texture.needsUpdate = true;
-      (mesh.material.uniforms.light.value as THREE.DataTexture | null)?.dispose();
-      mesh.material.uniforms.light.value = texture;
-      this.exposure = this.memory?.current || this.autoExposure(values, field);
+      if (fallback) {
+        const values = evaluate(project.lums, project.types, project.maintenance);
+        const half = new Uint16Array(values.length);
+        for (let k = 0; k < values.length; k++) half[k] = THREE.DataUtils.toHalfFloat(Math.min(values[k], 60000));
+        const texture = new THREE.DataTexture(half, nx, ny, THREE.RedFormat, THREE.HalfFloatType);
+        texture.magFilter = texture.minFilter = THREE.LinearFilter;
+        texture.needsUpdate = true;
+        const previous = mesh.material.uniforms.light.value as THREE.DataTexture | null;
+        mesh.material.uniforms.light.value = texture;
+        if (previous && previous !== texture && previous !== blank) previous.dispose();
+        this.exposure = this.memory?.current || this.autoExposure(values, field);
+      } else {
+        // Exposure only: a coarse grid over the pitch is enough to know how bright to show it.
+        const values = this.probe!(project.lums, project.types, project.maintenance);
+        let sum = 0;
+        for (let k = 0; k < values.length; k++) sum += values[k];
+        this.exposure = this.memory?.current || this.exposureOf(values.length ? sum / values.length : 0);
+      }
       if (this.memory) this.memory.current = this.exposure;
       this.lit = project;
     }
@@ -369,8 +413,13 @@ export class Stadium {
         count++;
       }
     }
-    if (!count || !sum) return 0;
-    const average = sum / count;
+    if (!count) return 0;
+    return this.exposureOf(sum / count);
+  }
+
+  /** 1 / lux of a well-exposed surface for an average illuminance of the pitch. */
+  private exposureOf(average: number): number {
+    if (!average) return 0;
     return Math.min(1.2, Math.max(0.5, (average / 500) ** 0.2)) / average;
   }
 
@@ -378,6 +427,8 @@ export class Stadium {
     const u = this.ground!.mesh.material.uniforms;
     const area = view.grid ?? field;
     u.exposure.value = this.exposure;
+    u.useMap.value = this.lights.truncated ? 1 : 0;
+    this.lights.uniforms.uExposure.value = this.exposure;
     u.scaleMax.value = view.scaleMax;
     u.falseColour.value = view.mode === 'lux' ? 1 : 0;
     u.gridCentre.value.set(area.center[0], area.center[1]);
@@ -395,8 +446,8 @@ export class Stadium {
       return;
     }
     const group = this.objects;
-    const steel = new THREE.MeshLambertMaterial({ color: '#8d98ab' });
-    const body = new THREE.MeshLambertMaterial({ color: '#3b4354' });
+    const steel = this.lights.material({ color: '#8d98ab', emissive: '#283143' });
+    const body = this.lights.material({ color: '#3b4354', emissive: '#141a26' });
     const face = new THREE.MeshBasicMaterial({ color: '#fff8e2', fog: false });
     const hot = new THREE.MeshBasicMaterial({ color: '#ff7a3d', fog: false });
     const lamp = new THREE.BoxGeometry(0.6, 0.52, 0.24);
@@ -520,11 +571,11 @@ export class Stadium {
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.28 })));
     }
     if (!project.room) group.add(goals(field, level));
-    if (project.stands?.length) group.add(grandstands(field, project.stands, level));
+    if (project.stands?.length) group.add(grandstands(field, project.stands, level, this.lights));
     if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
     const solid = project.buildings?.filter((b) => b.h > 0.01) ?? [];
-    if (solid.length) group.add(buildingBlocks(solid, level));
-    if (project.shell) group.add(domeShell(project.shell, level, this.faces));
+    if (solid.length) group.add(buildingBlocks(solid, level, this.lights));
+    if (project.shell) group.add(domeShell(project.shell, level, this.faces, this.lights));
   }
 
   /**
@@ -536,8 +587,8 @@ export class Stadium {
     const surface = isSurface(project.surface) && project.surface !== 'grass' ? project.surface : undefined;
     const group = this.objects;
     const types = new Map(project.types.map((t) => [t.id, t]));
-    const steel = new THREE.MeshLambertMaterial({ color: '#9aa5b8' });
-    const body = new THREE.MeshLambertMaterial({ color: '#3b4354' });
+    const steel = this.lights.material({ color: '#9aa5b8', emissive: '#2a3344' });
+    const body = this.lights.material({ color: '#3b4354', emissive: '#141a26' });
     const face = new THREE.MeshBasicMaterial({ color: '#fff8e2', fog: false });
     const hot = new THREE.MeshBasicMaterial({ color: '#ff7a3d', fog: false });
     const lamp = new THREE.BoxGeometry(0.45, 0.45, 0.14);
@@ -547,7 +598,7 @@ export class Stadium {
     const rays: number[] = [];
 
     // Walls and ceiling are see-through, otherwise the room could only be looked at from outside.
-    const wall = new THREE.MeshLambertMaterial({ color: '#46536b', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+    const wall = this.lights.material({ color: '#46536b', emissive: '#101827', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
     const thickness = 0.15;
     const sides: [number, number, number, number][] = [
       [room.length + thickness, thickness, 0, -room.width / 2],
@@ -565,8 +616,9 @@ export class Stadium {
     // painted surface would otherwise be covered by a flat slab.
     if (room.plane > 0.001) {
       const floorSlab = new THREE.Mesh(
-        new THREE.PlaneGeometry(room.length, room.width),
-        new THREE.MeshLambertMaterial({ color: surface ? surfaceOf(surface).base : '#3b4149' }),
+        // Divided into cells: the light is summed per vertex, and a single quad would smear it.
+        new THREE.PlaneGeometry(room.length, room.width, 32, 24),
+        this.lights.material({ color: surface ? surfaceOf(surface).base : '#3b4149', emissive: '#0a0f16' }),
       );
       floorSlab.position.set(0, 0, level + 0.004);
       floorSlab.name = 'room-floor';
@@ -574,8 +626,8 @@ export class Stadium {
     }
     const pitched = !roofIsFlat(roofOf(room));
     const ceiling = new THREE.Mesh(
-      pitched ? roofSurface(room, level) : new THREE.PlaneGeometry(room.length, room.width),
-      new THREE.MeshLambertMaterial({ color: '#59657c', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
+      pitched ? roofSurface(room, level) : new THREE.PlaneGeometry(room.length, room.width, 32, 24),
+      this.lights.material({ color: '#59657c', emissive: '#131a27', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
     );
     if (!pitched) ceiling.position.set(0, 0, level + room.height);
     group.add(ceiling);
@@ -643,7 +695,7 @@ export class Stadium {
       if (this.person) this.person.visible = false;
       return;
     }
-    this.person ??= personFigure();
+    this.person ??= personFigure(this.lights);
     if (!this.person.parent) this.scene.add(this.person);
     this.person.visible = !firstPerson;
     this.person.position.set(viewer.x, viewer.y, viewer.ground ?? 0);
@@ -739,6 +791,9 @@ export class Stadium {
         material.transparent = outside;
         material.opacity = outside ? (frame ? 0.35 : 0.06) : 1;
         material.depthWrite = !outside;
+        // The lit materials keep their alpha in a uniform, so the fade reaches the shader too.
+        const uniforms = (material as THREE.ShaderMaterial).uniforms;
+        if (uniforms?.uOpacity) uniforms.uOpacity.value = material.opacity;
         material.needsUpdate = true;
       });
     }
@@ -884,7 +939,7 @@ export class Stadium {
     if (!this.ground) return;
     const { mesh } = this.ground;
     (mesh.material.uniforms.albedo.value as THREE.Texture).dispose();
-    (mesh.material.uniforms.light.value as THREE.Texture | null)?.dispose();
+    if (mesh.material.uniforms.useMap.value > 0.5) (mesh.material.uniforms.light.value as THREE.Texture | null)?.dispose();
     mesh.material.dispose();
     mesh.geometry.dispose();
     this.scene.remove(mesh);
@@ -901,6 +956,7 @@ export class Stadium {
     this.disposeGround();
     disposeChildren(this.objects, this.glow);
     this.shared.forEach((s) => s.dispose());
+    this.lights.dispose();
   }
 }
 
@@ -946,23 +1002,52 @@ function fit(
   camera.position.copy(target).addScaledVector(back, distance);
 }
 
+/**
+ * The beam in the air: a cone whose haze is thickest where the eye looks along its wall and thin
+ * where it looks straight through, fading out with the distance from the lamp. Additive, no depth
+ * write, so overlapping beams add up as light does and nothing of the scene is hidden.
+ */
+const BEAM_VERTEX = /* glsl */ `
+  varying float vAlong;
+  varying vec3 vNormalView;
+  void main() {
+    vAlong = 1.0 - uv.y;
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const BEAM_FRAGMENT = /* glsl */ `
+  uniform vec3 uColour;
+  uniform float uOpacity;
+  varying float vAlong;
+  varying vec3 vNormalView;
+  void main() {
+    // The wall of the cone seen edge-on carries the most haze; the middle of the cone the least.
+    float edge = 1.0 - abs(normalize(vNormalView).z);
+    float fade = pow(max(0.0, 1.0 - vAlong), 1.7);
+    float a = uOpacity * fade * (0.3 + 0.7 * smoothstep(0.05, 0.9, edge));
+    gl_FragColor = vec4(uColour, a);
+  }
+`;
+
 /** A faint cone of light from a lamp towards its aim point. */
 function beam(from: THREE.Vector3, to: THREE.Vector3, halfAngle: number, colour: string, opacity: number) {
   const length = from.distanceTo(to);
-  const geometry = new THREE.ConeGeometry(length * Math.tan((halfAngle * Math.PI) / 180), length, 28, 6, true);
+  const geometry = new THREE.ConeGeometry(length * Math.tan((halfAngle * Math.PI) / 180), length, 28, 12, true);
   geometry.translate(0, -length / 2, 0);
-  const position = geometry.getAttribute('position');
-  const colours = new Float32Array(position.count * 3);
-  const base = new THREE.Color(colour);
-  for (let k = 0; k < position.count; k++) {
-    const along = Math.min(1, -position.getY(k) / length);
-    const fade = (1 - along) ** 1.6;
-    colours.set([base.r * fade, base.g * fade, base.b * fade], 3 * k);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
   const mesh = new THREE.Mesh(
     geometry,
-    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    new THREE.ShaderMaterial({
+      vertexShader: BEAM_VERTEX,
+      fragmentShader: BEAM_FRAGMENT,
+      uniforms: { uColour: { value: new THREE.Color(colour) }, uOpacity: { value: opacity } },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    }),
   );
   mesh.position.copy(from);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize());
@@ -1040,14 +1125,14 @@ function disposeChildren(group: THREE.Group, keep: THREE.Texture) {
 }
 
 /** Grandstands as stepped seating with a canopy: the same solids that cast the shadows. */
-function grandstands(field: Area, list: Stand[], level: number): THREE.Group {
+function grandstands(field: Area, list: Stand[], level: number, lights: LightSet): THREE.Group {
   const frame = pitchFrame(field);
   const group = new THREE.Group();
-  const concrete = new THREE.MeshLambertMaterial({ color: '#596277' });
-  const seats = ['#2c4c96', '#3b62b4'].map((color) => new THREE.MeshLambertMaterial({ color, emissive: '#0c1730' }));
+  const concrete = lights.material({ color: '#596277', emissive: '#1b2434' });
+  const seats = ['#2c4c96', '#3b62b4'].map((color) => lights.material({ color, emissive: '#0c1730' }));
   // Slightly see-through, so that the canopy of the near stand does not hide the touchline.
-  const canopy = new THREE.MeshLambertMaterial({ color: '#8b96ad', emissive: '#10162a', transparent: true, opacity: 0.62 });
-  const steel = new THREE.MeshLambertMaterial({ color: '#8d98ab' });
+  const canopy = lights.material({ color: '#8b96ad', emissive: '#10162a', transparent: true, opacity: 0.62 });
+  const steel = lights.material({ color: '#8d98ab', emissive: '#283143' });
   for (const s of list) {
     const along = alongTouchline(s);
     const [tx, ty] = along ? frame.eu : frame.ev;
@@ -1078,10 +1163,10 @@ function grandstands(field: Area, list: Stand[], level: number): THREE.Group {
 }
 
 /** Buildings and other blocks from the drawing, as plain grey prisms. */
-function buildingBlocks(list: Building[], level: number): THREE.Group {
+function buildingBlocks(list: Building[], level: number, lights: LightSet): THREE.Group {
   const group = new THREE.Group();
-  const wall = new THREE.MeshLambertMaterial({ color: '#3a4356' });
-  const top = new THREE.MeshLambertMaterial({ color: '#4b556c' });
+  const wall = lights.material({ color: '#3a4356', emissive: '#0c121c' });
+  const top = lights.material({ color: '#4b556c', emissive: '#1c2432' });
   for (const b of list) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.d, b.h), [wall, wall, wall, wall, top, wall]);
     mesh.rotation.z = b.angle;
@@ -1095,10 +1180,10 @@ function buildingBlocks(list: Building[], level: number): THREE.Group {
  * The tent or dome the pitch stands in, lofted through the silhouette that was read from the
  * drawing. It is drawn see-through: the point is to show the enclosure, not to hide the field.
  */
-function domeShell(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
+function domeShell(shell: Shell, level: number, faces: WallFace[], lights: LightSet): THREE.Group {
   const group = new THREE.Group();
   // Walls around a school court: straight, maybe with windows, and sometimes a lid on top.
-  if (!shell.profile.length) return walls(shell, level, faces);
+  if (!shell.profile.length) return walls(shell, level, faces, lights);
   const rings = 16;
   const around = 72;
   // A tent is a cushion, not an ellipse: a superellipse in plan reads much closer to the real shell.
@@ -1140,7 +1225,7 @@ function domeShell(shell: Shell, level: number, faces: WallFace[]): THREE.Group 
   group.add(
     new THREE.Mesh(
       geometry,
-      new THREE.MeshLambertMaterial({ color: '#c9d8ee', emissive: '#37445a', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }),
+      lights.material({ color: '#c9d8ee', emissive: '#37445a', transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }),
     ),
   );
   // Seams of the membrane: every other ring and a meridian every 30°, so the shape reads in 3D.
@@ -1169,11 +1254,11 @@ interface WallFace {
   /** Outward normal, so that we know whether the camera stands outside this wall (or above the lid). */
   out: THREE.Vector3;
   at: THREE.Vector3;
-  materials: THREE.MeshLambertMaterial[];
+  materials: THREE.Material[];
   near: boolean;
 }
 
-function walls(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
+function walls(shell: Shell, level: number, faces: WallFace[], lights: LightSet): THREE.Group {
   const group = new THREE.Group();
   const [cx, cy] = shell.center;
   const base = level + shell.ground;
@@ -1182,9 +1267,9 @@ function walls(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
   // Profiled sheeting or a fence panel: grey-blue, a little self-lit so it never goes black.
   // Under floodlight the inside of a wall is warm and fairly bright; the self-light keeps it
   // from going black where the lamps do not reach.
-  const shade = () => new THREE.MeshLambertMaterial({ color: '#95908a', emissive: '#342a1f', side: THREE.DoubleSide });
-  const trim = () => new THREE.MeshLambertMaterial({ color: '#5f5a52', emissive: '#1d1913', side: THREE.DoubleSide });
-  const glass = () => new THREE.MeshLambertMaterial({ color: '#b7d0ea', emissive: '#2b3a4e', transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+  const shade = () => lights.material({ color: '#95908a', emissive: '#2a2119', side: THREE.DoubleSide });
+  const trim = () => lights.material({ color: '#5f5a52', emissive: '#171310', side: THREE.DoubleSide });
+  const glass = () => lights.material({ color: '#b7d0ea', emissive: '#2b3a4e', transparent: true, opacity: 0.55, side: THREE.DoubleSide });
 
   /** One wall: panels, posts, rails and the window band, all sharing its own materials. */
   const face = (out: THREE.Vector3, at: THREE.Vector3, along: THREE.Vector2, half: number) => {
@@ -1242,13 +1327,13 @@ function walls(shell: Shell, level: number, faces: WallFace[]): THREE.Group {
 }
 
 /** A stand-in person, 1.75 m tall, feet at the origin, facing +X. */
-function personFigure(): THREE.Group {
+function personFigure(lights: LightSet): THREE.Group {
   const group = new THREE.Group();
-  const vest = new THREE.MeshLambertMaterial({ color: '#f5b13d', emissive: '#6b4708' });
-  const shirt = new THREE.MeshLambertMaterial({ color: '#66748a', emissive: '#1d2430' });
-  const trousers = new THREE.MeshLambertMaterial({ color: '#2a3242', emissive: '#141a24' });
-  const skin = new THREE.MeshLambertMaterial({ color: '#e2b58d', emissive: '#6a4326' });
-  const boot = new THREE.MeshLambertMaterial({ color: '#16191f' });
+  const vest = lights.material({ color: '#f5b13d', emissive: '#5a3c06' });
+  const shirt = lights.material({ color: '#66748a', emissive: '#1a2230' });
+  const trousers = lights.material({ color: '#2a3242', emissive: '#111722' });
+  const skin = lights.material({ color: '#e2b58d', emissive: '#5c3a20' });
+  const boot = lights.material({ color: '#16191f', emissive: '#070a0f' });
   const part = (sx: number, sy: number, sz: number, x: number, y: number, z: number, material: THREE.Material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), material);
     mesh.position.set(x, y, z);
@@ -1279,18 +1364,18 @@ function personFigure(): THREE.Group {
   group.userData.limbs = { legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1] };
   // Hi-vis vest over the shirt, with a reflective band.
   part(0.22, 0.34, 0.58, 0, 0, 1.18, vest);
-  part(0.24, 0.36, 0.05, 0, 0, 1.2, new THREE.MeshLambertMaterial({ color: '#e8eef7', emissive: '#2b323c' }));
+  part(0.24, 0.36, 0.05, 0, 0, 1.2, lights.material({ color: '#e8eef7', emissive: '#2b323c' }));
   // Head, and a cap with a peak, so the figure reads as a person from behind.
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), skin);
   head.position.set(0, 0, 1.61);
   group.add(head);
   const cap = new THREE.Mesh(
     new THREE.SphereGeometry(0.112, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: '#1f2733' }),
+    lights.material({ color: '#1f2733', emissive: '#0b0f15' }),
   );
   cap.position.set(0, 0, 1.63);
   group.add(cap);
-  part(0.1, 0.17, 0.015, 0.09, 0, 1.625, new THREE.MeshLambertMaterial({ color: '#1b222c' }));
+  part(0.1, 0.17, 0.015, 0.09, 0, 1.625, lights.material({ color: '#1b222c', emissive: '#090c11' }));
   // A soft disc under the feet so the person does not float in the dark.
   const disc = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.26 }));
   disc.position.set(0, 0, 0.01);
