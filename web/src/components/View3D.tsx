@@ -139,16 +139,22 @@ export default function View3D({ project, grid, scaleMax, aims, selectedMast, se
     controls.addEventListener('change', render);
     let moved = false;
     controls.addEventListener('start', () => (moved = true));
+    /** Size of the last picture, so a panel growing by a few pixels is told apart from a resize. */
+    let sized = { w: el.clientWidth, h: el.clientHeight };
     const observer = new ResizeObserver(() => {
       if (!el.clientWidth || !el.clientHeight) return;
       renderer.setSize(el.clientWidth, el.clientHeight);
       camera.aspect = el.clientWidth / el.clientHeight;
+      const grew = Math.abs(el.clientWidth - sized.w) / Math.max(1, sized.w) + Math.abs(el.clientHeight - sized.h) / Math.max(1, sized.h);
+      sized = { w: el.clientWidth, h: el.clientHeight };
       // On the welcome screen a card covers the left part, so the stadium moves to the right.
       const card = covered();
       if (card) camera.setViewOffset(el.clientWidth, el.clientHeight, -card / 2, 0, el.clientWidth, el.clientHeight);
       else camera.clearViewOffset();
       camera.updateProjectionMatrix();
-      if (!moved) reframe.current();
+      // A new preset or a real window resize re-frames the camera; a scrollbar that came and went
+      // does not, or the scene would twitch every time a card in the panel changed height.
+      if (!moved && (!framed.current || grew > 0.2)) reframe.current();
       render();
     });
     observer.observe(el);

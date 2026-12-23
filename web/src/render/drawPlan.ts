@@ -36,6 +36,9 @@ export interface PlanScene {
   ground: number;
   selectedMast?: number;
   selectedLum?: number;
+  /** Groups of luminaires: a coloured ring around the mounting point of every group member. */
+  groups?: { id: string; color: string; points: [number, number][] }[];
+  selectedGroup?: string;
   scaleMax: number;
   show: { heat: boolean; isolines: boolean; values: boolean; aims: boolean; shadows?: boolean };
   /** Share of the direct light each cell loses to solids, row-major over the grid. */
@@ -520,6 +523,27 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
       ctx.lineWidth = active ? 2 : 1;
       ctx.stroke();
       drawCross(ctx, ...screen(target[0], target[1]), active);
+    }
+  }
+
+  // Rings of the groups under the mast markers: a scheme reads as parts, not as seventy equal dots.
+  if (scene.groups?.length) {
+    for (const pass of [0, 1] as const) {
+      for (const group of scene.groups) {
+        const active = group.id === scene.selectedGroup;
+        // A dark ring first, a coloured one on top: the colour of a group must read on any heat map.
+        ctx.beginPath();
+        for (const [x, y] of group.points) {
+          const [px, py] = screen(x, y);
+          ctx.moveTo(px + 14, py);
+          ctx.arc(px, py, active ? 14 : 12, 0, 2 * Math.PI);
+        }
+        ctx.strokeStyle = pass === 0 ? 'rgba(8,12,18,0.65)' : group.color;
+        ctx.lineWidth = pass === 0 ? (active ? 5 : 4) : active ? 3 : 2;
+        if (pass === 1 && !active) ctx.globalAlpha = 0.85;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
     }
   }
 

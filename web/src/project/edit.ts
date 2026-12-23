@@ -193,65 +193,84 @@ export function addMast(project: Project, x: number, y: number, z: number, type:
   return { project: spreadAims(added, poleId), poleId };
 }
 
+/** A mounting point of the scheme and how many luminaires hang on it. */
+export interface Site {
+  x: number;
+  y: number;
+  count: number;
+}
+
 /**
- * Spreads a mast's aim points over the part of the field that is nearer to it than to any other
- * mast. Four corner masts end up with a quarter each — the old rule — while masts along the
- * touchlines or a ring around a track get the band they actually face, so no part of the field is
- * left to a mast that cannot see it.
+ * The lit area cut between mounting points: every sample of the plane belongs to the point nearest
+ * to it, so a corner mast gets a quarter, a mast on the touchline gets the band it faces, and a
+ * mast beside a curve gets its share of the ring. Returns the aim points of each site's lamps.
  */
-export function spreadAims(project: Project, poleId: number, maxTilt = 90): Project {
-  const area: Area | undefined = project.field ?? project.grids[0];
-  const mast = masts(project).find((m) => m.id === poleId);
-  if (!area || !mast) return project;
-  const others = masts(project).filter((m) => m.id !== poleId);
-  const z = groundHeight(project);
-  // The rectangle of the field that is nearer to this mast than to any other: a quarter for a
-  // corner mast, a band for a mast on the touchline, a fifth of the ring for one beside a curve.
+export function zoneTargets(area: Area, sites: Site[], z: number): Vec3[][] {
+  // Work in the area's own axes: u along `ax`, v along `ay`.
   const local = (x: number, y: number): [number, number] => [
     (x - area.center[0]) * area.ax[0] + (y - area.center[1]) * area.ax[1],
     (x - area.center[0]) * area.ay[0] + (y - area.center[1]) * area.ay[1],
   ];
-  const [mu, mv] = local(mast.x, mast.y);
-  let u0 = Infinity;
-  let u1 = -Infinity;
-  let v0 = Infinity;
-  let v1 = -Infinity;
+  const world = (u: number, v: number): [number, number] => [
+    area.center[0] + area.ax[0] * u + area.ay[0] * v,
+    area.center[1] + area.ax[1] * u + area.ay[1] * v,
+  ];
   const nx = 14;
   const ny = 10;
+  const bounds = sites.map(() => ({ u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity }));
   for (let i = 0; i <= nx; i++) {
     for (let j = 0; j <= ny; j++) {
       const pu = (i / nx - 0.5) * area.width;
       const pv = (j / ny - 0.5) * area.height;
-      const x = area.center[0] + area.ax[0] * pu + area.ay[0] * pv;
-      const y = area.center[1] + area.ax[1] * pu + area.ay[1] * pv;
-      const d = Math.hypot(x - mast.x, y - mast.y);
-      if (others.some((other) => Math.hypot(x - other.x, y - other.y) < d - 1e-9)) continue;
-      u0 = Math.min(u0, pu);
-      u1 = Math.max(u1, pu);
-      v0 = Math.min(v0, pv);
-      v1 = Math.max(v1, pv);
+      const [x, y] = world(pu, pv);
+      let best = -1;
+      let bestD = Infinity;
+      sites.forEach((site, k) => {
+        const d = Math.hypot(x - site.x, y - site.y);
+        // Strictly nearer only: two masts at the same spot share the samples between them.
+        if (d < bestD - 1e-9) {
+          bestD = d;
+          best = k;
+        }
+      });
+      if (best < 0) continue;
+      const box = bounds[best];
+      box.u0 = Math.min(box.u0, pu);
+      box.u1 = Math.max(box.u1, pu);
+      box.v0 = Math.min(box.v0, pv);
+      box.v1 = Math.max(box.v1, pv);
     }
   }
-  if (!Number.isFinite(u0)) return project;
-  const w = Math.max(1, u1 - u0);
-  const h = Math.max(1, v1 - v0);
-  const n = mast.lums.length;
-  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * w) / h))));
-  const rows = Math.ceil(n / cols);
-  const targets = new Map<number, Vec3>();
-  mast.lums.forEach((l, k) => {
-    const row = Math.floor(k / cols);
-    const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
-    const pu = u0 + (((k % cols) + 0.5) / inRow) * w;
-    const pv = v0 + ((row + 0.5) / rows) * h;
-    targets.set(l.id, [
-      area.center[0] + area.ax[0] * pu + area.ay[0] * pv,
-      area.center[1] + area.ax[1] * pu + area.ay[1] * pv,
-      z,
-    ]);
+  return sites.map((site, k) => {
+    const n = site.count;
+    const box = bounds[k];
+    if (!n || !Number.isFinite(box.u0)) {
+      // A site that owns no sample still gets a point, the nearest one of the area: a lamp that
+      // stands outside the pitch aims at its edge instead of at the grass beside it.
+      const [u, v] = local(site.x, site.y);
+      const [x, y] = world(
+        Math.max(-area.width / 2, Math.min(area.width / 2, u)),
+        Math.max(-area.height / 2, Math.min(area.height / 2, v)),
+      );
+      return Array.from({ length: n }, () => [x, y, z] as Vec3);
+    }
+    const w = Math.max(1, box.u1 - box.u0);
+    const h = Math.max(1, box.v1 - box.v0);
+    const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * w) / h))));
+    const rows = Math.ceil(n / cols);
+    return Array.from({ length: n }, (_, i) => {
+      const row = Math.floor(i / cols);
+      const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
+      const pu = box.u0 + (((i % cols) + 0.5) / inRow) * w;
+      const pv = box.v0 + ((row + 0.5) / rows) * h;
+      const [x, y] = world(pu, pv);
+      return [x, y, z] as Vec3;
+    });
   });
-  void mu;
-  void mv;
+}
+
+/** Aims the lamps at the given points, keeping the trade's limit on how flat a beam may graze. */
+export function aimAtTargets(project: Project, targets: Map<number, Vec3>, maxTilt: number): Project {
   return mapLums(project, (l) => {
     const t = targets.get(l.id);
     if (!t) return l;
@@ -261,6 +280,43 @@ export function spreadAims(project: Project, poleId: number, maxTilt = 90): Proj
     const aim = orientationOf(rot);
     return { ...l, rot: aim.tilt > maxTilt ? rotationFrom({ ...aim, tilt: maxTilt }) : rot };
   });
+}
+
+/** The mounting points of the given lamps: lamps hung on one mast share a point. */
+export function sitesOf(lums: Luminaire[]): (Site & { lums: Luminaire[] })[] {
+  const map = new Map<string, Site & { lums: Luminaire[] }>();
+  for (const l of lums) {
+    const key = `${Math.round(l.pos[0] * 10)}:${Math.round(l.pos[1] * 10)}`;
+    const site = map.get(key);
+    if (site) {
+      site.count++;
+      site.lums.push(l);
+    } else map.set(key, { x: l.pos[0], y: l.pos[1], count: 1, lums: [l] });
+  }
+  return [...map.values()];
+}
+
+/**
+ * Spreads a mast's aim points over the part of the field that is nearer to it than to any other
+ * mast. Four corner masts end up with a quarter each — the old rule — while masts along the
+ * touchlines or a ring around a track get the band they actually face, so no part of the field is
+ * left to a mast that cannot see it.
+ */
+export function spreadAims(project: Project, poleId: number, maxTilt = 90): Project {
+  const area: Area | undefined = project.field ?? project.grids[0];
+  const all = masts(project);
+  const mast = all.find((m) => m.id === poleId);
+  if (!area || !mast) return project;
+  const targets = zoneTargets(
+    area,
+    all.map((m) => ({ x: m.x, y: m.y, count: m.id === poleId ? m.lums.length : 0 })),
+    groundHeight(project),
+  )[all.indexOf(mast)];
+  const map = new Map<number, Vec3>();
+  mast.lums.forEach((l, k) => {
+    if (targets[k]) map.set(l.id, targets[k]);
+  });
+  return aimAtTargets(project, map, maxTilt);
 }
 
 /** The number of calculation points EN 12193 asks for along each side: 21 × 13 on a 105 × 68 pitch. */

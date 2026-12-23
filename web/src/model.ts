@@ -38,6 +38,14 @@ export interface Luminaire {
    * the project-wide `emergencyShare` applies; 0 means the lamp stays dark in an emergency.
    */
   emergency?: number;
+  /** Id of the group this lamp belongs to (see `LumGroup`); absent means it stands on its own. */
+  group?: string;
+}
+
+/** A named set of luminaires: a scheme is built and tuned group by group, not lamp by lamp. */
+export interface LumGroup {
+  id: string;
+  name: string;
 }
 
 export interface Area {
@@ -220,6 +228,8 @@ export interface Project {
   surface?: 'grass' | 'tartan' | 'ice' | 'parquet' | 'asphalt' | 'concrete';
   /** Ready-made 3D models standing on the site: decoration, not a part of the calculation. */
   decor?: Decor[];
+  /** Groups of luminaires: their names, in the order the panel lists them. */
+  groups?: LumGroup[];
   /** Hours the light burns in a year, for the energy estimate; see calc/energy. */
   hoursPerYear?: number;
   /** Price of a kilowatt-hour, for the yearly bill; the currency is the user's. */

@@ -17,6 +17,7 @@ import { buildTemplate, type SiteTemplate } from './design/templates';
 import { saveModel } from './render3d/modelStore';
 import { addDecor } from './project/decor';
 import { PlanView } from './components/PlanView';
+import GroupCard from './components/GroupCard';
 import { ProjectPanel, type Display } from './components/ProjectPanel';
 import { DocsPanel } from './components/DocsPanel';
 import { ToolsPanel } from './components/ToolsPanel';
@@ -28,6 +29,7 @@ import type { CustomNorm, Grid, LumType, Project } from './model';
 import { parseIes } from './photometry/ies';
 import { parseLdt } from './photometry/ldt';
 import * as edit from './project/edit';
+import { groupsOf } from './project/groups';
 import { fieldOf } from './project/frame';
 import { DEFAULT_ROOM, roomProject } from './project/room';
 import { keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
@@ -98,6 +100,8 @@ export function App() {
   const [original, setOriginal] = useState<Project | null>(null);
   const [loadCount, setLoadCount] = useState(0);
   const [selection, setSelection] = useState<{ mast?: number; lum?: number }>({});
+  /** The group of luminaires the panel tunes, picked in its list or on the plan. */
+  const [group, setGroup] = useState<string | undefined>();
   const [gridId, setGridId] = useState('');
   const [tab, setTab] = useState<'plan' | '3d' | 'table'>('3d');
   const [display, setDisplay] = useState<Display>({ heat: true, isolines: true, values: false, aims: false, shadows: false, labels: null, scaleMax: null });
@@ -221,6 +225,7 @@ export function App() {
     setDoc({ past: [], now: p, future: [] });
     setOriginal(p);
     setSelection({});
+    setGroup(undefined);
     setGridId(p.grids[0]?.id ?? '');
     setPlacing(false);
     setReport(false);
@@ -423,6 +428,7 @@ export function App() {
   const originalGrid = original?.grids.find((g) => g.id === grid?.id);
   const scaleMax = display.scaleMax ?? niceScale(fine ? stats(fine.values).max : 100);
   const masts = useMemo(() => (project ? edit.masts(project) : []), [project]);
+  const groups = useMemo(() => (project ? groupsOf(project) : []), [project]);
   const sources = useMemo(() => {
     const types = new Map(project?.types.map((t) => [t.id, t]));
     return (project?.lums ?? []).flatMap((l) => (types.has(l.typeId) ? [toSource(l, types.get(l.typeId)!)] : []));
@@ -453,11 +459,18 @@ export function App() {
       labels: display.labels ?? (masts.length <= 12),
       selectedMast: selection.mast,
       selectedLum: selection.lum,
+      // A lamp hung on a mast shares its point: the ring is drawn once, not six times.
+      groups: groups.map((g) => ({
+        id: g.id,
+        color: g.color,
+        points: [...new Map(g.lums.map((l) => [`${Math.round(l.pos[0] * 10)}:${Math.round(l.pos[1] * 10)}`, [l.pos[0], l.pos[1]] as [number, number]])).values()],
+      })),
+      selectedGroup: group,
       scaleMax,
       shadow,
       show: display,
     }),
-    [project, fine, grid, values, masts, selection, scaleMax, display, shadow],
+    [project, fine, grid, values, masts, selection, groups, group, scaleMax, display, shadow],
   );
 
   const probe = (x: number, y: number) => {
@@ -972,7 +985,11 @@ export function App() {
               project={project}
               selectedMast={selection.mast}
               selectedLum={selection.lum}
-              onSelect={(mast, lum) => setSelection({ mast, lum })}
+              onSelect={(mast, lum) => {
+                setSelection({ mast, lum });
+                // Picking a mast also picks its group, so the panel is ready to tune that part.
+                if (mast !== undefined) setGroup(project?.lums.find((l) => l.poleId === mast)?.group);
+              }}
               apply={apply}
               placing={placing}
               onPlacing={(v) => {
@@ -983,6 +1000,7 @@ export function App() {
               onNewMast={setNewMast}
               onImport={() => fileInput.current?.click()}
             />
+            <GroupCard project={project} selected={group} onSelect={setGroup} apply={apply} />
             <TemplateCard project={project} apply={apply} onCreate={createTemplate} />
             <ModelCard project={project} apply={apply} />
           </aside>

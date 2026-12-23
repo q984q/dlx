@@ -45,9 +45,10 @@ export function PlanView(props: Props) {
 
   useEffect(() => {
     if (!size.w || !size.h) return;
-    const key = `${fitKey}|${size.w}x${size.h}`;
-    if (fitted.current === key) return;
-    fitted.current = key;
+    // The view is fitted when another project or sheet is opened, not when the box grows by the
+    // width of a scrollbar: re-fitting on every resize made the plan jump while objects were added.
+    if (fitted.current === fitKey) return;
+    fitted.current = fitKey;
     setView(fitView(scene, size.w, size.h));
   }, [fitKey, size, scene]);
 
