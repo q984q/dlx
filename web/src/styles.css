@@ -152,6 +152,8 @@ aside.right { border-left: 1px solid var(--line); }
 
 /* Groups of luminaires: a colour, a name and a count, so a scheme reads as parts. */
 .group-list { display: flex; flex-direction: column; gap: 5px; max-height: 208px; overflow-y: auto; scrollbar-width: thin; }
+.plane-size { display: flex; flex-direction: column; gap: 4px; }
+.plane-size select { width: 100%; }
 button.group-row, button.plane-row { display: grid; grid-template-columns: 12px 1fr auto; gap: 9px; align-items: center; text-align: left; justify-content: stretch; padding: 6px 9px; background: var(--input); }
 button.group-row i, button.plane-row i { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35); }
 button.group-row span, button.plane-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

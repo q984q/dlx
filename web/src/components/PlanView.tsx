@@ -13,6 +13,10 @@ interface Props {
   onDrawPlane: (corners: { x0: number; y0: number; x1: number; y1: number }) => void;
   /** A corner of the selected plane was dragged: its new centre and sides, in metres. */
   onResizePlane: (id: string, shape: { x: number; y: number; width: number; height: number }) => void;
+  /** The centre handle of the selected plane was dragged: the plane keeps its size and turn. */
+  onMovePlane: (id: string, x: number, y: number) => void;
+  /** Arrow keys move the selected plane by a step, one undo step per press. */
+  onNudgePlane: (id: string, dx: number, dy: number) => void;
   onSelectPlane: (id: string) => void;
   onSelect: (mast?: number, lum?: number) => void;
   onDragStart: (kind: 'aim' | 'mast' | 'plane') => void;
@@ -40,6 +44,18 @@ type Drag =
       py: number;
       moved: boolean;
     }
+  | {
+      kind: 'move';
+      id: string;
+      px: number;
+      py: number;
+      /** Where the pointer started, in world metres, and the centre at that moment. */
+      wx0: number;
+      wy0: number;
+      cx: number;
+      cy: number;
+      moved: boolean;
+    }
   | { kind: 'aim'; lum: number; px: number; py: number; moved: boolean }
   | { kind: 'mast'; mast: number; px: number; py: number; dx: number; dy: number; moved: boolean };
 
@@ -51,6 +67,8 @@ export function PlanView(props: Props) {
   const [view, setView] = useState<View | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number; lux: number } | null>(null);
   const [hover, setHover] = useState(false);
+  /** Which handle of the selected plane the pointer is over, so the cursor says what will happen. */
+  const [handle, setHandle] = useState<'corner' | 'centre' | null>(null);
   const drag = useRef<Drag | null>(null);
   const fitted = useRef('');
   /** The rectangle being dragged for a new plane, drawn on top of the plan. */
@@ -117,6 +135,16 @@ export function PlanView(props: Props) {
         ctx.fillStyle = '#ffd166';
         ctx.fillRect(sx - 3, sy - 3, 6, 6);
       }
+      // A diamond in the middle: the corner handles change the size, this one changes the place.
+      const [mx, my] = toScreen(view, size.w, size.h, chosen.grid.center[0], chosen.grid.center[1]);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = 'rgba(10,14,22,0.9)';
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.restore();
     }
   }, [scene, view, size, draft]);
 
@@ -165,6 +193,15 @@ export function PlanView(props: Props) {
       if (Math.hypot(sx - px, sy - py) <= 10) return { id: chosen.grid.id, grid: chosen.grid, corners, k };
     }
     return null;
+  };
+
+  /** The centre handle of the selected plane under the pointer, if any. */
+  const centreAt = (px: number, py: number) => {
+    if (!view) return null;
+    const chosen = scene.planes?.find((p) => p.selected);
+    if (!chosen) return null;
+    const [sx, sy] = toScreen(view, size.w, size.h, chosen.grid.center[0], chosen.grid.center[1]);
+    return Math.hypot(sx - px, sy - py) <= 11 ? chosen.grid : null;
   };
 
   const local = (e: React.PointerEvent) => {
@@ -221,6 +258,22 @@ export function PlanView(props: Props) {
       canvas.current!.setPointerCapture(e.pointerId);
       return;
     }
+    const centre = centreAt(px, py);
+    if (centre) {
+      drag.current = {
+        kind: 'move',
+        id: centre.id,
+        px,
+        py,
+        wx0: x,
+        wy0: y,
+        cx: centre.center[0],
+        cy: centre.center[1],
+        moved: false,
+      };
+      canvas.current!.setPointerCapture(e.pointerId);
+      return;
+    }
     canvas.current!.setPointerCapture(e.pointerId);
     const hit = hitTest(scene, view, size.w, size.h, px, py);
     if (hit?.kind === 'aim') {
@@ -244,6 +297,7 @@ export function PlanView(props: Props) {
     if (!d) {
       setCursor({ x, y, lux: props.probe(x, y) });
       setHover(!!hitTest(scene, view, size.w, size.h, px, py) || (!drawing && planeAt(x, y) !== undefined));
+      setHandle(cornerAt(px, py) ? 'corner' : centreAt(px, py) ? 'centre' : null);
       return;
     }
     if (d.kind === 'plane') {
@@ -266,6 +320,14 @@ export function PlanView(props: Props) {
       const cy = d.fy + (d.ax[1] * du + d.ay[1] * dv) / 2;
       const round = (v: number) => Math.round(v * 100) / 100;
       props.onResizePlane(d.id, { x: round(cx), y: round(cy), width: round(Math.abs(du)), height: round(Math.abs(dv)) });
+      setCursor({ x, y, lux: NaN });
+      return;
+    }
+    if (d.kind === 'move') {
+      if (!d.moved && Math.hypot(px - d.px, py - d.py) < 3) return;
+      if (!d.moved) props.onDragStart('plane');
+      d.moved = true;
+      props.onMovePlane(d.id, snap(d.cx + (x - d.wx0), e.shiftKey), snap(d.cy + (y - d.wy0), e.shiftKey));
       setCursor({ x, y, lux: NaN });
       return;
     }
@@ -293,9 +355,14 @@ export function PlanView(props: Props) {
     const dy = e.code === 'ArrowUp' ? -1 : e.code === 'ArrowDown' ? 1 : 0;
     if (!dx && !dy) return;
     const mast = scene.masts.find((m) => m.id === scene.selectedMast);
-    if (!mast) return;
+    const plane = scene.planes?.find((p) => p.selected)?.grid;
+    if (!mast && !plane) return;
     e.preventDefault();
     const step = e.shiftKey ? 0.1 : 0.5;
+    if (!mast) {
+      props.onNudgePlane(plane!.id, dx * step, dy * step);
+      return;
+    }
     const lum = mast.lums.find((l) => l.id === scene.selectedLum);
     if (lum) props.onNudge('aim', lum.id, dx * step, dy * step);
     else props.onNudge('mast', mast.id, dx * step, dy * step);
@@ -314,16 +381,32 @@ export function PlanView(props: Props) {
     if (d?.kind === 'pan' && !d.moved) {
       if (d.plane) props.onSelectPlane(d.plane);
       else props.onSelect();
+    } else if (d?.kind === 'move') {
+      if (d.moved) props.onDragEnd();
+      else props.onSelectPlane(d.id);
     } else if (d?.kind === 'mast' || d?.kind === 'aim' || d?.kind === 'corner') {
       if (d.moved) props.onDragEnd();
     }
   };
 
   return (
-    <div className="plan" ref={box} tabIndex={0} onKeyDown={onKey} aria-label="План: стрелки двигают выбранную мачту или прицел">
+    <div className="plan" ref={box} tabIndex={0} onKeyDown={onKey} aria-label="План: стрелки двигают выбранную мачту, прицел или плоскость">
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor: placing || drawing ? 'crosshair' : hover ? 'grab' : 'default' }}
+        style={{
+          width: size.w,
+          height: size.h,
+          cursor:
+            placing || drawing
+              ? 'crosshair'
+              : handle === 'corner'
+                ? 'nwse-resize'
+                : handle === 'centre'
+                  ? 'move'
+                  : hover
+                    ? 'grab'
+                    : 'default',
+        }}
         onPointerDown={(e) => {
           box.current?.focus({ preventScroll: true });
           onDown(e);
@@ -352,6 +435,11 @@ export function PlanView(props: Props) {
       {drawing && <div className="hint">Потяните мышью по плану от угла к углу — это будет плоскость</div>}
       {!placing && !drawing && scene.selectedMast !== undefined && view && (
         <div className="hint keys">Стрелки — сдвинуть {scene.selectedLum !== undefined ? 'прицел' : 'мачту'} на 0,5 м · с Shift — на 0,1 м</div>
+      )}
+      {!placing && !drawing && scene.selectedMast === undefined && scene.planes?.some((p) => p.selected) && view && (
+        <div className="hint keys">
+          Углы — размер, ромб в центре — сдвинуть плоскость · стрелки — на 0,5 м, с Shift — на 0,1 м
+        </div>
       )}
     </div>
   );

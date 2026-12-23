@@ -81,16 +81,43 @@ test('a plane is drawn on the plan, sized by numbers, measured and removed', asy
   await expect(card.locator('button.plane-row').nth(1)).toContainText('лк');
   await expect.poll(() => digest(page)).not.toBe(before);
 
+  const num = async (label: string) => Number((await card.getByLabel(label).inputValue()).replace(',', '.'));
+
+  // A size from the list of sports: the court of volleyball is 18 × 9, the place and turn stay.
+  await card.getByLabel('Типовой размер площадки').selectOption({ label: 'Волейбол, 18 × 9, м' });
+  await expect.poll(() => num('длина, м')).toBe(18);
+  expect(await num('ширина, м')).toBe(9);
+
+  // The diamond in the middle is the handle that moves the plane: the size stays as it was.
+  const at = await calibrate(page);
+  const wasX = await num('X центра, м');
+  const home = at(wasX, await num('Y центра, м'));
+  const keptWidth = await num('длина, м');
+  await page.mouse.move(home.x, home.y);
+  await page.mouse.down();
+  await page.mouse.move(home.x + 50, home.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => num('X центра, м')).not.toBe(wasX);
+  const movedTo = await num('X центра, м');
+  expect(await num('длина, м')).toBe(keptWidth);
+  const movedCentre = { x: movedTo, y: await num('Y центра, м') };
+
+  // Arrow keys move the plane by half a metre, and one undo takes that step back.
+  await page.locator('.plan').first().focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => num('X центра, м')).toBeCloseTo(movedCentre.x + 0.5, 1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => num('X центра, м')).toBeCloseTo(movedCentre.x, 1);
+
   // The corner of the selected plane is a handle: drag it and the size follows the mouse. The
   // sheet may have been re-centred by the panel, so the canvas is measured again before the grab.
-  const num = async (label: string) => Number((await card.getByLabel(label).inputValue()).replace(',', '.'));
-  const at = await calibrate(page);
+  const frame = await calibrate(page);
   const x0 = await num('X центра, м');
   const y0 = await num('Y центра, м');
   const width = await num('длина, м');
   const height = await num('ширина, м');
   // The bottom right corner of an unturned plane, in world metres and then on the sheet.
-  const corner = at(x0 + width / 2, y0 - height / 2);
+  const corner = frame(x0 + width / 2, y0 - height / 2);
   const wasHeight = height;
   await page.mouse.move(corner.x, corner.y);
   await page.mouse.down();

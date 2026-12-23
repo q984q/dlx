@@ -15,6 +15,7 @@ import {
   planeGrid,
   planeName,
   planeOf,
+  movePlane,
   removePlane,
   sampleSize,
   updatePlane,
@@ -96,6 +97,22 @@ describe('calculation planes', () => {
     // Sizes beyond what a plane may be are clamped, not accepted.
     expect(updatePlane(turned, grid.id, { width: 9999 }).grids.find((g) => g.id === grid.id)!.width).toBe(MAX_PLANE);
     expect(updatePlane(turned, grid.id, { width: 0.01 }).grids.find((g) => g.id === grid.id)!.width).toBe(0.5);
+  });
+
+  it('moves a plane with its centre, keeping the size and the turn', () => {
+    const project = lit();
+    const { project: two, grid } = addPlane(project, { x: 2, y: 3, width: 12, height: 6, angle: Math.PI / 5 });
+    const moved = movePlane(two, grid.id, -8, 5).grids.find((g) => g.id === grid.id)!;
+    expect(moved.center[0]).toBe(-8);
+    expect(moved.center[1]).toBe(5);
+    expect(moved.width).toBe(12);
+    expect(moved.height).toBe(6);
+    expect(planeAngle(moved)).toBeCloseTo(Math.PI / 5, 6);
+    // The same handles the size: a court from the list of sports is a patch of two numbers alone.
+    const court = updatePlane(two, grid.id, { width: 18, height: 9 }).grids.find((g) => g.id === grid.id)!;
+    expect(court.center).toEqual(grid.center);
+    expect(planeAngle(court)).toBeCloseTo(Math.PI / 5, 6);
+    expect(court.nx).toBe(sampleSize(18, 9)[0]);
   });
 
   it('turns the axes without changing their length', () => {

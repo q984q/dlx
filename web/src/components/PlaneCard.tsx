@@ -3,6 +3,7 @@ import { Copy, MousePointerClick, Trash2 } from 'lucide-react';
 import type { Project } from '../model';
 import type { Stats } from '../calc/illuminance';
 import { formatLux, short } from '../render/colormap';
+import { SPORTS, sportById } from '../calc/sports';
 import { duplicatePlane, planeAngle, planeOf, removePlane, updatePlane } from '../project/planes';
 import { NumberField } from './NumberField';
 
@@ -74,6 +75,25 @@ export default function PlaneCard({ project, selected, onSelect, apply, results,
       {current && (
         <>
           <h4 className="sub">Размеры и место</h4>
+          <label className="plane-size">
+            <span className="muted small">размер из списка</span>
+            <select
+              value=""
+              aria-label="Типовой размер площадки"
+              onChange={(e) => {
+                // A court from the rules of the sport: the size only, the place and the turn stay.
+                const sport = sportById(e.target.value);
+                if (sport) apply((p) => updatePlane(p, current.id, { width: sport.length, height: sport.width }));
+              }}
+            >
+              <option value="">— выберите —</option>
+              {SPORTS.map((sport) => (
+                <option key={sport.id} value={sport.id}>
+                  {sport.name}, м
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="row wrap small-row">
             <NumberField label="длина, м" value={current.width} min={0.5} max={500} step={0.5} onCommit={(v) => apply((p) => updatePlane(p, current.id, { width: v }))} />
             <NumberField label="ширина, м" value={current.height} min={0.5} max={500} step={0.5} onCommit={(v) => apply((p) => updatePlane(p, current.id, { height: v }))} />

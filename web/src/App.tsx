@@ -16,7 +16,7 @@ import { TemplateCard } from './components/TemplateCard';
 import { buildTemplate, type SiteTemplate } from './design/templates';
 import { saveModel } from './render3d/modelStore';
 import { addDecor } from './project/decor';
-import { addPlaneFromCorners, updatePlane } from './project/planes';
+import { addPlaneFromCorners, movePlane, planeOf, updatePlane } from './project/planes';
 import { PlanView } from './components/PlanView';
 import GroupCard from './components/GroupCard';
 import PlaneCard from './components/PlaneCard';
@@ -959,6 +959,13 @@ export function App() {
                     setNotice(`Плоскость «${made.grid.name}»: ${short(made.grid.width)} × ${short(made.grid.height)} м. Размеры можно поправить в карточке «Плоскости».`);
                   }}
                   onResizePlane={(id, shape) => amend((p) => updatePlane(p, id, shape))}
+                  onMovePlane={(id, x, y) => amend((p) => movePlane(p, id, x, y))}
+                  onNudgePlane={(id, dx, dy) =>
+                    apply((p) => {
+                      const plane = planeOf(p, id);
+                      return plane ? movePlane(p, id, plane.center[0] + dx, plane.center[1] + dy) : p;
+                    })
+                  }
                   onSelectPlane={(id) => setGridId(id)}
                   onPlace={place}
                   onSelect={(mast, lum) => setSelection({ mast, lum })}
