@@ -1,11 +1,11 @@
 import { Box, ChevronRight, Clock, FilePlus2, FileText, FolderOpen, Play, ShieldCheck, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { NewObjectDialog, type ObjectKind } from './NewObjectDialog';
+import type { SitePlan } from '../project/construct';
 import { stats } from '../calc/illuminance';
 import { planeValues } from '../calc/planes';
 import { niceScale } from '../render/colormap';
 import { demoProject } from '../project/demo';
-import type { Room } from '../model';
 import type { SavedProject } from '../project/library';
 import { buildTitle, VERSION } from '../version';
 import { Logo } from './Logo';
@@ -19,8 +19,8 @@ interface Props {
   examples: string[];
   onDesign: () => void;
   onOpen: () => void;
-  onNew: (sportId: string) => void;
-  onRoom: (room?: Room) => void;
+  /** Готовый объект конструктора: площадка с мачтами или помещение с рядами светильников. */
+  onCreate: (plan: SitePlan) => void;
   /** A ready-made stadium, so that the first visit has something to look at. */
   onDemo: () => void;
   onExample: (name: string) => void;
@@ -30,7 +30,7 @@ interface Props {
 
 const size = (bytes: number) => (bytes > 1024 * 1024 ? `${Math.round(bytes / 1024 / 102.4) / 10} МБ` : `${Math.max(1, Math.round(bytes / 1024))} КБ`);
 
-export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, onDemo, onExample, onOpenSaved, onForget }: Props) {
+export function Welcome({ library, examples, onDesign, onOpen, onCreate, onDemo, onExample, onOpenSaved, onForget }: Props) {
   const demo = useMemo(demoProject, []);
   // The colour bar of the example ends where its own calculation ends, not on a made-up scale.
   const demoStats = useMemo(() => {
@@ -141,13 +141,9 @@ export function Welcome({ library, examples, onDesign, onOpen, onNew, onRoom, on
         <NewObjectDialog
           mode={dialog}
           onClose={() => setDialog(null)}
-          onCreatePitch={(id) => {
+          onCreate={(plan) => {
             setDialog(null);
-            onNew(id);
-          }}
-          onCreateRoom={(room) => {
-            setDialog(null);
-            onRoom(room);
+            onCreate(plan);
           }}
         />
       )}

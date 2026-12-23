@@ -262,6 +262,12 @@ export interface Project {
   marking?: string;
   /** What the ground is made of (see render3d/surfaces): grass, tartan, ice, parquet, asphalt, concrete. */
   surface?: 'grass' | 'tartan' | 'ice' | 'parquet' | 'asphalt' | 'concrete';
+  /**
+   * Забор по периметру: высота и отступ от кромки поля, м. На расчёт не влияет — он стоит на земле
+   * и не заслоняет поле; нужен, чтобы объект выглядел так, как его построят, и чтобы заказчик видел
+   * ограждение на плане и в 3D.
+   */
+  fence?: { height: number; distance: number };
   /** Ready-made 3D models standing on the site: decoration, not a part of the calculation. */
   decor?: Decor[];
   /** Groups of luminaires: their names, in the order the panel lists them. */

@@ -73,6 +73,7 @@ function Thumb({ project, scaleMax }: { project: Project; scaleMax: number }) {
       raster: { grid, nx, ny, values },
       masts: mastsOf(project),
       stands: project.stands,
+      fence: project.fence,
       ground: groundHeight(project),
       scaleMax,
       show: { heat: true, isolines: false, values: false, aims: false },

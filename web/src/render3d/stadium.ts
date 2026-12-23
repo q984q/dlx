@@ -641,6 +641,7 @@ export class Stadium {
     // The calculation planes are drawn even when there is only one: a click inside a plane picks
     // it, and what can be picked has to be seen. The plane the numbers are about is the bright one.
     group.add(planeFrames(project.grids, view.grid?.id));
+    if (project.fence) group.add(fenceRing(field, project.fence, level, this.lights));
     if (project.stands?.length) {
       group.add(grandstands(field, project.stands, level, this.lights, (mesh, index) => pickable(mesh, { kind: 'stand', id: index })));
     }
@@ -1347,6 +1348,45 @@ function disposeChildren(group: THREE.Group, keep: THREE.Texture) {
     }
   });
   group.clear();
+}
+
+/**
+ * Забор по периметру: столбы через 3 м и полотно между ними, по земле за кромкой поля. В расчёт он
+ * не входит — тени от забора в сетке не считаются, — но объект выглядит так, как его построят.
+ */
+function fenceRing(field: Area, fence: { height: number; distance: number }, level: number, lights: LightSet): THREE.Group {
+  const frame = pitchFrame(field);
+  const group = new THREE.Group();
+  const post = lights.material({ color: '#8d98ab', emissive: '#283143' });
+  const cloth = lights.material({ color: '#6f7d92', emissive: '#151d2b', transparent: true, opacity: 0.5, side: THREE.DoubleSide });
+  const halfLength = frame.length / 2 + fence.distance;
+  const halfWidth = frame.width / 2 + fence.distance;
+  const corners: [number, number][] = [
+    [-halfLength, -halfWidth],
+    [halfLength, -halfWidth],
+    [halfLength, halfWidth],
+    [-halfLength, halfWidth],
+  ];
+  for (let k = 0; k < 4; k++) {
+    const [u0, v0] = corners[k];
+    const [u1, v1] = corners[(k + 1) % 4];
+    const [x0, y0] = frame.world(u0, v0);
+    const [x1, y1] = frame.world(u1, v1);
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    const posts = Math.max(2, Math.round(length / 3));
+    for (let i = 0; i <= posts; i++) {
+      const t = i / posts;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, fence.height, 6), post);
+      pole.position.set(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, level + fence.height / 2);
+      group.add(pole);
+    }
+    // Полотно стороны: одна панель высотой забора, в сцене Z-up плоскость уже стоит вертикально.
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(length, fence.height), cloth);
+    panel.position.set((x0 + x1) / 2, (y0 + y1) / 2, level + fence.height / 2);
+    panel.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+    group.add(panel);
+  }
+  return group;
 }
 
 /** Grandstands as stepped seating with a canopy: the same solids that cast the shadows. */

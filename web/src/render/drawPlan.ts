@@ -28,6 +28,8 @@ export interface PlanScene {
   planes?: { grid: Grid; selected: boolean }[];
   masts: Mast[];
   stands?: Stand[];
+  /** Забор по периметру: высота и отступ от кромки, м. Рисуется пунктиром, в расчёт не входит. */
+  fence?: { height: number; distance: number };
   /** Blocks that shade the pitch, as boxes on the ground. */
   buildings?: Building[];
   /** Ready-made 3D models standing on the site; a click picks them by their footprint. */
@@ -358,6 +360,24 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
         ? '#235237'
         : '#1d4a2c';
     ctx.fill();
+  }
+
+  // Забор: пунктирный прямоугольник за кромкой поля — видно, где проходит ограждение площадки.
+  if (scene.field && scene.fence) {
+    const a = scene.field;
+    const d = scene.fence.distance;
+    const ring: [number, number][] = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([i, j]) => inArea(a, (i * (a.width + 2 * d)) / 2, (j * (a.height + 2 * d)) / 2));
+    path(ring, true);
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = scene.paper ? '#8b93a3' : 'rgba(150, 170, 200, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   if (scene.buildings?.length) {

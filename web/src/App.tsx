@@ -38,6 +38,7 @@ import { groupsOf } from './project/groups';
 import { fieldOf } from './project/frame';
 import { demoProject } from './project/demo';
 import { DEFAULT_ROOM, roomProject } from './project/room';
+import { buildPitch, buildRoom, type PitchPlan, type RoomPlan, type SitePlan } from './project/construct';
 import { forgetProject, keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
 import { TYPICAL } from './design/library';
 import type { Pick3D } from './render3d/stadium';
@@ -623,6 +624,7 @@ export function App() {
       planes: project?.grids.map((g) => ({ grid: g, selected: g.id === grid?.id })),
       masts,
       stands: project?.stands,
+      fence: project?.fence,
       buildings: project?.buildings,
       decor: project?.decor,
       // The picked stand, block or model is outlined on the plan, as the mast is marked by a ring.
@@ -738,6 +740,23 @@ export function App() {
     setDisplay((d) => ({ ...d, scaleMax: null }));
     setNotice(`Плоскость «${draft.name}»: ${short(draft.shape.width)} × ${short(draft.shape.height)} м, ${made.grid.nx} × ${made.grid.ny} точек. Числа и разметку можно поправить в карточке «Плоскости».`);
   };
+
+  /** Конструктор прислал готовый план площадки: мачты, прожекторы и норма уже в проекте. */
+  const startPitchNow = (plan: PitchPlan) => {
+    load(buildPitch(plan));
+    focusPlan();
+  };
+
+  /** Конструктор прислал помещение: ряды светильников под потолком и норма. */
+  const startRoomPlanNow = (plan: RoomPlan) => {
+    load(buildRoom(plan));
+    focusPlan();
+  };
+
+  const startPlan = (plan: SitePlan) =>
+    guarded(plan.kind === 'pitch' ? 'Новая площадка' : 'Новое помещение', () =>
+      plan.kind === 'pitch' ? startPitchNow(plan.pitch) : startRoomPlanNow(plan.room),
+    );
 
   const startNewNow = (sportId = 'football') => {
     const sport = sportById(sportId) ?? SPORTS[0];
@@ -984,8 +1003,7 @@ export function App() {
           examples={examples}
           onDesign={() => setDesigner({})}
           onOpen={() => fileInput.current?.click()}
-          onNew={startNew}
-          onRoom={(room) => startRoom(room)}
+          onCreate={startPlan}
           onDemo={openDemo}
           onExample={openExample}
           library={library}
