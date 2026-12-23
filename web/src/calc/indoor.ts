@@ -7,6 +7,7 @@
  */
 import type { Area, Project, Room, Vec3 } from '../model';
 import { createEvaluator, stats, type Stats } from './illuminance';
+import { ceilingPatches, flatCeiling, meanHeight, roofIsFlat, roofOf } from './roof';
 
 export const DEFAULT_ROOM: Room = {
   length: 12,
@@ -20,7 +21,8 @@ export const DEFAULT_ROOM: Room = {
 
 /** i = A·B / (H·(A+B)) above the working plane — how much of the light lands on the walls. */
 export function roomIndex(room: Room): number {
-  const h = Math.max(0.5, room.height - room.plane);
+  // A pitched roof makes the room taller on average: the index follows the mean height.
+  const h = Math.max(0.5, meanHeight(room) - room.plane);
   return (room.length * room.width) / (h * (room.length + room.width));
 }
 
@@ -48,6 +50,8 @@ interface Surface {
   /** Reflectance. */
   rho: number;
   kind: 'floor' | 'ceiling' | 'walls';
+  /** Sampling of the surface, when a small piece needs fewer points than a whole wall. */
+  samples?: [number, number];
 }
 
 /** The six faces of the room, inward normals. */
@@ -75,13 +79,76 @@ export function roomSurfaces(room: Room): Surface[] {
     { area: rect(at(-l / 2, 0, h / 2), y, z, w, h), normal: [1, 0, 0], rho: wallRho, kind: 'walls' },
     { area: rect(at(l / 2, 0, h / 2), y, z, w, h), normal: [-1, 0, 0], rho: wallRho, kind: 'walls' },
   ];
-  const surfaces: Surface[] = [
+  // A pitched roof: the ceiling is a lattice of flat pieces, each with its own tilt.
+  const roof = roofOf(room);
+  const pitched = !roofIsFlat(roof);
+  const ceiling: Surface[] = room.open
+    ? []
+    : pitched
+      ? ceilingPatches(room).map((p) => ({
+          area: p.area,
+          normal: p.normal,
+          rho: room.ceiling,
+          kind: 'ceiling' as const,
+          samples: [3, 3] as [number, number],
+        }))
+      : [{ area: flatCeiling(room).area, normal: [0, 0, -1] as Vec3, rho: room.ceiling, kind: 'ceiling' as const }];
+
+  // The walls above the eaves: the gable triangles of a two-slope roof and the wedges of a shed.
+  const above: Surface[] = !pitched || room.open ? [] : gables(room, roof, wallRho, at, rect, x, y);
+  return [
     { area: rect(at(0, 0, 0), x, y, l, w), normal: [0, 0, 1], rho: room.floor, kind: 'floor' },
-    // A courtyard open to the sky has no lid: that light is simply gone.
-    ...(room.open ? [] : [{ area: rect(at(0, 0, h), x, y, l, w), normal: [0, 0, -1] as Vec3, rho: room.ceiling, kind: 'ceiling' as const }]),
+    ...ceiling,
     ...walls,
+    ...above,
   ];
-  return surfaces;
+}
+
+/**
+ * Wall surfaces above the eaves. A two-slope roof leaves two triangles at the gable ends; a shed
+ * roof leaves a wedge over the low wall and a triangle over each end. Each is written as a
+ * rectangle of the same area: the reflected light is an average figure, the shape itself is drawn
+ * in the 3D view.
+ */
+function gables(
+  room: Room,
+  roof: { kind: string; rise: number; ridge?: 'x' | 'y' },
+  wallRho: number,
+  at: (x: number, y: number, z: number) => Vec3,
+  rect: (center: Vec3, ax: Vec3, ay: Vec3, width: number, height: number) => Area,
+  x: Vec3,
+  y: Vec3,
+): Surface[] {
+  const rise = Math.max(0, roof.rise);
+  const l = room.length;
+  const w = room.width;
+  const alongX = (roof.ridge ?? 'x') === 'x';
+  const half = rise / 2;
+  const out: Surface[] = [];
+  const zc = room.height + rise / 2;
+  if (roof.kind === 'gable') {
+    // Two triangles of w·rise/2 each, at the ends the ridge points to.
+    if (alongX) {
+      out.push({ area: rect(at(-l / 2, 0, zc), y, [0, 0, 1], w, half), normal: [1, 0, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+      out.push({ area: rect(at(l / 2, 0, zc), y, [0, 0, 1], w, half), normal: [-1, 0, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+    } else {
+      out.push({ area: rect(at(0, -w / 2, zc), x, [0, 0, 1], l, half), normal: [0, 1, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+      out.push({ area: rect(at(0, w / 2, zc), x, [0, 0, 1], l, half), normal: [0, -1, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+    }
+  }
+  if (roof.kind === 'shed') {
+    // The high wall carries a band of the full rise, the two ends carry wedges of half of it.
+    if (alongX) {
+      out.push({ area: rect(at(0, -w / 2, zc), x, [0, 0, 1], l, rise), normal: [0, 1, 0], rho: wallRho, kind: 'walls', samples: [8, 3] });
+      out.push({ area: rect(at(-l / 2, 0, zc), y, [0, 0, 1], w, half), normal: [1, 0, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+      out.push({ area: rect(at(l / 2, 0, zc), y, [0, 0, 1], w, half), normal: [-1, 0, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+    } else {
+      out.push({ area: rect(at(-l / 2, 0, zc), y, [0, 0, 1], w, rise), normal: [1, 0, 0], rho: wallRho, kind: 'walls', samples: [8, 3] });
+      out.push({ area: rect(at(0, -w / 2, zc), x, [0, 0, 1], l, half), normal: [0, 1, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+      out.push({ area: rect(at(0, w / 2, zc), x, [0, 0, 1], l, half), normal: [0, -1, 0], rho: wallRho, kind: 'walls', samples: [6, 3] });
+    }
+  }
+  return out;
 }
 
 export interface RoomLight {
@@ -110,7 +177,7 @@ export function roomLight(project: Project, room: Room): RoomLight | null {
   const total = areas.reduce((s, a) => s + a, 0);
   const lit: number[] = [];
   for (const surface of surfaces) {
-    const [nx, ny] = surface.area.height > 0 && surface.area.width > 0 ? [12, 8] : [1, 1];
+    const [nx, ny] = surface.samples ?? (surface.area.height > 0 && surface.area.width > 0 ? [12, 8] : [1, 1]);
     const points = surfacePoints(surface.area, nx, ny);
     const evaluate = createEvaluator(points, surface.normal);
     const values = evaluate(project.lums, project.types, project.maintenance);

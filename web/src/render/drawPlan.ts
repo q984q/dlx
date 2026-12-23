@@ -1,5 +1,6 @@
 /** Draws the plan view; shared by the interactive view and the printed report. */
 import { standRect } from '../calc/occlusion';
+import { roofLabel } from '../calc/roof';
 import { aimPoint } from '../calc/orientation';
 import type { Area, Building, Grid, Room, Shell, Stand, Vec3 } from '../model';
 import { pitchFrame } from '../project/frame';
@@ -92,8 +93,13 @@ export function shadowCanvas(values: ArrayLike<number>, nx: number, ny: number):
   return canvas;
 }
 
-/** Walls, the dimension chain and the working plane of a room. */
-function drawRoom(ctx: CanvasRenderingContext2D, room: Room, paper: boolean) {
+/** Walls, the dimension chain, the roof lines and the working plane of a room. */
+function drawRoom(
+  ctx: CanvasRenderingContext2D,
+  room: Room,
+  paper: boolean,
+  screen: (x: number, y: number) => [number, number],
+) {
   const ink = paper ? '#3a4254' : 'rgba(220,232,255,0.85)';
   const faint = paper ? 'rgba(58,66,84,0.55)' : 'rgba(180,200,240,0.5)';
   const c = ctx.canvas;
@@ -112,6 +118,45 @@ function drawRoom(ctx: CanvasRenderingContext2D, room: Room, paper: boolean) {
   void c;
   text(`${room.length} × ${room.width} м`, c.width / 2, 18);
   text(`h ${room.height} м · РП ${room.plane} м`, c.width / 2, 38);
+
+  const roof = room.roof;
+  if (!roof || roof.kind === 'flat' || roof.rise < 0.02) return;
+  const [cx, cy] = room.center ?? [0, 0];
+  const hl = room.length / 2;
+  const hw = room.width / 2;
+  const alongX = (roof.ridge ?? 'x') === 'x';
+  const line = (a: [number, number], b: [number, number]) => {
+    const [x1, y1] = screen(a[0], a[1]);
+    const [x2, y2] = screen(b[0], b[1]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = paper ? 'rgba(58,66,84,0.8)' : 'rgba(186,210,255,0.65)';
+  ctx.lineWidth = 1.2;
+  if (roof.kind === 'shed') {
+    // The high wall of a one-slope roof, where the water runs off the other way.
+    if (alongX) line([cx - hl, cy - hw], [cx + hl, cy - hw]);
+    else line([cx - hl, cy - hw], [cx - hl, cy + hw]);
+  } else if (roof.kind === 'gable' || roof.kind === 'vault') {
+    if (alongX) line([cx - hl, cy], [cx + hl, cy]);
+    else line([cx, cy - hw], [cx, cy + hw]);
+  } else if (roof.kind === 'hip') {
+    // A hipped roof keeps a short ridge between the two ends, with hips from the corners.
+    const cut = Math.max(0, (alongX ? room.length - room.width : room.width - room.length) / 2);
+    const ridge: [[number, number], [number, number]] = alongX
+      ? [[cx - cut, cy], [cx + cut, cy]]
+      : [[cx, cy - cut], [cx, cy + cut]];
+    line(ridge[0], ridge[1]);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      line([cx + (sx * hl), cy + (sy * hw)], alongX ? [cx + (sx * cut), cy] : [cx, cy + (sy * cut)]);
+    }
+  }
+  ctx.restore();
+  text(roofLabel(room), c.width / 2, 58);
 }
 
 export const toScreen = (v: View, w: number, h: number, x: number, y: number): [number, number] => [
@@ -364,7 +409,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     drawMarkings(ctx, scene.field, screen);
   }
 
-  if (scene.room) drawRoom(ctx, scene.room, scene.paper === true);
+  if (scene.room) drawRoom(ctx, scene.room, scene.paper === true, screen);
 
   if (scene.underlay?.length) {
     ctx.beginPath();

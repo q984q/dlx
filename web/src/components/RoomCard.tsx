@@ -3,9 +3,10 @@ import { useMemo } from 'react';
 import { ROOM_STANDARDS, standardById } from '../calc/standards';
 import { TYPICAL } from '../design/library';
 import { roomIndex, roomLight } from '../calc/indoor';
+import { meanHeight, riseForAngle, roofAngle, ROOFS, roofHeightAt, roofIsFlat, roofLabel, roofOf } from '../calc/roof';
 import { ugrSurvey } from '../calc/ugr';
 import { fmt, formatLux } from '../render/colormap';
-import type { Project, Room } from '../model';
+import type { Project, RoofKind, Room } from '../model';
 import { placeLuminaires, usualPlacement } from '../project/room';
 import { More } from './More';
 import { NumberField } from './NumberField';
@@ -22,12 +23,19 @@ interface Props {
   apply: (fn: (p: Project) => Project) => void;
 }
 
+/** A starting rise for each roof, m: enough to be visible on a usual room. */
+function slopeStart(kind: RoofKind): number {
+  return kind === 'shed' ? 1.2 : kind === 'gable' ? 1.6 : kind === 'hip' ? 1.8 : 1.0;
+}
+
 /** Room dimensions, surfaces and the rows of luminaires hung from its ceiling. */
 export default function RoomCard({ project, standard, filled, need, apply }: Props) {
   const room = project.room;
   const light = useMemo(() => (room ? roomLight(project, room) : null), [project, room]);
   const ugr = useMemo(() => (room ? ugrSurvey(project, room) : null), [project, room]);
   const [place, setPlace] = useState<{ cols: number; rows: number; height: number } | null>(null);
+  /** Hang the luminaires under the slope instead of one flat height. */
+  const [follow, setFollow] = useState(true);
   const [pick, setPick] = useState('');
   const types = project.types;
   const own = project.types.filter((t) => project.lums.some((l) => l.typeId === t.id));
@@ -41,8 +49,14 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
   const rows = place?.rows ?? usual?.rows ?? 2;
   const height = place?.height ?? usual?.height ?? 2.8;
   const power = project.lums.reduce((s, l) => s + l.power, 0) / 1000;
+  const roof = room ? roofOf(room) : null;
+  const pitched = !!room && !roofIsFlat(roof!);
+  // Lamps left above a lowered roof would hang outside the room: say so instead of recalculating lies.
+  const aboveRoof = room
+    ? project.lums.filter((l) => l.pos[2] > roofHeightAt(room, l.pos[0], l.pos[1]) - 0.01).length
+    : 0;
 
-  if (!room) return null;
+  if (!room || !roof) return null;
 
   const setRoom = (patch: Partial<Room>) => apply((p) => ({ ...p, room: { ...p.room!, ...patch } }));
   const resize = (patch: Partial<Room>) =>
@@ -62,9 +76,10 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
       };
     });
 
+  const setRoof = (patch: Partial<typeof roof>) => setRoom({ roof: { ...roof, ...patch } });
   const spread = () => {
     if (!type) return;
-    apply((p) => placeLuminaires(p, p.room!, { cols, rows, height, type, tilt: 0 }));
+    apply((p) => placeLuminaires(p, p.room!, { cols, rows, height, type, tilt: 0, follow: follow && pitched }));
     // Keep what was just placed in the fields, so the next step starts from it.
     setPlace({ cols, rows, height });
     setPick(type.id);
@@ -81,6 +96,67 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
         <NumberField label="Высота" value={room.height} min={2} max={30} step={0.1} digits={1} onCommit={(v) => resize({ height: v })} />
         <NumberField label="РП, м" value={room.plane} min={0} max={2} step={0.1} digits={2} onCommit={(v) => resize({ plane: v })} />
       </div>
+      <h4 className="sub">Крыша</h4>
+      <div className="row">
+        <label className="field grow">
+          <span>Тип</span>
+          <select
+            value={roof.kind}
+            aria-label="Тип крыши"
+            onChange={(e) => {
+              const kind = e.target.value as RoofKind;
+              // A new roof starts with a sensible pitch, so the picture changes at once.
+              setRoof({ kind, rise: kind === 'flat' ? 0 : Math.max(0.6, roof.rise || Math.round(slopeStart(kind))) });
+            }}
+          >
+            {ROOFS.map((r) => (
+              <option key={r.id} value={r.id} title={r.hint}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {pitched && (
+          <NumberField label="Подъём, м" value={roof.rise} min={0.2} max={20} step={0.1} digits={1} onCommit={(v) => setRoof({ rise: v })} />
+        )}
+      </div>
+      {pitched && (
+        <>
+          <div className="row">
+            <NumberField
+              label="Уклон, °"
+              value={Math.round(roofAngle(room))}
+              min={1}
+              max={70}
+              step={1}
+              digits={0}
+              onCommit={(deg) => setRoof({ rise: Math.round(riseForAngle(room, deg) * 100) / 100 })}
+            />
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={(roof.ridge ?? 'x') === 'x'}
+                onChange={(e) => setRoof({ ridge: e.target.checked ? 'x' : 'y' })}
+              />
+              конёк вдоль длины
+            </label>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+            подвешивать светильники по скату
+          </label>
+          <p className="muted small">
+            {roofLabel(room)}. Средняя высота {fmt(meanHeight(room), 1)} м; отражённый свет считается
+            по скатам, форма пятен — нет.
+          </p>
+          {aboveRoof > 0 && (
+            <p className="advice">
+              {aboveRoof} св. выше новой крыши — нажмите «Расставить», чтобы повесить их заново.
+            </p>
+          )}
+        </>
+      )}
+
       <div className="grid-2">
         <NumberField label="ρ пот., %" value={room.ceiling * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ ceiling: v / 100 })} />
         <NumberField label="ρ стен, %" value={room.walls * 100} min={0} max={90} step={5} digits={0} onCommit={(v) => setRoom({ walls: v / 100 })} />
@@ -89,6 +165,12 @@ export default function RoomCard({ project, standard, filled, need, apply }: Pro
           <span>Индекс помещения</span>
           <b>{fmt(roomIndex(room), 2)}</b>
         </div>
+        {pitched && (
+          <div className="metric" title="Средняя высота потолка: по ней считаются индекс и объём">
+            <span>Средняя высота</span>
+            <b>{fmt(meanHeight(room), 1)} м</b>
+          </div>
+        )}
       </div>
       {!ROOM_STANDARDS.some((s) => s.id === standard) && (
         <p className="muted small">

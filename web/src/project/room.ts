@@ -1,6 +1,7 @@
 /** Rooms and luminaires hung from their ceilings. */
 import type { Area, Grid, LumType, Luminaire, Project, Room } from '../model';
 import { rotationFrom } from '../calc/orientation';
+import { roofHeightLocal, roofLabel } from '../calc/roof';
 import { DEFAULT_ROOM } from '../calc/indoor';
 import { gridSize } from './edit';
 
@@ -63,6 +64,8 @@ export interface Placement {
   /** 0 = straight down (the usual), larger tips the beam towards a wall. */
   tilt?: number;
   azimuth?: number;
+  /** Hang each luminaire under the ceiling of its own point, following the slope of the roof. */
+  follow?: boolean;
 }
 
 /**
@@ -73,7 +76,12 @@ export function placeLuminaires(project: Project, room: Room, place: Placement):
   const { cols, rows, height, type } = place;
   const cols_ = Math.max(1, Math.round(cols));
   const rows_ = Math.max(1, Math.round(rows));
-  const top = Math.max(0.5, Math.min(room.height, height));
+  // A pitched roof is higher in the middle: with «по скату» every lamp keeps 10 cm under it.
+  const topAt = (x: number, y: number) => {
+    const ceiling = roofHeightLocal(room, x, y);
+    if (place.follow) return Math.max(0.5, ceiling - 0.1);
+    return Math.max(0.5, Math.min(height, ceiling));
+  };
   const rot = rotationFrom({ azimuth: place.azimuth ?? 0, tilt: place.tilt ?? 0, spin: 0 });
   const nextId = project.lums.reduce((m, l) => Math.max(m, l.id), -1) + 1;
   const lums: Luminaire[] = [];
@@ -86,7 +94,7 @@ export function placeLuminaires(project: Project, room: Room, place: Placement):
         id,
         poleId: id,
         typeId: type.id,
-        pos: [x, y, top],
+        pos: [x, y, topAt(x, y)],
         rot,
         flux: type.flux,
         power: type.power,
@@ -114,5 +122,5 @@ export function usualPlacement(room: Room, type: LumType): Placement {
 }
 
 export const roomLabel = (room: Room) =>
-  `${room.length} × ${room.width} × ${room.height} м · РП ${room.plane} м`;
+  `${room.length} × ${room.width} × ${room.height} м${room.roof && room.roof.kind !== 'flat' ? ` · ${roofLabel(room)}` : ''} · РП ${room.plane} м`;
 export { DEFAULT_ROOM };

@@ -8,6 +8,7 @@ import { energyOf, kwhText, usualHours } from '../calc/energy';
 import type { GlareSurvey } from '../calc/glare';
 import { stats as statsOf, type Stats } from '../calc/illuminance';
 import { roomLight } from '../calc/indoor';
+import { meanHeight, roofIsFlat, roofLabel, roofOf } from '../calc/roof';
 import { aimPoint, orientationOf } from '../calc/orientation';
 import { EV_HEIGHT, mainGrid, planeNormal, planeValues, VERTICAL, verticalStats } from '../calc/planes';
 import { standardById, standardFor, type Standard } from '../calc/standards';
@@ -279,7 +280,7 @@ export default function Report({ project, results, standard, glare, unchanged, o
   );
 
   const shell = project.shell;
-  const shellLight = useMemo(() => (shell ? roomLight(project, { ...shell, plane: 0, kind: shell.name }) : null), [project, shell]);
+  const shellLight = useMemo(() => (shell ? roomLight(project, { ...shell, plane: 0, kind: shell.name, roof: undefined }) : null), [project, shell]);
 
   const gridOf = (id: string) => project.grids.find((g) => g.id === id)!;
   const main = results.find((r) => r.id === mainGrid(project)?.id) ?? results[0];
@@ -620,7 +621,11 @@ export default function Report({ project, results, standard, glare, unchanged, o
               ) : project.room ? (
                 <>
                   Помещение {project.room.length} × {project.room.width} × {project.room.height} м, рабочая плоскость{' '}
-                  {project.room.plane} м. Учтён и свет, отражённый от стен, потолка и пола: его средняя величина
+                  {project.room.plane} м.{' '}
+                  {roofIsFlat(roofOf(project.room))
+                    ? 'Потолок плоский.'
+                    : `Крыша — ${roofLabel(project.room)}, средняя высота ${fmt(meanHeight(project.room), 1)} м; скаты учтены в отражённом свете.`}{' '}
+                  Учтён и свет, отражённый от стен, потолка и пола: его средняя величина
                   распределена по всему помещению. Форма отражённых пятен и мебель не моделируются.
                   {ugr ? ` Ослеплённость UGR — ${fmt(ugr.max)} по CIE 117, худшее из положений наблюдателя (глаз 1,2 м, у стены лицом внутрь).` : ''}
                 </>

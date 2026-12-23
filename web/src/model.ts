@@ -107,6 +107,20 @@ export interface Building {
 }
 
 /** A room to light: a box with reflective surfaces and a working plane. */
+export type RoofKind = 'flat' | 'shed' | 'gable' | 'hip' | 'vault';
+
+/**
+ * The roof over a room. `height` of the room is the wall top (the eaves), and the roof rises above
+ * it by `rise` at the ridge.
+ */
+export interface Roof {
+  kind: RoofKind;
+  /** Ridge rise above the walls, m; 0 or a flat roof means a plain ceiling. */
+  rise: number;
+  /** Where the ridge runs: along the length of the room (x) or across it (y). */
+  ridge?: 'x' | 'y';
+}
+
 export interface Room {
   length: number;
   /** Along Y. */
@@ -126,6 +140,8 @@ export interface Room {
   open?: boolean;
   /** Share of the wall area taken by windows, 0…1; glass sends the light outside. */
   glazing?: number;
+  /** Pitch of the ceiling above the walls; without it the room is a plain box. */
+  roof?: Roof;
 }
 
 /** A closed enclosure found in the drawing: an air dome, a tent, a hall. */

@@ -17,7 +17,7 @@ interface Props {
  */
 export default function ShellCard({ project, apply }: Props) {
   const shell = project.shell;
-  const light = useMemo(() => (shell ? roomLight(project, { ...shell, plane: 0, kind: shell.name }) : null), [project, shell]);
+  const light = useMemo(() => (shell ? roomLight(project, { ...shell, plane: 0, kind: shell.name, roof: undefined }) : null), [project, shell]);
   // Only an enclosure read from the drawing; walls made by hand have their own card.
   if (!shell || shell.profile.length === 0) return null;
   const set = (patch: Partial<Shell>) => apply((p) => ({ ...p, shell: { ...p.shell!, ...patch } }));

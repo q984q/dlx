@@ -8,7 +8,8 @@ import { beamAngle } from '../calc/beam';
 import { createEvaluator, gridPoints } from '../calc/illuminance';
 import { alongTouchline, blockerFor, CANOPY_THICKNESS, sideSign, standDepth, standTop } from '../calc/occlusion';
 import { aimPoint } from '../calc/orientation';
-import type { Area, Building, Decor, Grid, Project, Shell, Stand } from '../model';
+import type { Area, Building, Decor, Grid, Project, Room, Shell, Stand } from '../model';
+import { roofHeightAt, roofHeightLocal, roofIsFlat, roofOf } from '../calc/roof';
 import { groundHeight, masts as mastsOf, type Mast } from '../project/edit';
 import { pitchFrame } from '../project/frame';
 import { short } from '../render/colormap';
@@ -16,6 +17,68 @@ import { shellTopAt } from '../dlx/acis';
 import { standCorners } from '../render/drawPlan';
 import { type Land, glowTexture, grainTexture, labelSprite, paintGround, paintRoom, rampTexture, random, runOff, skyTexture } from './textures';
 import { isSurface, type SurfaceKind, surfaceOf } from './surfaces';
+
+/**
+ * The ceiling as a surface: a grid whose vertices sit at the roof height. Every roof kind is the
+ * same height field, so the vault curves and the hip runs to a short ridge without special cases.
+ */
+function roofSurface(room: Room, level: number): THREE.BufferGeometry {
+  const nx = 32;
+  const ny = 24;
+  const geometry = new THREE.PlaneGeometry(room.length, room.width, nx, ny);
+  const position = geometry.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    position.setZ(i, level + roofHeightLocal(room, x, y));
+  }
+  position.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * The gable ends and shed wedges between the eaves and the roof: a strip along each wall from the
+ * wall top up to the roof. A flat or hipped roof leaves nothing here and no mesh is made.
+ */
+function roofGables(room: Room, level: number, material: THREE.Material): THREE.Group {
+  const group = new THREE.Group();
+  const n = 24;
+  const eaves = level + room.height;
+  const l = room.length;
+  const w = room.width;
+  const sides: ((t: number) => [number, number])[] = [
+    (t) => [-l / 2 + t * l, -w / 2],
+    (t) => [-l / 2 + t * l, w / 2],
+    (t) => [-l / 2, -w / 2 + t * w],
+    (t) => [l / 2, -w / 2 + t * w],
+  ];
+  for (const at of sides) {
+    const vertices: number[] = [];
+    const indices: number[] = [];
+    let above = false;
+    for (let i = 0; i <= n; i++) {
+      const [x, y] = at(i / n);
+      const top = level + roofHeightLocal(room, x, y);
+      if (top > eaves + 0.005) above = true;
+      vertices.push(x, y, eaves, x, y, Math.max(eaves, top));
+    }
+    if (!above) continue;
+    for (let i = 0; i < n; i++) {
+      const b0 = i * 2;
+      const t0 = b0 + 1;
+      const b1 = (i + 1) * 2;
+      const t1 = b1 + 1;
+      indices.push(b0, b1, t0, t0, b1, t1);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    group.add(new THREE.Mesh(geometry, material));
+  }
+  return group;
+}
 
 /** Where the walking person stands and looks. */
 export interface PersonView {
@@ -505,12 +568,15 @@ export class Stadium {
       floorSlab.name = 'room-floor';
       group.add(floorSlab);
     }
+    const pitched = !roofIsFlat(roofOf(room));
     const ceiling = new THREE.Mesh(
-      new THREE.PlaneGeometry(room.length, room.width),
+      pitched ? roofSurface(room, level) : new THREE.PlaneGeometry(room.length, room.width),
       new THREE.MeshLambertMaterial({ color: '#59657c', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
     );
-    ceiling.position.set(0, 0, level + room.height);
+    if (!pitched) ceiling.position.set(0, 0, level + room.height);
     group.add(ceiling);
+    // Above the eaves a pitched roof leaves triangles and wedges: the walls must reach it.
+    if (pitched) group.add(roofGables(room, level, wall));
 
     // The working plane: the floor is what the light falls on, this is what the norm checks.
     const plane = new THREE.LineSegments(
@@ -532,7 +598,7 @@ export class Stadium {
       group.add(box);
 
       // A pendant rod up to the ceiling: that is how a room luminaire is actually mounted.
-      const drop = level + room.height - position.z;
+      const drop = level + roofHeightAt(room, position.x, position.y) - position.z;
       if (drop > 0.06) {
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 6), steel);
         rod.rotation.x = Math.PI / 2;
