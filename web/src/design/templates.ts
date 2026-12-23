@@ -49,6 +49,8 @@ export interface SiteTemplate {
   /** A pitch under the sky, or a hall with a ceiling. */
   kind: 'pitch' | 'hall';
   sport: string;
+  /** The underlay of the plan and of the 3D ground: see render/markings. */
+  marking: string;
   /** Requirement from calc/standards. */
   standard: string;
   /** Lit area, m. */
@@ -80,6 +82,7 @@ const VINISH = (name: string) => `«${name}» by vinish.dev (https://vinish.dev/
 export const TEMPLATES: SiteTemplate[] = [
   {
     id: 'stadium-105',
+    marking: 'football',
     name: 'Стадион 105 × 68, мачты 45,8 м',
     kind: 'pitch',
     sport: 'football',
@@ -99,6 +102,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'football-club',
+    marking: 'football',
     name: 'Поле 105 × 68, клубные матчи',
     kind: 'pitch',
     sport: 'football',
@@ -117,6 +121,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'football-training',
+    marking: 'football',
     name: 'Тренировочное поле 100 × 64',
     kind: 'pitch',
     sport: 'football',
@@ -134,6 +139,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'athletics-400',
+    marking: 'athletics',
     name: 'Легкоатлетический стадион 400 м',
     kind: 'pitch',
     sport: 'universal',
@@ -152,6 +158,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'hockey-field',
+    marking: 'field-hockey',
     name: 'Хоккей на траве 91,4 × 55',
     kind: 'pitch',
     sport: 'hockey',
@@ -168,6 +175,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'rugby-100x70',
+    marking: 'rugby',
     name: 'Регби 100 × 70',
     kind: 'pitch',
     sport: 'rugby',
@@ -184,6 +192,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'futsal-40x20',
+    marking: 'futsal',
     name: 'Мини-футбол 40 × 20',
     kind: 'pitch',
     sport: 'futsal',
@@ -200,6 +209,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'tennis-23x11',
+    marking: 'tennis',
     name: 'Теннис 23,77 × 10,97',
     kind: 'pitch',
     sport: 'tennis',
@@ -217,6 +227,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'basketball-28x15',
+    marking: 'basketball',
     name: 'Баскетбольный зал 28 × 15',
     kind: 'hall',
     sport: 'basketball',
@@ -232,6 +243,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'volleyball-18x9',
+    marking: 'volleyball',
     name: 'Волейбольный зал 18 × 9',
     kind: 'hall',
     sport: 'volleyball',
@@ -247,6 +259,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'handball-hall',
+    marking: 'handball',
     name: 'Гандбольный зал 40 × 20',
     kind: 'hall',
     sport: 'handball',
@@ -262,6 +275,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'ice-rink',
+    marking: 'ice-hockey',
     name: 'Хоккейная площадка 60 × 30',
     kind: 'hall',
     sport: 'hockey',
@@ -279,6 +293,7 @@ export const TEMPLATES: SiteTemplate[] = [
   },
   {
     id: 'indoor-arena',
+    marking: 'handball',
     name: 'Крытая арена 112 × 97',
     kind: 'hall',
     sport: 'handball',
@@ -471,14 +486,14 @@ export function buildTemplate(t: SiteTemplate, types: LumType[] = TYPICAL, optio
     const fittedHall = templateHallLamps(t, types);
     let project = roomProject(room, types, t.name);
     project = placeLuminaires(project, room, { cols: fittedHall.cols, rows: fittedHall.rows, height: fittedHall.height, type: fittedHall.lamp, tilt: 0 });
-    return { ...project, sport: t.sport, standard: t.standard, surface: t.surface, name: t.name, room };
+    return { ...project, sport: t.sport, marking: t.marking, standard: t.standard, surface: t.surface, name: t.name, room };
   }
   void std;
   const lamps = templateLamps(t, types, options.behindStands);
   const project = t.masts
     ? assemble(t, types, lamps.lamp, Math.max(1, lamps.perMast), options.behindStands)
     : newProject(t.length, t.width, types);
-  return { ...project, name: t.name, sport: t.sport, standard: t.standard, surface: t.surface };
+  return { ...project, name: t.name, sport: t.sport, marking: t.marking, standard: t.standard, surface: t.surface };
 }
 
 /**

@@ -43,7 +43,7 @@ export const runOff = (length: number) => (length >= 60 ? 5 : 2);
  * The ground seen from above: the surface of this object (grass, tartan, ice, parquet, asphalt) with
  * its own lines, and — for grass — mowing stripes aimed along the pitch, which a tiled image cannot do.
  */
-export function paintGround(field: Area, land: Land, surface: SurfaceKind = 'grass', sport?: string): THREE.CanvasTexture {
+export function paintGround(field: Area, land: Land, surface: SurfaceKind = 'grass', marking?: string): THREE.CanvasTexture {
   const scale = 2048 / Math.max(land.width, land.height);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(land.width * scale);
@@ -85,7 +85,7 @@ export function paintGround(field: Area, land: Land, surface: SurfaceKind = 'gra
     ctx.fillRect(-length / 2 - margin, -width / 2 - margin, length + 2 * margin, width + 2 * margin);
     ctx.restore();
   }
-  paintSurfaceLines(ctx, surface, length, width, sport, pattern);
+  paintSurfaceLines(ctx, surface, length, width, marking, pattern);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -97,7 +97,7 @@ export function paintGround(field: Area, land: Land, surface: SurfaceKind = 'gra
  * The floor of a room. Without a surface it is a neutral floor with a metre grid; with one (a hall,
  * a rink) it is the real thing: parquet or ice, with the lines of the game.
  */
-export function paintRoom(field: Area, land: Land, surface?: SurfaceKind, sport?: string): THREE.CanvasTexture {
+export function paintRoom(field: Area, land: Land, surface?: SurfaceKind, marking?: string): THREE.CanvasTexture {
   const scale = Math.min(160, 2048 / Math.max(land.width, land.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(4, Math.round(land.width * scale));
@@ -123,7 +123,7 @@ export function paintRoom(field: Area, land: Land, surface?: SurfaceKind, sport?
       ctx.fillStyle = pattern;
       ctx.fillRect(-field.width / 2, -field.height / 2, field.width, field.height);
     }
-    paintSurfaceLines(ctx, surface, field.width, field.height, sport);
+    paintSurfaceLines(ctx, surface, field.width, field.height, marking);
     ctx.strokeStyle = 'rgba(226, 236, 252, 0.5)';
     ctx.lineWidth = 0.06;
     ctx.strokeRect(-field.width / 2, -field.height / 2, field.width, field.height);

@@ -224,6 +224,12 @@ export interface Project {
   shell?: Shell;
   /** Sport from calc/sports, for the name of the object and the usual sizes. */
   sport?: string;
+  /**
+   * The underlay of the plan and of the 3D ground (see render/markings): a football pitch, a
+   * basketball court, a rink and so on. Absent means the sport decides, and without a sport the
+   * underlay is a football pitch.
+   */
+  marking?: string;
   /** What the ground is made of (see render3d/surfaces): grass, tartan, ice, parquet, asphalt, concrete. */
   surface?: 'grass' | 'tartan' | 'ice' | 'parquet' | 'asphalt' | 'concrete';
   /** Ready-made 3D models standing on the site: decoration, not a part of the calculation. */

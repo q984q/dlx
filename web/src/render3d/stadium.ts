@@ -184,7 +184,7 @@ interface Glow {
 interface Ground {
   key: string;
   /** The surface the ground was painted with, so a texture that arrives late can repaint it. */
-  painting: { field: Area; land: Land; surface: SurfaceKind; sport?: string; room?: boolean };
+  painting: { field: Area; land: Land; surface: SurfaceKind; marking?: string; room?: boolean };
   land: Land;
   nx: number;
   ny: number;
@@ -281,7 +281,7 @@ export class Stadium {
     // Coarser for very many lamps, to keep the first calculation short.
     const cells = project.lums.length > 250 ? 150 : 200;
     const surface = isSurface(project.surface) ? project.surface : 'grass';
-    const key = JSON.stringify([land, field.center, field.width, field.height, level, cells, project.stands ?? [], !!project.room, surface, project.sport]);
+    const key = JSON.stringify([land, field.center, field.width, field.height, level, cells, project.stands ?? [], !!project.room, surface, project.marking ?? project.sport]);
 
     if (this.ground?.key !== key) {
       this.disposeGround();
@@ -303,7 +303,11 @@ export class Stadium {
 
         uniforms: {
           ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-          albedo: { value: project.room ? paintRoom(field, land, project.room && surface !== 'grass' ? surface : undefined, project.sport) : paintGround(field, land, surface, project.sport) },
+          albedo: {
+            value: project.room
+              ? paintRoom(field, land, project.room && surface !== 'grass' ? surface : undefined, project.marking ?? project.sport)
+              : paintGround(field, land, surface, project.marking ?? project.sport),
+          },
           light: { value: null },
           ramp: { value: this.ramp },
           grain: { value: this.grain },
@@ -327,7 +331,7 @@ export class Stadium {
       apron.name = 'apron';
       this.scene.add(apron);
       const evaluate = createEvaluator(gridPoints(area, nx, ny, level), [0, 0, 1], blockerFor(field, project.stands, project.buildings));
-      this.ground = { key, land, nx, ny, mesh, evaluate, painting: { field, land, surface, sport: project.sport, room: !!project.room } };
+      this.ground = { key, land, nx, ny, mesh, evaluate, painting: { field, land, surface, marking: project.marking ?? project.sport, room: !!project.room } };
       this.lit = undefined;
     }
 
@@ -868,10 +872,10 @@ export class Stadium {
   refreshSurfaces() {
     const ground = this.ground;
     if (!ground) return;
-    const { field, land, surface, sport, room } = ground.painting;
+    const { field, land, surface, marking, room } = ground.painting;
     const material = ground.mesh.material;
     const previous = material.uniforms.albedo.value as THREE.Texture | null;
-    material.uniforms.albedo.value = room ? paintRoom(field, land, surface, sport) : paintGround(field, land, surface, sport);
+    material.uniforms.albedo.value = room ? paintRoom(field, land, surface, marking) : paintGround(field, land, surface, marking);
     previous?.dispose();
     material.needsUpdate = true;
   }

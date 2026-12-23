@@ -36,6 +36,7 @@ import { keepProject, projectFromLibrary, readLibrary, type SavedProject } from 
 import { TYPICAL } from './design/library';
 import { projectFromLink, shareLink } from './project/share';
 import { fmt, niceScale, plural } from './render/colormap';
+import { markingOf } from './render/markings';
 import type { PlanScene } from './render/drawPlan';
 
 /** Where the editor keeps the project between reloads. */
@@ -452,6 +453,7 @@ export function App() {
       stands: project?.stands,
       buildings: project?.buildings,
       room: project?.room,
+      marking: project ? markingOf(project) : undefined,
       shell: project?.shell,
       underlay: project?.underlay,
       ground: project ? edit.groundHeight(project) : 0,
@@ -535,7 +537,7 @@ export function App() {
     // A pitch takes floodlights: when the open project was a room, its ceiling panels stay behind.
     const outdoor = project?.types.filter((t) => !t.id.startsWith('indoor-')) ?? [];
     const types = outdoor.length ? outdoor : TYPICAL.filter((t) => !t.id.startsWith('indoor-'));
-    load({ ...edit.newProject(sport.length, sport.width, types), name: sport.name, sport: sport.id });
+    load({ ...edit.newProject(sport.length, sport.width, types), name: sport.name, sport: sport.id, marking: sport.id });
     setTab('plan'); // an empty pitch is for placing masts
   };
 

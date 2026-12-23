@@ -10,6 +10,7 @@ import { groundHeight, masts as mastsOf, mastsBelowRoof } from '../project/edit'
 import { fieldOf, pitchFrame } from '../project/frame';
 import { DEFAULT_STAND_FORM, formFrom, mastsInStands, standsFrom } from '../project/stands';
 import { fmt, formatLux, plural, short } from '../render/colormap';
+import { MARKINGS, markingOf } from '../render/markings';
 import CourtCard from './CourtCard';
 import CustomNormFields from './CustomNormFields';
 import EmergencyCard from './EmergencyCard';
@@ -248,6 +249,16 @@ export function ProjectPanel(p: Props) {
 
       <section className="card">
         <h3>Отображение</h3>
+        <label className="field">
+          <span>Разметка объекта</span>
+          <select value={markingOf(project)} onChange={(e) => p.apply((now) => ({ ...now, marking: e.target.value }))}>
+            {MARKINGS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <NumberField label="Коэф. эксплуатации" value={project.maintenance} min={0.3} max={1} step={0.05} onCommit={p.onMaintenance} />
         <UpkeepCard project={project} onMaintenance={p.onMaintenance} />
         <NumberField

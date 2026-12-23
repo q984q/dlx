@@ -7,7 +7,7 @@ import { pitchFrame } from '../project/frame';
 import type { Mast } from '../project/edit';
 import { color, formatLux, heatCanvas, isoLevels, short } from './colormap';
 import { isoSegments } from './isolines';
-import { pitchMarkings } from './markings';
+import { markingsFor } from './markings';
 
 export interface View {
   /** World point at the canvas centre and pixels per metre. */
@@ -24,8 +24,10 @@ export interface PlanScene {
   stands?: Stand[];
   /** Blocks that shade the pitch, as boxes on the ground. */
   buildings?: Building[];
-  /** A room: the plan shows its walls and dimensions instead of the pitch markings. */
+  /** A room: the plan shows its walls and dimensions as well as the markings of its floor. */
   room?: Room;
+  /** The underlay of the floor: football, basketball, a rink — see render/markings. */
+  marking?: string;
   /** A tent or dome from the drawing: its footprint is drawn around the pitch. */
   shell?: Shell;
   /** Lines of an imported drawing, x1 y1 x2 y2 in world metres. */
@@ -270,8 +272,13 @@ function drawShell(
   ctx.fillText(text, left + 6, bottom - 9);
 }
 
-/** Strokes the pitch markings of `f` with the current styles. */
-export function drawMarkings(ctx: CanvasRenderingContext2D, f: Area, screen: (x: number, y: number) => [number, number]) {
+/** Strokes the markings of the object in `f` with the current styles. */
+export function drawMarkings(
+  ctx: CanvasRenderingContext2D,
+  f: Area,
+  screen: (x: number, y: number) => [number, number],
+  marking?: string,
+) {
   const long = f.width >= f.height;
   const at = (u: number, v: number) => screen(...(long ? inArea(f, u, v) : inArea(f, v, u)));
   const path = (points: [number, number][], close = false) => {
@@ -280,7 +287,8 @@ export function drawMarkings(ctx: CanvasRenderingContext2D, f: Area, screen: (x:
     if (close) ctx.closePath();
     ctx.stroke();
   };
-  for (const s of pitchMarkings(Math.max(f.width, f.height), Math.min(f.width, f.height))) {
+  for (const s of markingsFor(marking, Math.max(f.width, f.height), Math.min(f.width, f.height))) {
+    ctx.setLineDash(s.kind !== 'dot' && s.dash ? [6, 4] : []);
     if (s.kind === 'dot') {
       ctx.beginPath();
       ctx.arc(...at(s.x, s.y), 2, 0, 2 * Math.PI);
@@ -406,10 +414,15 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     ctx.restore();
   }
 
-  if (scene.field && !scene.room) {
-    ctx.strokeStyle = ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  if (scene.field) {
+    // The markings of the object, before the walls of a room so that the lines stay on the floor.
+    ctx.strokeStyle = ctx.fillStyle = scene.room
+      ? scene.paper
+        ? 'rgba(60,70,90,0.55)'
+        : 'rgba(255,255,255,0.5)'
+      : 'rgba(255,255,255,0.75)';
     ctx.lineWidth = 1.2;
-    drawMarkings(ctx, scene.field, screen);
+    drawMarkings(ctx, scene.field, screen, scene.marking);
   }
 
   if (scene.room) drawRoom(ctx, scene.room, scene.paper === true, screen);

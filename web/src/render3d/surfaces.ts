@@ -6,7 +6,7 @@
  * the background: the ground is painted with flat colours first, then repainted with the tile once it
  * arrives, which keeps the first frame instant and the code free of async loading.
  */
-import { pitchMarkings } from '../render/markings';
+import { markingsFor, type Shape } from '../render/markings';
 
 export type SurfaceKind = 'grass' | 'tartan' | 'ice' | 'parquet' | 'asphalt' | 'concrete';
 
@@ -240,30 +240,39 @@ function paintTennis(ctx: Ctx, length: number, width: number, line: string) {
   }
 }
 
-/** A hall: boundary, centre line and circle, and the keys of a basketball court when it fits. */
-function paintHall(ctx: Ctx, length: number, width: number, line: string, sport?: string) {
+/** Strokes the markings of an object on the metre axes of the texture, dashed where the rules ask. */
+function strokeShapes(ctx: Ctx, shapes: Shape[], width: number) {
+  ctx.lineWidth = width;
+  for (const shape of shapes) {
+    ctx.setLineDash(shape.kind !== 'dot' && shape.dash ? [0.55, 0.4] : []);
+    ctx.beginPath();
+    if (shape.kind === 'dot') {
+      ctx.arc(shape.x, shape.y, width * 1.1, 0, 2 * Math.PI);
+      ctx.fill();
+      continue;
+    }
+    if (shape.kind === 'arc') ctx.arc(shape.x, shape.y, shape.r, shape.from, shape.to);
+    else {
+      shape.points.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (shape.close) ctx.closePath();
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+/**
+ * A hall floor: parquet, the boundary of the lit area and the lines of the game the underlay names
+ * — basketball keys, handball's 6 m area, volleyball's attack lines, a rink's circles.
+ */
+function paintHall(ctx: Ctx, length: number, width: number, line: string, marking?: string) {
   ctx.strokeStyle = line;
+  ctx.fillStyle = line;
   ctx.lineWidth = 0.05;
   ctx.strokeRect(-length / 2, -width / 2, length, width);
-  ctx.beginPath();
-  ctx.moveTo(0, -width / 2);
-  ctx.lineTo(0, width / 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 0, Math.min(1.8, width / 4), 0, 2 * Math.PI);
-  ctx.stroke();
-  if (sport === 'basketball' && length > 24) {
-    const keyDepth = 5.8;
-    const keyWidth = 4.9;
-    for (const sign of [-1, 1]) {
-      const x = sign * (length / 2);
-      ctx.strokeRect(sign > 0 ? x - keyDepth : x, -keyWidth / 2, keyDepth, keyWidth);
-      // Three-point arc: 6.75 m from the basket, cut by the straight lines at the sides.
-      ctx.beginPath();
-      ctx.arc(x - sign * 1.575, 0, 6.75, sign > 0 ? Math.PI / 2 : -Math.PI / 2, sign > 0 ? (3 * Math.PI) / 2 : Math.PI / 2, false);
-      ctx.stroke();
-    }
-  }
+  const shapes = markingsFor(marking, length, width);
+  // The same boundary again from the underlay would be drawn twice; it is the lit area's own line.
+  strokeShapes(ctx, shapes.slice(1), 0.05);
 }
 
 /** Lines that belong to the surface, drawn in metres on the field's own axes. */
@@ -272,35 +281,21 @@ export function paintSurfaceLines(
   surface: SurfaceKind,
   length: number,
   width: number,
-  sport?: string,
+  marking?: string,
   pattern?: CanvasPattern | null,
 ) {
   const line = surfaceOf(surface).line;
   if (surface === 'grass') {
     ctx.strokeStyle = line;
     ctx.fillStyle = line;
-    ctx.lineWidth = length >= 60 ? 0.2 : 0.12;
-    for (const s of pitchMarkings(length, width)) {
-      ctx.beginPath();
-      if (s.kind === 'dot') {
-        ctx.arc(s.x, s.y, length >= 60 ? 0.22 : 0.12, 0, 2 * Math.PI);
-        ctx.fill();
-        continue;
-      }
-      if (s.kind === 'arc') ctx.arc(s.x, s.y, s.r, s.from, s.to);
-      else {
-        s.points.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        if (s.close) ctx.closePath();
-      }
-      ctx.stroke();
-    }
+    strokeShapes(ctx, markingsFor(marking, length, width), length >= 60 ? 0.2 : 0.12);
     return;
   }
   if (surface === 'tartan') {
-    if (sport === 'tennis' || length < 60) return paintTennis(ctx, length, width, line);
+    if (marking === 'tennis') return paintTennis(ctx, length, width, line);
     return paintTrack(ctx, length, width, line, pattern);
   }
   if (surface === 'ice') return paintRink(ctx, length, width, line);
-  if (surface === 'parquet') return paintHall(ctx, length, width, line, sport);
+  if (surface === 'parquet') return paintHall(ctx, length, width, line, marking);
   // Asphalt and concrete are left plain: the boundary of the lit area is drawn by the plan, not here.
 }
