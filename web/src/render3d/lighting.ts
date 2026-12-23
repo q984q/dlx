@@ -328,6 +328,35 @@ export const LIT_VERTEX = /* glsl */ `
   }
 `;
 
+/**
+ * The same light for a skinned mesh: a character has to follow its bones, so the vertex is put
+ * through the skeleton before it is lit. The renderer supplies the bone texture and the bind
+ * matrices for any skinned mesh, and the shader chunks do the rest.
+ */
+export const LIT_SKIN_VERTEX = /* glsl */ `
+  varying vec3 vWorldLit;
+  varying float vLight;
+  #include <common>
+  #include <skinning_pars_vertex>
+  #include <fog_pars_vertex>
+  ${LIGHT_UNIFORMS}
+  ${LIGHT_FUNCTIONS}
+  void main() {
+    vec3 transformed = position;
+    vec3 objectNormal = normal;
+    #include <skinbase_vertex>
+    #include <skinning_vertex>
+    #include <skinnormal_vertex>
+    vec4 world = modelMatrix * vec4(transformed, 1.0);
+    vWorldLit = world.xyz;
+    vec3 n = normalize(mat3(modelMatrix) * objectNormal);
+    vLight = lightAt(world.xyz, n);
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
 export const LIT_FRAGMENT = /* glsl */ `
   uniform vec3 uColour;
   uniform vec3 uEmissive;
@@ -349,13 +378,15 @@ export const LIT_FRAGMENT = /* glsl */ `
 `;
 
 export interface LitParams {
-  color: string;
+  color: THREE.ColorRepresentation;
   /** Night-sky fill of the surface, the colour it keeps where no lamp reaches it. */
-  emissive?: string;
+  emissive?: THREE.ColorRepresentation;
   opacity?: number;
   transparent?: boolean;
   side?: THREE.Side;
   depthWrite?: boolean;
+  /** A skinned mesh of a character: its vertices are moved by the bones before they are lit. */
+  skinned?: boolean;
 }
 
 /**
@@ -434,7 +465,7 @@ export class LightSet {
    */
   material(params: LitParams): THREE.ShaderMaterial {
     const material = new THREE.ShaderMaterial({
-      vertexShader: LIT_VERTEX,
+      vertexShader: params.skinned ? LIT_SKIN_VERTEX : LIT_VERTEX,
       fragmentShader: LIT_FRAGMENT,
       fog: true,
       side: params.side ?? THREE.FrontSide,

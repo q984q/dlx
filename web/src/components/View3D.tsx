@@ -33,6 +33,9 @@ interface Props {
 /** Parsed models by key: a grandstand is loaded once and then copied for every corner of the site. */
 const modelCache = new Map<string, THREE.Object3D>();
 
+/** The worker the person is made of, parsed once and shared by every view of the program. */
+let workerScene: THREE.Object3D | null = null;
+
 async function loadModel(key: string): Promise<THREE.Object3D | null> {
   const ready = modelCache.get(key);
   if (ready) return ready;
@@ -140,6 +143,15 @@ export default function View3D({
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     el.prepend(renderer.domElement);
     const stadium = new Stadium(exposure);
+    if (workerScene) stadium.setPersonModel(workerScene);
+    // A driver that cannot compile the character's shader leaves the figure of boxes in its place
+    // instead of a hole in the picture.
+    renderer.debug.onShaderError = () => {
+      queueMicrotask(() => {
+        stadium.dropWorker();
+        renderer.render(stadium.scene, camera);
+      });
+    };
     const camera = new THREE.PerspectiveCamera(40, el.clientWidth / Math.max(1, el.clientHeight), 1, 5000);
     camera.up.set(0, 0, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -265,6 +277,25 @@ export default function View3D({
       alive = false;
     };
   }, [project.decor]);
+
+  // The person is a ready-made worker shipped with the program (Quaternius, CC0): parsed from a
+  // local file, no network. Until it is ready a stand-in figure of boxes stands on the pitch.
+  useEffect(() => {
+    let alive = true;
+    void new GLTFLoader()
+      .loadAsync(new URL('models/quaternius-worker.glb', document.baseURI).href)
+      .then((gltf) => {
+        workerScene = gltf.scene;
+        if (!alive || !world.current) return;
+        world.current.stadium.setPersonModel(gltf.scene);
+        world.current.render();
+      })
+      // A missing or broken file is not a broken program: the stand-in figure keeps its place.
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   /** The pitch the person walks on, and the box they cannot leave. */
   const bounds = () => {
@@ -701,6 +732,7 @@ export default function View3D({
               <p className="walk-hint">
                 W A S D или стрелки на экране — идти, Shift — быстрее, мышь — смотреть, Q E — повернуться.
                 Раскладка клавиатуры любая. ГР считается по CIE 112 для того направления, куда вы смотрите.
+                Фигура — монтажник в каске и жилете (модель Quaternius, CC0).
               </p>
             </div>
           )}

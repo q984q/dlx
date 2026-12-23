@@ -18,6 +18,7 @@ import { standCorners } from '../render/drawPlan';
 import { type Land, glowTexture, grainTexture, labelSprite, paintGround, paintRoom, rampTexture, random, runOff, skyTexture } from './textures';
 import { LIGHT_FUNCTIONS, LIGHT_UNIFORMS, LightSet } from './lighting';
 import { isSurface, type SurfaceKind, surfaceOf } from './surfaces';
+import { buildWorker, type Worker } from './person';
 
 /**
  * The ceiling as a surface: a grid whose vertices sit at the roof height. Every roof kind is the
@@ -226,6 +227,12 @@ export class Stadium {
   /** Walls of an enclosed court, each with its own materials so the near one can be faded. */
   private faces: WallFace[] = [];
   private person?: THREE.Group;
+  /** The ready-made worker the person is made of, and the model it is copied from. */
+  private worker?: Worker;
+  private personSource?: THREE.Object3D;
+  /** Where the person stands and looks, so that the worker can take the place of the stand-in. */
+  private personView?: PersonView;
+  private personFirst = false;
   private shadow?: THREE.Group;
   private decor?: THREE.Group;
   /** Phase of the walk cycle and how wide the legs swing, so the figure does not slide. */
@@ -697,27 +704,59 @@ export class Stadium {
   }
 
   /**
-   * A person on the pitch: the eye height is 1.6 m, the figure is a simple stand-in built from
-   * boxes with a hi-vis vest, so that it reads at night from any distance.
+   * A ready-made worker for the person on the pitch — a real character with hard hat and vest
+   * instead of a figure of boxes. Until the model arrives a stand-in of boxes is used, and if it
+   * never arrives the stand-in stays: the person is a help, not the point of the picture.
+   */
+  setPersonModel(source: THREE.Object3D) {
+    this.personSource = source;
+    if (this.person) {
+      this.scene.remove(this.person);
+      this.person = undefined;
+      this.worker = undefined;
+    }
+    // The person may already be standing on the pitch: put the worker in the same place at once.
+    if (this.personView) this.setPerson(this.personView, this.personFirst);
+  }
+
+  /** Gives up the worker and stands the figure of boxes back on the pitch: the picture still holds. */
+  dropWorker() {
+    if (!this.worker) return;
+    this.personSource = undefined;
+    if (this.person) this.scene.remove(this.person);
+    this.person = undefined;
+    this.worker = undefined;
+    if (this.personView) this.setPerson(this.personView, this.personFirst);
+  }
+
+  /**
+   * A person on the pitch: the eye height is 1.6 m, the figure is a worker 1,75–1,86 m tall, so
+   * that it reads at night from any distance and shows what the lamps do to a person.
    */
   setPerson(viewer: PersonView | null, firstPerson = false) {
     if (!viewer) {
       if (this.person) this.person.visible = false;
       return;
     }
-    this.person ??= personFigure(this.lights);
+    this.personView = viewer;
+    this.personFirst = firstPerson;
+    this.person ??= this.makePerson();
     if (!this.person.parent) this.scene.add(this.person);
     this.person.visible = !firstPerson;
     this.person.position.set(viewer.x, viewer.y, viewer.ground ?? 0);
-    // The figure is modelled 1.75 m tall; a child is scaled down with the eye height.
-    this.person.scale.setScalar(viewer.height ? viewer.height / 1.75 : 1);
+    // The figure is modelled life-size; a child is scaled down with the eye height.
+    this.person.scale.setScalar(viewer.height ? viewer.height / (this.worker?.height ?? 1.75) : 1);
     // The figure is modelled facing +X; azimuth is measured from +X towards +Y.
     this.person.rotation.z = (viewer.azimuth * Math.PI) / 180;
     // Legs and arms swing with the distance covered, so walking looks like walking.
     const moved = Math.hypot(viewer.x - this.walkFrom.x, viewer.y - this.walkFrom.y);
     this.walkFrom = { x: viewer.x, y: viewer.y };
     this.walkPhase += moved * 4.4;
-    this.walkSwing = moved > 0.004 ? 0.45 : Math.max(0, this.walkSwing - 0.06);
+    this.walkSwing = moved > 0.004 ? 0.36 : Math.max(0, this.walkSwing - 0.06);
+    if (this.worker) {
+      this.worker.pose(this.walkPhase, this.walkSwing);
+      return;
+    }
     const limbs = this.person.userData.limbs as { legL: THREE.Object3D; legR: THREE.Object3D; armL: THREE.Object3D; armR: THREE.Object3D } | undefined;
     if (limbs) {
       const swing = Math.sin(this.walkPhase) * this.walkSwing;
@@ -726,6 +765,18 @@ export class Stadium {
       limbs.armL.rotation.y = -swing * 0.6;
       limbs.armR.rotation.y = swing * 0.6;
     }
+  }
+
+  /** The worker if its model is loaded, otherwise the stand-in figure of boxes. */
+  private makePerson(): THREE.Group {
+    if (!this.personSource) return personFigure(this.lights);
+    this.worker = buildWorker(this.personSource, (color) =>
+      // Night fill of the worker parts, so the vest and the face keep their colour in the dark.
+      this.lights.material({ color, emissive: color.clone().multiplyScalar(0.35), skinned: true }),
+    );
+    const group = this.worker.root;
+    group.add(footDisc());
+    return group;
   }
 
   /**
@@ -1441,11 +1492,15 @@ function personFigure(lights: LightSet): THREE.Group {
   cap.position.set(0, 0, 1.63);
   group.add(cap);
   part(0.1, 0.17, 0.015, 0.09, 0, 1.625, lights.material({ color: '#1b222c', emissive: '#090c11' }));
-  // A soft disc under the feet so the person does not float in the dark.
+  group.add(footDisc());
+  return group;
+}
+
+/** A soft disc under the feet so the person does not float in the dark. */
+function footDisc(): THREE.Mesh {
   const disc = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.26 }));
   disc.position.set(0, 0, 0.01);
-  group.add(disc);
-  return group;
+  return disc;
 }
 
 /** The imported drawing as thin lines just above the ground. */
