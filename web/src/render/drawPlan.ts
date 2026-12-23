@@ -20,6 +20,12 @@ export interface PlanScene {
   field?: Area;
   raster?: { grid: Grid; nx: number; ny: number; values: Float64Array };
   grid?: { grid: Grid; values: ArrayLike<number> };
+  /**
+   * Every calculation plane of the project: the one whose numbers are shown carries the heat and
+   * the table, the others are drawn as outlines with their names, so the plan says where the light
+   * is judged besides the selected surface.
+   */
+  planes?: { grid: Grid; selected: boolean }[];
   masts: Mast[];
   stands?: Stand[];
   /** Blocks that shade the pitch, as boxes on the ground. */
@@ -325,7 +331,18 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
 
   if (scene.field) {
     path(corners(scene.field), true);
-    ctx.fillStyle = scene.room ? (scene.paper ? '#f2f3f5' : '#161d2b') : '#1d4a2c';
+    // When the false colours cover only one plane, the rest of the lit area stays a readable
+    // surface rather than a black hole: the eye still needs the masts, the markings and the walls.
+    const partial = Boolean(scene.raster && scene.show.heat);
+    ctx.fillStyle = scene.room
+      ? scene.paper
+        ? '#f2f3f5'
+        : partial
+          ? '#232d40'
+          : '#161d2b'
+      : partial
+        ? '#235237'
+        : '#1d4a2c';
     ctx.fill();
   }
 
@@ -487,6 +504,29 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     }
   }
 
+  // The other planes first: their outlines and names, so a project with several surfaces reads at once.
+  if (scene.planes?.length) {
+    ctx.font = "600 10.5px 'Inter Variable', system-ui, sans-serif";
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    for (const { grid, selected } of scene.planes) {
+      if (selected) continue;
+      path(corners(grid), true);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = scene.paper ? 'rgba(40,80,140,0.55)' : 'rgba(150,195,255,0.6)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const [lx, ly] = screen(...inArea(grid, -grid.width / 2, grid.height / 2));
+      const name = `${grid.name} · ${short(grid.width)} × ${short(grid.height)} м`;
+      ctx.fillStyle = 'rgba(10,14,22,0.7)';
+      const tw = ctx.measureText(name).width + 8;
+      ctx.fillRect(lx + 3, ly - 15, tw, 14);
+      ctx.fillStyle = scene.paper ? 'rgba(30,60,110,0.9)' : 'rgba(196,222,255,0.95)';
+      ctx.fillText(name, lx + 7, ly - 3);
+    }
+  }
+
   if (scene.grid) {
     const { grid, values } = scene.grid;
     path(corners(grid), true);
@@ -495,6 +535,19 @@ export function drawPlan(ctx: CanvasRenderingContext2D, w: number, h: number, vi
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
+    // The selected plane is named in the corner, so two rectangles are never confused.
+    {
+      const [lx, ly] = screen(...inArea(grid, -grid.width / 2, grid.height / 2));
+      const name = `${grid.name} · ${short(grid.width)} × ${short(grid.height)} м`;
+      ctx.font = "600 10.5px 'Inter Variable', system-ui, sans-serif";
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      const tw = ctx.measureText(name).width + 8;
+      ctx.fillStyle = 'rgba(10,14,22,0.7)';
+      ctx.fillRect(lx + 3, ly - 15, tw, 14);
+      ctx.fillStyle = scene.paper ? 'rgba(30,60,110,0.9)' : 'rgba(214,232,255,0.95)';
+      ctx.fillText(name, lx + 7, ly - 3);
+    }
     if (scene.show.values) {
       const cell = Math.min(grid.width / grid.nx, grid.height / grid.ny) * view.scale;
       const labels = cell >= 22;

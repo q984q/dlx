@@ -571,6 +571,7 @@ export class Stadium {
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.28 })));
     }
     if (!project.room) group.add(goals(field, level));
+    if (project.grids.length > 1) group.add(planeFrames(project.grids, view.grid?.id));
     if (project.stands?.length) group.add(grandstands(field, project.stands, level, this.lights));
     if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
     const solid = project.buildings?.filter((b) => b.h > 0.01) ?? [];
@@ -684,6 +685,7 @@ export class Stadium {
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.3 })));
     }
     if (project.underlay?.length) group.add(drawingLines(project.underlay, level));
+    if (project.grids.length > 1) group.add(planeFrames(project.grids, view.grid?.id));
   }
 
   /**
@@ -1052,6 +1054,61 @@ function beam(from: THREE.Vector3, to: THREE.Vector3, halfAngle: number, colour:
   mesh.position.copy(from);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize());
   return mesh;
+}
+
+/**
+ * Outlines of the calculation planes the numbers are not shown on: a project can carry several,
+ * and the picture should say where they lie and how high they hang.
+ */
+function planeFrames(grids: Grid[], selected?: string): THREE.Group {
+  const group = new THREE.Group();
+  const points: number[] = [];
+  const accent: number[] = [];
+  for (const g of grids) {
+    const into = g.id === selected ? accent : points;
+    const at = (u: number, v: number) => [
+      g.center[0] + g.ax[0] * u + g.ay[0] * v,
+      g.center[1] + g.ax[1] * u + g.ay[1] * v,
+      g.center[2] + 0.06,
+    ];
+    const corners = [
+      at(-g.width / 2, -g.height / 2),
+      at(g.width / 2, -g.height / 2),
+      at(g.width / 2, g.height / 2),
+      at(-g.width / 2, g.height / 2),
+    ];
+    for (let k = 0; k < 4; k++) into.push(...corners[k], ...corners[(k + 1) % 4]);
+    // A short post down to the ground, so a plane 0,8 m up does not look like one on the grass.
+    const [x, y] = at(-g.width / 2, -g.height / 2);
+    into.push(x, y, g.center[2] + 0.06, x, y, g.center[2] - 0.02);
+  }
+  const line = (list: number[], colour: string, opacity: number) => {
+    if (!list.length) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity })));
+  };
+  // The plane the numbers are about is the bright one; the rest are there for context.
+  line(points, '#8fc0ff', 0.5);
+  line(accent, '#ffd166', 0.9);
+  // A faint sheet inside the frame: a bare outline disappears against a lit floor.
+  for (const g of grids) {
+    const selectedPlane = g.id === selected;
+    const sheet = new THREE.Mesh(
+      new THREE.PlaneGeometry(g.width, g.height),
+      new THREE.MeshBasicMaterial({
+        color: selectedPlane ? '#ffd166' : '#8fc0ff',
+        transparent: true,
+        opacity: selectedPlane ? 0.16 : 0.07,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    sheet.rotation.z = Math.atan2(g.ax[1], g.ax[0]);
+    sheet.position.set(g.center[0], g.center[1], g.center[2] + 0.07);
+    group.add(sheet);
+  }
+  return group;
 }
 
 /** Goals with nets and corner flags. */

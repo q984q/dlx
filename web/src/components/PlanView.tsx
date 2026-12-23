@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawPlan, fitView, hitTest, toScreen, toWorld, type PlanScene, type View } from '../render/drawPlan';
-import { coord, formatLux } from '../render/colormap';
+import { coord, formatLux, short } from '../render/colormap';
 
 interface Props {
   scene: PlanScene;
@@ -8,8 +8,14 @@ interface Props {
   fitKey: string;
   placing: boolean;
   onPlace: (x: number, y: number) => void;
+  /** True while the plan waits for a rectangle to be dragged for a new calculation plane. */
+  drawing: boolean;
+  onDrawPlane: (corners: { x0: number; y0: number; x1: number; y1: number }) => void;
+  /** A corner of the selected plane was dragged: its new centre and sides, in metres. */
+  onResizePlane: (id: string, shape: { x: number; y: number; width: number; height: number }) => void;
+  onSelectPlane: (id: string) => void;
   onSelect: (mast?: number, lum?: number) => void;
-  onDragStart: (kind: 'aim' | 'mast') => void;
+  onDragStart: (kind: 'aim' | 'mast' | 'plane') => void;
   onDragEnd: () => void;
   onDragAim: (lum: number, x: number, y: number) => void;
   onDragMast: (mast: number, x: number, y: number) => void;
@@ -20,12 +26,25 @@ interface Props {
 }
 
 type Drag =
-  | { kind: 'pan'; px: number; py: number; view: View; moved: boolean }
+  | { kind: 'pan'; px: number; py: number; view: View; moved: boolean; plane?: string }
+  | { kind: 'plane'; x0: number; y0: number; x1: number; y1: number }
+  | {
+      kind: 'corner';
+      id: string;
+      /** The corner that stays put: the opposite one, in world metres. */
+      fx: number;
+      fy: number;
+      ax: [number, number, number];
+      ay: [number, number, number];
+      px: number;
+      py: number;
+      moved: boolean;
+    }
   | { kind: 'aim'; lum: number; px: number; py: number; moved: boolean }
   | { kind: 'mast'; mast: number; px: number; py: number; dx: number; dy: number; moved: boolean };
 
 export function PlanView(props: Props) {
-  const { scene, fitKey, placing } = props;
+  const { scene, fitKey, placing, drawing } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -34,6 +53,8 @@ export function PlanView(props: Props) {
   const [hover, setHover] = useState(false);
   const drag = useRef<Drag | null>(null);
   const fitted = useRef('');
+  /** The rectangle being dragged for a new plane, drawn on top of the plan. */
+  const [draft, setDraft] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -61,7 +82,43 @@ export function PlanView(props: Props) {
     const ctx = el.getContext('2d')!;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawPlan(ctx, size.w, size.h, view, scene);
-  }, [scene, view, size]);
+    if (draft) {
+      // The rectangle under the mouse, with its size, so the plane is measured before it exists.
+      const [ax, ay] = toScreen(view, size.w, size.h, Math.min(draft.x0, draft.x1), Math.max(draft.y0, draft.y1));
+      const [bx, by] = toScreen(view, size.w, size.h, Math.max(draft.x0, draft.x1), Math.min(draft.y0, draft.y1));
+      const w = bx - ax;
+      const h = by - ay;
+      ctx.fillStyle = 'rgba(255,201,77,0.16)';
+      ctx.fillRect(ax, ay, w, h);
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(255,209,102,0.95)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(ax, ay, w, h);
+      ctx.setLineDash([]);
+      const text = `${short(Math.abs(draft.x1 - draft.x0))} × ${short(Math.abs(draft.y1 - draft.y0))} м`;
+      ctx.font = "600 12px 'Inter Variable', system-ui, sans-serif";
+      const tw = ctx.measureText(text).width + 12;
+      const tx = Math.min(Math.max(ax + w / 2 - tw / 2, 4), size.w - tw - 4);
+      const ty = Math.max(ay - 22, 4);
+      ctx.fillStyle = 'rgba(10,14,22,0.85)';
+      ctx.fillRect(tx, ty, tw, 18);
+      ctx.fillStyle = '#ffe6a8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, tx + tw / 2, ty + 9);
+    }
+    // Handles on the selected plane: its size is set by numbers, but the corners are worth dragging.
+    const chosen = scene.planes?.find((p) => p.selected);
+    if (chosen && view && !draft) {
+      for (const [wx, wy] of cornersOf(chosen.grid)) {
+        const [sx, sy] = toScreen(view, size.w, size.h, wx, wy);
+        ctx.fillStyle = 'rgba(10,14,22,0.9)';
+        ctx.fillRect(sx - 5, sy - 5, 10, 10);
+        ctx.fillStyle = '#ffd166';
+        ctx.fillRect(sx - 3, sy - 3, 6, 6);
+      }
+    }
+  }, [scene, view, size, draft]);
 
   const zoom = (factor: number, px = size.w / 2, py = size.h / 2) => {
     setView((v) => {
@@ -84,11 +141,51 @@ export function PlanView(props: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   });
 
+  /** Corners of a plane in world metres, in the order of its own axes. */
+  const cornersOf = (g: { center: number[]; ax: number[]; ay: number[]; width: number; height: number }) =>
+    [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([su, sv]) => [
+      g.center[0] + (g.ax[0] * su * g.width) / 2 + (g.ay[0] * sv * g.height) / 2,
+      g.center[1] + (g.ax[1] * su * g.width) / 2 + (g.ay[1] * sv * g.height) / 2,
+    ]);
+
+  /** The corner of the selected plane under the pointer, if any: these are the handles to drag. */
+  const cornerAt = (px: number, py: number) => {
+    if (!view) return null;
+    const chosen = scene.planes?.find((p) => p.selected);
+    // A vertical plane from a .dlx has no rectangle on the plan to drag by its corners.
+    if (!chosen || Math.abs(chosen.grid.ax[2]) > 1e-6 || Math.abs(chosen.grid.ay[2]) > 1e-6) return null;
+    const corners = cornersOf(chosen.grid);
+    for (let k = 0; k < 4; k++) {
+      const [sx, sy] = toScreen(view, size.w, size.h, corners[k][0], corners[k][1]);
+      if (Math.hypot(sx - px, sy - py) <= 10) return { id: chosen.grid.id, grid: chosen.grid, corners, k };
+    }
+    return null;
+  };
+
   const local = (e: React.PointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
   const snap = (v: number, fine: boolean) => (fine ? Math.round(v * 10) / 10 : Math.round(v * 2) / 2);
+
+  /** The smallest plane under the cursor: overlapping planes are picked from the top one down. */
+  const planeAt = (x: number, y: number): string | undefined => {
+    const hit = scene.planes
+      ?.filter(({ grid }) => {
+        const dx = x - grid.center[0];
+        const dy = y - grid.center[1];
+        const u = dx * grid.ax[0] + dy * grid.ax[1];
+        const v = dx * grid.ay[0] + dy * grid.ay[1];
+        return Math.abs(u) <= grid.width / 2 && Math.abs(v) <= grid.height / 2;
+      })
+      .sort((a, b) => a.grid.width * a.grid.height - b.grid.width * b.grid.height);
+    return hit?.[0]?.grid.id;
+  };
 
   const onDown = (e: React.PointerEvent) => {
     if (!view) return;
@@ -96,6 +193,32 @@ export function PlanView(props: Props) {
     const [x, y] = toWorld(view, size.w, size.h, px, py);
     if (placing) {
       props.onPlace(snap(x, e.shiftKey), snap(y, e.shiftKey));
+      return;
+    }
+    if (drawing) {
+      // A rectangle from the first corner: the plane is made when the mouse is let go.
+      const corner = { x0: snap(x, e.shiftKey), y0: snap(y, e.shiftKey), x1: snap(x, e.shiftKey), y1: snap(y, e.shiftKey) };
+      setDraft(corner);
+      drag.current = { kind: 'plane', ...corner };
+      canvas.current!.setPointerCapture(e.pointerId);
+      return;
+    }
+    const corner = cornerAt(px, py);
+    if (corner) {
+      // The opposite corner stays put; the plane keeps its turn and only changes its sides.
+      const [fx, fy] = corner.corners[(corner.k + 2) % 4];
+      drag.current = {
+        kind: 'corner',
+        id: corner.id,
+        fx,
+        fy,
+        ax: corner.grid.ax as [number, number, number],
+        ay: corner.grid.ay as [number, number, number],
+        px,
+        py,
+        moved: false,
+      };
+      canvas.current!.setPointerCapture(e.pointerId);
       return;
     }
     canvas.current!.setPointerCapture(e.pointerId);
@@ -109,7 +232,7 @@ export function PlanView(props: Props) {
       const [mx, my] = toScreen(view, size.w, size.h, mast.x, mast.y);
       drag.current = { kind: 'mast', mast: hit.mast, px, py, dx: mx - px, dy: my - py, moved: false };
     } else {
-      drag.current = { kind: 'pan', px, py, view, moved: false };
+      drag.current = { kind: 'pan', px, py, view, moved: false, plane: planeAt(x, y) };
     }
   };
 
@@ -120,7 +243,30 @@ export function PlanView(props: Props) {
     const d = drag.current;
     if (!d) {
       setCursor({ x, y, lux: props.probe(x, y) });
-      setHover(!!hitTest(scene, view, size.w, size.h, px, py));
+      setHover(!!hitTest(scene, view, size.w, size.h, px, py) || (!drawing && planeAt(x, y) !== undefined));
+      return;
+    }
+    if (d.kind === 'plane') {
+      const next = { x0: d.x0, y0: d.y0, x1: snap(x, e.shiftKey), y1: snap(y, e.shiftKey) };
+      setDraft(next);
+      drag.current = { kind: 'plane', ...next };
+      setCursor({ x, y, lux: NaN });
+      return;
+    }
+    if (d.kind === 'corner') {
+      if (!d.moved && Math.hypot(px - d.px, py - d.py) < 3) return;
+      if (!d.moved) props.onDragStart('plane');
+      d.moved = true;
+      const wx = snap(x, e.shiftKey);
+      const wy = snap(y, e.shiftKey);
+      const side = (v: number, was: number) => (Math.abs(v) < 0.5 ? Math.sign(v || was) * 0.5 : v);
+      const du = side((wx - d.fx) * d.ax[0] + (wy - d.fy) * d.ax[1], 1);
+      const dv = side((wx - d.fx) * d.ay[0] + (wy - d.fy) * d.ay[1], 1);
+      const cx = d.fx + (d.ax[0] * du + d.ay[0] * dv) / 2;
+      const cy = d.fy + (d.ax[1] * du + d.ay[1] * dv) / 2;
+      const round = (v: number) => Math.round(v * 100) / 100;
+      props.onResizePlane(d.id, { x: round(cx), y: round(cy), width: round(Math.abs(du)), height: round(Math.abs(dv)) });
+      setCursor({ x, y, lux: NaN });
       return;
     }
     if (!d.moved && Math.hypot(px - d.px, py - d.py) < 4) return;
@@ -158,15 +304,26 @@ export function PlanView(props: Props) {
   const onUp = () => {
     const d = drag.current;
     drag.current = null;
-    if (d?.kind === 'pan' && !d.moved) props.onSelect();
-    else if (d?.kind !== 'pan' && d?.moved) props.onDragEnd();
+    if (d?.kind === 'plane') {
+      setDraft(null);
+      const width = Math.abs(d.x1 - d.x0);
+      const height = Math.abs(d.y1 - d.y0);
+      if (Math.min(width, height) >= 0.5) props.onDrawPlane({ x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
+      return;
+    }
+    if (d?.kind === 'pan' && !d.moved) {
+      if (d.plane) props.onSelectPlane(d.plane);
+      else props.onSelect();
+    } else if (d?.kind === 'mast' || d?.kind === 'aim' || d?.kind === 'corner') {
+      if (d.moved) props.onDragEnd();
+    }
   };
 
   return (
     <div className="plan" ref={box} tabIndex={0} onKeyDown={onKey} aria-label="План: стрелки двигают выбранную мачту или прицел">
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor: placing ? 'crosshair' : hover ? 'grab' : 'default' }}
+        style={{ width: size.w, height: size.h, cursor: placing || drawing ? 'crosshair' : hover ? 'grab' : 'default' }}
         onPointerDown={(e) => {
           box.current?.focus({ preventScroll: true });
           onDown(e);
@@ -192,7 +349,8 @@ export function PlanView(props: Props) {
         </div>
       )}
       {placing && <div className="hint">Щёлкните на плане, где поставить мачту</div>}
-      {!placing && (scene.selectedMast !== undefined) && view && (
+      {drawing && <div className="hint">Потяните мышью по плану от угла к углу — это будет плоскость</div>}
+      {!placing && !drawing && scene.selectedMast !== undefined && view && (
         <div className="hint keys">Стрелки — сдвинуть {scene.selectedLum !== undefined ? 'прицел' : 'мачту'} на 0,5 м · с Shift — на 0,1 м</div>
       )}
     </div>

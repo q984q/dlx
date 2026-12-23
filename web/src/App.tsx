@@ -1,4 +1,4 @@
-import { Box, ChevronLeft, ChevronRight, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, ChevronLeft, ChevronRight, CircleCheck, FileText, Home, Map as MapIcon, MapPin, Maximize2, Menu, Minus, MousePointer2, Plus, Redo2, Save, Square, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -16,8 +16,10 @@ import { TemplateCard } from './components/TemplateCard';
 import { buildTemplate, type SiteTemplate } from './design/templates';
 import { saveModel } from './render3d/modelStore';
 import { addDecor } from './project/decor';
+import { addPlaneFromCorners, updatePlane } from './project/planes';
 import { PlanView } from './components/PlanView';
 import GroupCard from './components/GroupCard';
+import PlaneCard from './components/PlaneCard';
 import { ProjectPanel, type Display } from './components/ProjectPanel';
 import { DocsPanel } from './components/DocsPanel';
 import { ToolsPanel } from './components/ToolsPanel';
@@ -35,7 +37,7 @@ import { DEFAULT_ROOM, roomProject } from './project/room';
 import { keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
 import { TYPICAL } from './design/library';
 import { projectFromLink, shareLink } from './project/share';
-import { fmt, niceScale, plural } from './render/colormap';
+import { fmt, niceScale, plural, short } from './render/colormap';
 import { markingOf } from './render/markings';
 import type { PlanScene } from './render/drawPlan';
 
@@ -111,7 +113,9 @@ export function App() {
   const [reflectance, setReflectance] = useState(0.2);
   const [glareState, setGlare] = useState<{ of: Project; reflectance: number; result: GlareSurvey | null } | null>(null);
   const [placing, setPlacing] = useState(false);
-  const [dragging, setDragging] = useState<'mast' | 'aim' | null>(null);
+  /** The plan is waiting for a rectangle: a new calculation plane is being drawn. */
+  const [drawingPlane, setDrawingPlane] = useState(false);
+  const [dragging, setDragging] = useState<'mast' | 'aim' | 'plane' | null>(null);
   const [designer, setDesigner] = useState<{ file?: File } | null>(null);
   const [notice, setNotice] = useState('');
   const [newMast, setNewMast] = useState({ z: 18, count: 6, typeId: '' });
@@ -388,7 +392,10 @@ export function App() {
         e.preventDefault();
         redo();
       }
-      if (e.key === 'Escape') setPlacing(false);
+      if (e.key === 'Escape') {
+        setPlacing(false);
+        setDrawingPlane(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -405,7 +412,8 @@ export function App() {
     [project, grid, indirect],
   );
   const fine = useMemo(
-    () => (project && grid ? raster(project, grid, dragging === 'mast', indirect) : undefined),
+    // While a mast or a plane is being dragged, the raster goes coarse: the fine one is drawn on release.
+    () => (project && grid ? raster(project, grid, dragging === 'mast' || dragging === 'plane', indirect) : undefined),
     [project, grid, dragging, indirect],
   );
   const results = useMemo(
@@ -449,6 +457,7 @@ export function App() {
       field: project?.field,
       raster: fine,
       grid: grid && values ? { grid, values } : undefined,
+      planes: project?.grids.map((g) => ({ grid: g, selected: g.id === grid?.id })),
       masts,
       stands: project?.stands,
       buildings: project?.buildings,
@@ -879,8 +888,11 @@ export function App() {
             <div className="stage">
               <div className="rail" role="toolbar" aria-label="Инструменты листа">
                 <button
-                  className={!placing ? 'on' : ''}
-                  onClick={() => setPlacing(false)}
+                  className={!placing && !drawingPlane ? 'on' : ''}
+                  onClick={() => {
+                    setPlacing(false);
+                    setDrawingPlane(false);
+                  }}
                   title="Выбор и перетаскивание"
                   aria-label="Выбор"
                 >
@@ -890,12 +902,25 @@ export function App() {
                   className={placing ? 'on' : ''}
                   onClick={() => {
                     setPlacing(true);
+                    setDrawingPlane(false);
                     setTab('plan');
                   }}
                   title={project?.room ? 'Поставить светильник на плане' : 'Поставить мачту на плане'}
                   aria-label={project?.room ? 'Светильник на плане' : 'Мачта на плане'}
                 >
                   <MapPin size={16} />
+                </button>
+                <button
+                  className={drawingPlane ? 'on' : ''}
+                  onClick={() => {
+                    setDrawingPlane((v) => !v);
+                    setPlacing(false);
+                    setTab('plan');
+                  }}
+                  title="Нарисовать плоскость: потяните мышью по плану от угла к углу"
+                  aria-label="Плоскость на плане"
+                >
+                  <Square size={16} />
                 </button>
                 <span className="rail-sep" />
                 <button onClick={() => changeZoom(Math.min(200, zoom + 25))} title="Крупнее" aria-label="Крупнее">
@@ -922,6 +947,19 @@ export function App() {
                   scene={scene}
                   fitKey={`${loadCount}`}
                   placing={placing}
+                  drawing={drawingPlane}
+                  onDrawPlane={(corners) => {
+                    // A rectangle drawn on the plan becomes a plane and is selected at once, so the
+                    // sizes are there to be typed over.
+                    const made = addPlaneFromCorners(project!, corners);
+                    apply(() => made.project);
+                    setGridId(made.grid.id);
+                    setDrawingPlane(false);
+                    setDisplay((d) => ({ ...d, scaleMax: null }));
+                    setNotice(`Плоскость «${made.grid.name}»: ${short(made.grid.width)} × ${short(made.grid.height)} м. Размеры можно поправить в карточке «Плоскости».`);
+                  }}
+                  onResizePlane={(id, shape) => amend((p) => updatePlane(p, id, shape))}
+                  onSelectPlane={(id) => setGridId(id)}
                   onPlace={place}
                   onSelect={(mast, lum) => setSelection({ mast, lum })}
                   onDragStart={(kind) => {
@@ -1001,6 +1039,24 @@ export function App() {
               newMast={newMast}
               onNewMast={setNewMast}
               onImport={() => fileInput.current?.click()}
+            />
+            <PlaneCard
+              project={project}
+              selected={grid?.id}
+              onSelect={(id) => {
+                setGridId(id);
+                setTab('plan');
+              }}
+              apply={apply}
+              results={results}
+              drawing={drawingPlane}
+              onDrawing={(v) => {
+                setDrawingPlane(v);
+                if (v) {
+                  setPlacing(false);
+                  setTab('plan');
+                }
+              }}
             />
             <GroupCard project={project} selected={group} onSelect={setGroup} apply={apply} />
             <TemplateCard project={project} apply={apply} onCreate={createTemplate} />
