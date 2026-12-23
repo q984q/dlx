@@ -1,6 +1,6 @@
 /** Client report on A4 sheets; the browser's "Save as PDF" turns it into a file. */
-import { ArrowLeft, Download, Printer, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft, Download, Minus, Plus, Printer, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { beamAngle, efficacy, peakIntensity } from '../calc/beam';
 import { checkStandard, passes } from '../calc/check';
 import { emergencySurvey, emergencyVerdict, PANIC_LUX, ROUTE_LUX } from '../calc/emergency';
@@ -192,6 +192,8 @@ export default function Report({ project, results, standard, glare, unchanged, o
   });
   const [stills, setStills] = useState<string[] | null>(null);
   const [zoom, setZoom] = useState(1);
+  /** Once the page is zoomed by hand, a window resize must not pull it back. */
+  const zoomedByHand = useRef(false);
 
   useEffect(() => {
     try {
@@ -201,12 +203,23 @@ export default function Report({ project, results, standard, glare, unchanged, o
     }
   }, [titles.client, titles.author]);
 
+  /** A4 is 794 px wide at 96 dpi: the sheet is shown whole when the window allows. */
+  const fitWidth = useCallback(() => {
+    setZoom(Math.min(1, (window.innerWidth - 24) / 794));
+    zoomedByHand.current = false;
+  }, []);
+  const stepZoom = (delta: number) => {
+    zoomedByHand.current = true;
+    setZoom((z) => Math.min(2, Math.max(0.4, Math.round((z + delta) * 10) / 10)));
+  };
   useEffect(() => {
-    const fit = () => setZoom(Math.min(1, (window.innerWidth - 24) / 794));
-    fit();
+    fitWidth();
+    const fit = () => {
+      if (!zoomedByHand.current) fitWidth();
+    };
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, []);
+  }, [fitWidth]);
 
   useEffect(() => {
     // Rendering takes a moment, so the sheets appear first.
@@ -405,6 +418,20 @@ export default function Report({ project, results, standard, glare, unchanged, o
         <button className="primary" onClick={() => window.print()} disabled={!stills}>
           <Printer size={16} /> {stills ? 'Сохранить в PDF' : 'Готовлю картинки…'}
         </button>
+        <span className="report-count">
+          Листов: {total}
+        </span>
+        <div className="zoom-cluster" title="Масштаб листов на экране; на печать не влияет">
+          <button aria-label="Уменьшить масштаб" onClick={() => stepZoom(-0.1)}>
+            <Minus size={13} />
+          </button>
+          <button className="pct" title="По ширине окна" onClick={fitWidth}>
+            {Math.round(zoom * 100)} %
+          </button>
+          <button aria-label="Увеличить масштаб" onClick={() => stepZoom(0.1)}>
+            <Plus size={13} />
+          </button>
+        </div>
         {project.warnings.map((w) => (
           <p key={w} className="alert">
             <TriangleAlert size={15} />

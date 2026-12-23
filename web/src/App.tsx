@@ -1,4 +1,4 @@
-import { Box, CircleCheck, FilePlus2, FileText, FolderOpen, Link2, Map as MapIcon, Redo2, Save, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { Box, ChevronLeft, ChevronRight, CircleCheck, FilePlus2, FileText, FolderOpen, Link2, Map as MapIcon, Minus, Plus, Redo2, Save, Table2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lightFigures, projectGlare } from './calc/figures';
 import type { GlareSurvey } from './calc/glare';
@@ -37,6 +37,12 @@ import type { PlanScene } from './render/drawPlan';
 
 /** Where the editor keeps the project between reloads. */
 const AUTOSAVE = 'svet-pole:autosave';
+
+const PAGES = [
+  ['3d', '3D', Box],
+  ['plan', 'План', MapIcon],
+  ['table', 'Таблица', Table2],
+] as const;
 
 const View3D = lazy(() => import('./components/View3D'));
 const Report = lazy(() => import('./components/Report'));
@@ -105,6 +111,10 @@ export function App() {
   const [newMast, setNewMast] = useState({ z: 18, count: 6, typeId: '' });
   const [report, setReport] = useState(false);
   const [diff, setDiff] = useState(false);
+  /** Page zoom, as in a document viewer: 100 % fits the window, more scrolls. */
+  const [zoom, setZoom] = useState(100);
+  /** Size of the grey workspace around the sheet, so the sheet itself can be sized in pixels. */
+  const [sheetBox, setSheetBox] = useState({ w: 0, h: 0 });
   const [error, setError] = useState('');
   const [examples, setExamples] = useState<string[]>([]);
   /** Projects kept in the browser, newest first. */
@@ -116,8 +126,36 @@ export function App() {
   const warned = useRef(false);
   /** 3D camera exposure of the opened project, so that later edits look brighter or darker. */
   const exposure = useRef(0);
+  /** Measures the workspace as it appears and disappears (the report replaces it for a while). */
+  const stageWatch = useRef<ResizeObserver | null>(null);
+  const stageEl = useRef<HTMLDivElement | null>(null);
+  const stageRef = useCallback((el: HTMLDivElement | null) => {
+    stageWatch.current?.disconnect();
+    stageEl.current = el;
+    if (!el) return;
+    const measure = () => setSheetBox({ w: el.clientWidth, h: el.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    stageWatch.current = observer;
+    measure();
+  }, []);
 
   const project = doc?.now ?? null;
+  /** A document viewer keeps the middle of the page in view, not its top-left corner. */
+  const changeZoom = (next: number) => {
+    setZoom(next);
+    requestAnimationFrame(() => {
+      const el = stageEl.current;
+      if (!el) return;
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    });
+  };
+  const pageIndex = PAGES.findIndex(([id]) => id === tab);
+  const turnPage = (step: number) => {
+    const next = PAGES[pageIndex + step];
+    if (next) setTab(next[0]);
+  };
 
   /** The project in the editor right now, readable from callbacks created once. */
   const docRef = useRef<Doc | null>(null);
@@ -440,7 +478,10 @@ export function App() {
 
   const startNewNow = (sportId = 'football') => {
     const sport = sportById(sportId) ?? SPORTS[0];
-    load({ ...edit.newProject(sport.length, sport.width, project?.types ?? []), name: sport.name, sport: sport.id });
+    // A pitch takes floodlights: when the open project was a room, its ceiling panels stay behind.
+    const outdoor = project?.types.filter((t) => !t.id.startsWith('indoor-')) ?? [];
+    const types = outdoor.length ? outdoor : TYPICAL.filter((t) => !t.id.startsWith('indoor-'));
+    load({ ...edit.newProject(sport.length, sport.width, types), name: sport.name, sport: sport.id });
     setTab('plan'); // an empty pitch is for placing masts
   };
 
@@ -548,6 +589,13 @@ export function App() {
             <span>освещение площадок и помещений</span>
           </div>
         </div>
+        {project && (
+          <div className="doc-tab" title={project === original ? 'Проект совпадает с сохранённым файлом' : 'Есть несохранённые правки'}>
+            <FileText size={14} />
+            <span>{project.name}</span>
+            {project !== original && <i className="unsaved" aria-label="Не сохранено" />}
+          </div>
+        )}
         <div className="actions">
           {!project?.room && (
             <button className="primary recommend" onClick={() => setDesigner({})}>
@@ -601,12 +649,6 @@ export function App() {
           {project && (
             <>
               <span className="divider" />
-              <button className="icon" onClick={undo} disabled={!doc?.past.length} title="Отменить (Ctrl+Z)" aria-label="Отменить">
-                <Undo2 size={16} />
-              </button>
-              <button className="icon" onClick={redo} disabled={!doc?.future.length} title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть">
-                <Redo2 size={16} />
-              </button>
               <button onClick={save} title="Сохранить проект в .json">
                 <Save size={16} /> <span className="wide-only">Сохранить</span>
               </button>
@@ -726,15 +768,9 @@ export function App() {
             />
           </aside>
           <div className="center">
-            <nav>
-              <div className="segmented">
-                {(
-                  [
-                    ['3d', '3D', Box],
-                    ['plan', 'План', MapIcon],
-                    ['table', 'Таблица', Table2],
-                  ] as const
-                ).map(([id, label, Icon]) => (
+            <nav className="toolbar">
+              <div className="segmented pages">
+                {PAGES.map(([id, label, Icon]) => (
                   <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
                     <Icon size={15} /> {label}
                   </button>
@@ -751,8 +787,32 @@ export function App() {
                   Колесо — масштаб · {project?.room ? 'тяните светильники' : 'тяните мачты и крестики прицелов'}
                 </span>
               )}
+              <div className="pager">
+                <button className="icon" onClick={undo} disabled={!doc?.past.length} title="Отменить (Ctrl+Z)" aria-label="Отменить">
+                  <Undo2 size={15} />
+                </button>
+                <button className="icon" onClick={redo} disabled={!doc?.future.length} title="Вернуть (Ctrl+Shift+Z)" aria-label="Вернуть">
+                  <Redo2 size={15} />
+                </button>
+                <span className="pager-sep" />
+                <button className="icon" onClick={() => turnPage(-1)} disabled={pageIndex <= 0} title="Предыдущая страница" aria-label="Предыдущая страница">
+                  <ChevronLeft size={15} />
+                </button>
+                <span className="page-count">Стр. {pageIndex + 1} из {PAGES.length}</span>
+                <button className="icon" onClick={() => turnPage(1)} disabled={pageIndex >= PAGES.length - 1} title="Следующая страница" aria-label="Следующая страница">
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             </nav>
-            <div className="stage">
+            <div className="stage" ref={stageRef}>
+              <div className="paper-hold">
+                <div
+                  className="paper"
+                  style={{
+                    width: Math.max(160, sheetBox.w - 24) * (zoom / 100),
+                    height: Math.max(160, sheetBox.h - 24) * (zoom / 100),
+                  }}
+                >
               {tab === 'plan' && (
                 <PlanView
                   scene={scene}
@@ -805,6 +865,8 @@ export function App() {
                   <ValuesTable grid={grid} values={values} scaleMax={scaleMax} reference={diff ? originalGrid?.saved : undefined} />
                 </div>
               )}
+                </div>
+              </div>
             </div>
           </div>
           <aside className="right">
@@ -827,6 +889,32 @@ export function App() {
             <ModelCard project={project} apply={apply} />
           </aside>
         </main>
+      )}
+      {project && (
+        <footer className="statusbar">
+          <i className={project === original ? 'state ok' : 'state'} title={project === original ? 'Совпадает с сохранённым файлом' : 'Есть несохранённые правки'} />
+          <span>{project === original ? 'Сохранено' : 'Есть правки'}</span>
+          <span className="sep">·</span>
+          <span>
+            Стр. {pageIndex + 1} из {PAGES.length} — {PAGES[pageIndex][1]}
+          </span>
+          <span className="sep">·</span>
+          <span className="muted">
+            {project.room ? 'помещение' : 'площадка'} {project.lums.length ? `· ${project.lums.length} св.` : '· без светильников'}
+          </span>
+          <span className="grow" />
+          <div className="zoom-cluster">
+            <button className="icon" aria-label="Уменьшить масштаб" title="Уменьшить масштаб" onClick={() => changeZoom(Math.max(50, zoom - 25))}>
+              <Minus size={13} />
+            </button>
+            <button className="pct" title="По размеру окна" onClick={() => changeZoom(100)}>
+              {zoom} %
+            </button>
+            <button className="icon" aria-label="Увеличить масштаб" title="Увеличить масштаб" onClick={() => changeZoom(Math.min(200, zoom + 25))}>
+              <Plus size={13} />
+            </button>
+          </div>
+        </footer>
       )}
       {designer && (
         <Suspense fallback={null}>
