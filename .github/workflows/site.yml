@@ -1,8 +1,11 @@
 name: site
 
 # Публикация сайта на GitHub Pages: каждый отправленный коммит в эти ветки через две-три минуты
-# оказывается на https://q984q.github.io/dlx/ — без ручной пересборки. Номер версии на экране
-# берётся из web/package.json, поэтому по нему видно, какая сборка открыта.
+# оказывается на https://q984q.github.io/dlx/ — без ручной пересборки.
+#
+# Пока Pages в настройках репозитория не включён, работа пропускается и не красит проверки:
+# включить один раз — Settings → Pages → Source: GitHub Actions. После этого пересборка идёт сама.
+# Номер версии на экране берётся из web/package.json, по нему видно, какая сборка открыта.
 
 on:
   push:
@@ -19,7 +22,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - id: pages
+        name: Включён ли Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          if [ "$code" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Сайт не собран: GitHub Pages не включён"
+              echo "Settings → Pages → Source: **GitHub Actions**. Дальше сборка идёт сама."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -34,16 +63,14 @@ jobs:
       - run: npm ci
       - name: Типы и сборка
         run: npm run build
-      - name: Включить Pages при первом запуске
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist
 
   deploy:
-    needs: build
+    needs: [check, build]
+    if: needs.check.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
