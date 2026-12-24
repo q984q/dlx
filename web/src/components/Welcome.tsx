@@ -1,7 +1,7 @@
 import { Box, ChevronRight, Clock, FilePlus2, FileText, FolderOpen, Play, ShieldCheck, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { NewObjectDialog, type ObjectKind } from './NewObjectDialog';
-import type { SitePlan } from '../project/construct';
+import type { Project } from '../model';
 import { stats } from '../calc/illuminance';
 import { planeValues } from '../calc/planes';
 import { niceScale } from '../render/colormap';
@@ -20,7 +20,7 @@ interface Props {
   onDesign: () => void;
   onOpen: () => void;
   /** Готовый объект конструктора: площадка с мачтами или помещение с рядами светильников. */
-  onCreate: (plan: SitePlan) => void;
+  onCreate: (project: Project) => void;
   /** A ready-made stadium, so that the first visit has something to look at. */
   onDemo: () => void;
   onExample: (name: string) => void;
@@ -141,9 +141,9 @@ export function Welcome({ library, examples, onDesign, onOpen, onCreate, onDemo,
         <NewObjectDialog
           mode={dialog}
           onClose={() => setDialog(null)}
-          onCreate={(plan) => {
+          onCreate={(project) => {
             setDialog(null);
-            onCreate(plan);
+            onCreate(project);
           }}
         />
       )}

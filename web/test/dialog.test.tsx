@@ -27,7 +27,7 @@ describe('каждый шаг конструктора рисуется', () => 
     expect(draw('pitch', 1)).toContain('Бадминтон');
     expect(draw('pitch', 2)).toContain('Забор по периметру');
     expect(draw('pitch', 3)).toContain('Класс II');
-    expect(draw('pitch', 4)).toContain('Прожекторов на мачту');
+    expect(draw('pitch', 4)).toContain('Прожектор');
     expect(draw('pitch', 5)).toContain('Создать площадку');
   });
 

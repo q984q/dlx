@@ -7,11 +7,16 @@
  * итог, — и на выходе получается объект с мачтами, прожекторами и выбранной нормой.
  */
 import { Box, Check, Flag, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { ROOM_STANDARDS, standardFor } from '../calc/standards';
+import { useEffect, useRef, useState } from 'react';
+import { DEFAULT_CUSTOM, ROOM_STANDARDS, standardFor } from '../calc/standards';
 import { SPORTS, sportById } from '../calc/sports';
 import { TYPICAL } from '../design/library';
+import type { DesignOption } from '../design/design';
+import type { WorkerMessage } from '../design/worker';
 import {
+  bestOption,
+  buildPitch,
+  buildRoom,
   classChoices,
   defaultPitch,
   defaultRoom,
@@ -21,12 +26,15 @@ import {
   lampAdvice,
   mastPoints,
   normFigures,
+  pitchBase,
+  pitchRequest,
+  projectFromOption,
+  roomFit,
   SURFACES,
   type PitchPlan,
   type RoomPlan,
-  type SitePlan,
 } from '../project/construct';
-import type { LumType, Room } from '../model';
+import type { LumType, Project, Room } from '../model';
 import { NumberField } from './NumberField';
 
 export type ObjectKind = 'pitch' | 'room';
@@ -53,8 +61,8 @@ interface Props {
   onClose: () => void;
   /** Открыть сразу на шаге: проверка рендера каждого шага без браузера. */
   initialStep?: number;
-  /** Готовый проект конструктора: площадка или помещение. */
-  onCreate: (plan: SitePlan) => void;
+  /** Готовый проект: мачты с прицелами по норме или ряды светильников под потолком. */
+  onCreate: (project: Project) => void;
 }
 
 export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialStep = 0 }: Props) {
@@ -63,13 +71,37 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
   const [pitch, setPitch] = useState<PitchPlan>(() => defaultPitch('football', types));
   const [preset, setPreset] = useState(ROOMS[0].id);
   const [roomPlan, setRoomPlan] = useState<RoomPlan>(() => defaultRoom(ROOMS[0].room, ROOMS[0].standard, types));
+  /** Подбор прицелов идёт в отдельном потоке: окно показывает, на каком он шаге. */
+  const [busy, setBusy] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [note, setNote] = useState('');
+  /** Готовый подбор: его прожекторы, прицелы и проверка по норме — то, что увидит человек. */
+  const [fitted, setFitted] = useState<{ option: DesignOption; base: Project } | null>(null);
+  /** Подбор на этом шаге уже пробовали: без флага неудача запускала бы его снова и снова. */
+  const [attempted, setAttempted] = useState(false);
+  const worker = useRef<Worker | null>(null);
+  /** Ряды и подвес правил человек: тогда новый расчёт числа светильников их не трогает. */
+  const rowsTouched = useRef(false);
+  const stopWorker = () => {
+    worker.current?.terminate();
+    worker.current = null;
+  };
+  /** Закрытие окна гасит и подбор: брошенный поток продолжал бы считать в фоне. */
+  const close = () => {
+    stopWorker();
+    onClose();
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') close();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      stopWorker();
+    };
+    // close() держит только onClose: пересоздавать слушатель на каждый рендер незачем.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
 
   const pickKind = (next: ObjectKind) => {
@@ -83,12 +115,22 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
   const pickPreset = (id: string) => {
     setPreset(id);
     const found = ROOMS.find((r) => r.id === id);
-    if (found) setRoomPlan(defaultRoom(found.room, found.standard, types));
+    if (found) {
+      rowsTouched.current = false;
+      setRoomPlan(defaultRoom(found.room, found.standard, types));
+    }
   };
 
-  const setStandard = (id: string) =>
+  /** Помещение: сменили норму, светильник или размеры — ряды пересчитываются под норму. */
+  const changeRoom = (patch: Partial<RoomPlan>) =>
+    setRoomPlan((p) => {
+      const next = { ...p, ...patch };
+      return rowsTouched.current ? next : { ...next, ...roomFit(next.room, next.standard, next.type) };
+    });
+
+  const setStandard = (id: string, custom?: typeof DEFAULT_CUSTOM) =>
     setPitch((p) => {
-      const next = { ...p, standard: id };
+      const next = { ...p, standard: id, custom };
       return { ...next, perMast: lampAdvice(next) };
     });
 
@@ -101,13 +143,100 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
   const supports = pitch.masts;
   const adviseHeight = heightAdvice(pitch);
   const adviseLamps = lampAdvice(pitch);
-  const plan = estimate(pitch);
+  // Оценка «по потоку» — сколько прожекторов просит норма при этих мачтах; точное число даёт подбор.
+  const advised = estimate({ ...pitch, perMast: adviseLamps });
   const figures = normFigures(pitch);
 
   const roomLamps = roomPlan.cols * roomPlan.rows;
   const roomArea = roomPlan.room.length * roomPlan.room.width;
   const roomLux = roomArea > 0 ? (roomLamps * roomPlan.type.flux * 0.8 * 0.5) / roomArea : 0;
   const needLux = standardFor(roomPlan.standard)?.eh.avg ?? 0;
+
+  /**
+   * Подбор прицелов для мачт конструктора — в отдельном потоке, иначе окно замёрзло бы на секунды.
+   * Итогом подбора заполняется шаг «Итог»: число прожекторов, мощность и проверка по норме. Если
+   * подбор не запустился, остаётся стартовая расстановка «по зонам» — объект всё равно создаётся.
+   */
+  const runDesign = (chosen: LumType[], retry: boolean, done: (option: DesignOption, base: Project) => void) => {
+    const base = pitchBase(pitch);
+    stopWorker();
+    setNote('');
+    setBusy({ done: 0, total: 1, label: 'Готовлю подбор…' });
+    let w: Worker;
+    try {
+      w = new Worker(new URL('../design/worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      setBusy(null);
+      setNote('Подбор не запустился в этом браузере — оставил стартовую расстановку.');
+      return;
+    }
+    worker.current = w;
+    w.onmessage = (e: MessageEvent<WorkerMessage>) => {
+      const message = e.data;
+      if (message.type === 'progress') {
+        setBusy({ done: message.done, total: message.total, label: message.label });
+        return;
+      }
+      stopWorker();
+      setBusy(null);
+      if (message.type === 'error') {
+        setNote(`${message.message} Оставил стартовую расстановку — прицелы можно поправить в проекте.`);
+        return;
+      }
+      const best = bestOption(message.options);
+      if (!best) {
+        setNote('Подбор не нашёл варианта с этими мачтами — оставил стартовую расстановку.');
+        return;
+      }
+      // Выбранный прожектор не дотянул до нормы — пробуем всю библиотеку прожекторов один раз.
+      if (!best.ok && !retry) {
+        runDesign(pitchChoices(types), true, done);
+        return;
+      }
+      done(best, base);
+    };
+    w.onerror = (e) => {
+      stopWorker();
+      setBusy(null);
+      setNote(`${e.message || 'Подбор не запустился.'} Оставил стартовую расстановку.`);
+    };
+    w.postMessage(pitchRequest(base, pitch, chosen));
+  };
+
+  /** Подбор для шага «Итог»: цифры и вердикт показываются до создания объекта. */
+  const fitForSummary = () =>
+    runDesign([pitch.type], false, (option, base) => setFitted({ option, base }));
+
+  /** Создание объекта: помещение — сразу, площадка — из готового подбора или стартовой расстановки. */
+  const create = () => {
+    if (kind === 'room') {
+      const presetName = ROOMS.find((r) => r.id === preset)?.name ?? 'Своё помещение';
+      onCreate(buildRoom({ ...roomPlan, name: presetName }));
+      return;
+    }
+    if (fitted) {
+      onCreate(projectFromOption(fitted.base, fitted.option, pitch));
+      return;
+    }
+    onCreate(buildPitch(pitch));
+  };
+
+  // Что-то поменяли после подбора — цифры прошлого варианта больше не про этот объект.
+  useEffect(() => {
+    setFitted(null);
+    setAttempted(false);
+  }, [pitch]);
+
+  // Шаг «Итог» сам запускает подбор: человек видит настоящие цифры, а не оценку по потоку.
+  // Одна попытка на набор ответов: если подбор не удался, кнопка «Создать» возьмёт стартовую
+  // расстановку, а не будет крутить расчёт по кругу.
+  useEffect(() => {
+    if (step !== STEPS.length - 1 || kind !== 'pitch' || fitted || busy || attempted) return;
+    setAttempted(true);
+    fitForSummary();
+    // fitForSummary читает текущие ответы шагов — пересоздавать его на каждый рендер незачем.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, kind, fitted, busy, attempted]);
 
   const last = step === STEPS.length - 1;
   const summary =
@@ -116,11 +245,11 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
       : `${ROOMS.find((r) => r.id === preset)?.name ?? 'Помещение'} ${number(roomPlan.room.length)} × ${number(roomPlan.room.width)} × ${number(roomPlan.room.height)} м · ${needLux} лк`;
 
   return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Новый объект" onClick={onClose}>
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Новый объект" onClick={close}>
       <div className="dialog" onClick={(e) => e.stopPropagation()}>
         <header>
           <h3>Новый объект</h3>
-          <button className="icon ghost" onClick={onClose} aria-label="Закрыть">
+          <button className="icon ghost" onClick={close} aria-label="Закрыть">
             <X size={16} />
           </button>
         </header>
@@ -210,7 +339,13 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
               </div>
               <p className="muted small">
                 Площадь {big(pitch.length * pitch.width)} м².{' '}
-                <button className="link" onClick={() => pickSport(pitch.sport)}>
+                <button
+                  className="link"
+                  onClick={() => {
+                    const sport = sportById(pitch.sport);
+                    if (sport) setPitch((p) => ({ ...p, length: sport.length, width: sport.width }));
+                  }}
+                >
                   Размеры по правилам вида
                 </button>
               </p>
@@ -252,7 +387,10 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   min={2}
                   max={200}
                   step={0.5}
-                  onCommit={(length) => setRoomPlan((p) => ({ ...p, room: { ...p.room, length } }))}
+                  onCommit={(length) => {
+                    setPreset('own');
+                    changeRoom({ room: { ...roomPlan.room, length } });
+                  }}
                 />
                 <NumberField
                   label="Ширина, м"
@@ -260,7 +398,10 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   min={2}
                   max={200}
                   step={0.5}
-                  onCommit={(width) => setRoomPlan((p) => ({ ...p, room: { ...p.room, width } }))}
+                  onCommit={(width) => {
+                    setPreset('own');
+                    changeRoom({ room: { ...roomPlan.room, width } });
+                  }}
                 />
                 <NumberField
                   label="Высота, м"
@@ -268,7 +409,10 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   min={2}
                   max={40}
                   step={0.1}
-                  onCommit={(height) => setRoomPlan((p) => ({ ...p, room: { ...p.room, height }, height: Math.min(p.height, height - 0.1) }))}
+                  onCommit={(height) => {
+                    setPreset('own');
+                    changeRoom({ room: { ...roomPlan.room, height }, height: Math.min(roomPlan.height, height - 0.1) });
+                  }}
                 />
                 <NumberField
                   label="Рабочая плоскость, м"
@@ -276,7 +420,10 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   min={0}
                   max={10}
                   step={0.1}
-                  onCommit={(plane) => setRoomPlan((p) => ({ ...p, room: { ...p.room, plane } }))}
+                  onCommit={(plane) => {
+                    setPreset('own');
+                    changeRoom({ room: { ...roomPlan.room, plane } });
+                  }}
                 />
               </div>
               <p className="muted small">Площадь пола {big(roomArea)} м². Норма проверяется на рабочей плоскости.</p>
@@ -296,7 +443,36 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                     </small>
                   </button>
                 ))}
+                <button
+                  className={pitch.standard === 'custom' ? 'choice active' : 'choice'}
+                  onClick={() => setStandard('custom', { ...DEFAULT_CUSTOM, avg: figures.lx || DEFAULT_CUSTOM.avg })}
+                >
+                  <b>Свои люксы</b>
+                  <small>сколько нужно по заданию</small>
+                  <small className="dim">проверяется только заданное</small>
+                </button>
               </div>
+              {pitch.standard === 'custom' && (
+                <div className="dialog-fields">
+                  <NumberField
+                    label="Средняя освещённость, лк"
+                    value={pitch.custom?.avg ?? DEFAULT_CUSTOM.avg}
+                    min={1}
+                    max={5000}
+                    step={10}
+                    digits={0}
+                    onCommit={(avg) => setStandard('custom', { ...(pitch.custom ?? DEFAULT_CUSTOM), avg })}
+                  />
+                  <NumberField
+                    label="Равномерность U0 (мин/ср)"
+                    value={pitch.custom?.u2 ?? 0.6}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    onCommit={(u2) => setStandard('custom', { ...(pitch.custom ?? DEFAULT_CUSTOM), u2 })}
+                  />
+                </div>
+              )}
               <p className="muted small">
                 {clsText(pitch.sport)} Проверка будет по расчёту: средняя, равномерность U0 = мин/ср, слепящее действие GR.
               </p>
@@ -308,7 +484,7 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
               <p className="muted small">Норма помещения по EN 12464-1: освещённость на рабочей плоскости и UGR.</p>
               <div className="choice-grid">
                 {ROOM_STANDARDS.map((s) => (
-                  <button key={s.id} className={roomPlan.standard === s.id ? 'choice active' : 'choice'} onClick={() => setRoomPlan((p) => ({ ...p, standard: s.id }))}>
+                  <button key={s.id} className={roomPlan.standard === s.id ? 'choice active' : 'choice'} onClick={() => changeRoom({ standard: s.id })}>
                     <b>{s.name.split(',')[0]}</b>
                     <small>{s.eh.avg} лк на РП</small>
                     <small className="dim">
@@ -356,22 +532,12 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
               </div>
               <div className="dialog-fields">
                 <NumberField label="Высота опор, м" value={pitch.height} min={3} max={60} step={0.5} onCommit={(height) => setPitch((p) => ({ ...p, height }))} />
-                <NumberField
-                  label="Прожекторов на мачту"
-                  value={pitch.perMast}
-                  min={1}
-                  max={24}
-                  step={1}
-                  onCommit={(perMast) => setPitch((p) => ({ ...p, perMast }))}
-                />
               </div>
               <div className="dialog-row">
                 <button className="chip" onClick={() => setPitch((p) => ({ ...p, height: adviseHeight }))}>
                   Высота по правилу 25°: {number(adviseHeight)} м
                 </button>
-                <button className="chip" onClick={() => setPitch((p) => ({ ...p, perMast: adviseLamps }))}>
-                  По потоку: {adviseLamps} на мачту
-                </button>
+                <span className="muted small">По потоку ≈ {adviseLamps} на мачту</span>
               </div>
               <label className="field wide">
                 <span>Прожектор</span>
@@ -390,7 +556,8 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                 </select>
               </label>
               <p className="muted small">
-                {plan.count} прожекторов · {big(plan.flux)} лм · {number(plan.power / 1000)} кВт · по потоку ≈ {big(plan.lux)} лк при норме {figures.lx} лк
+                По потоку это {advised.count} прожекторов · {big(advised.flux)} лм · {number(advised.power / 1000)} кВт. Сколько их будет на самом деле и
+                куда направлены — решит расчёт на шаге «Итог», там же будет проверка по норме.
               </p>
             </div>
           )}
@@ -398,20 +565,49 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
           {step === 4 && kind === 'room' && (
             <div className="dialog-form">
               <div className="dialog-fields">
-                <NumberField label="Рядов" value={roomPlan.rows} min={1} max={40} step={1} onCommit={(rows) => setRoomPlan((p) => ({ ...p, rows }))} />
-                <NumberField label="Светильников в ряду" value={roomPlan.cols} min={1} max={60} step={1} onCommit={(cols) => setRoomPlan((p) => ({ ...p, cols }))} />
+                <NumberField
+                  label="Рядов"
+                  value={roomPlan.rows}
+                  min={1}
+                  max={40}
+                  step={1}
+                  onCommit={(rows) => {
+                    rowsTouched.current = true;
+                    setRoomPlan((p) => ({ ...p, rows }));
+                  }}
+                />
+                <NumberField
+                  label="Светильников в ряду"
+                  value={roomPlan.cols}
+                  min={1}
+                  max={60}
+                  step={1}
+                  onCommit={(cols) => {
+                    rowsTouched.current = true;
+                    setRoomPlan((p) => ({ ...p, cols }));
+                  }}
+                />
                 <NumberField
                   label="Высота подвеса, м"
                   value={roomPlan.height}
                   min={0}
-                  max={40}
+                  max={Math.max(0.5, roomPlan.room.height - 0.05)}
                   step={0.1}
-                  onCommit={(height) => setRoomPlan((p) => ({ ...p, height }))}
+                  onCommit={(height) => {
+                    rowsTouched.current = true;
+                    setRoomPlan((p) => ({ ...p, height }));
+                  }}
                 />
               </div>
               <div className="dialog-row">
-                <button className="chip" onClick={() => setRoomPlan((p) => defaultRoom(p.room, p.standard, types))}>
-                  Обычная расстановка
+                <button
+                  className="chip"
+                  onClick={() => {
+                    rowsTouched.current = false;
+                    setRoomPlan((p) => defaultRoom(p.room, p.standard, types));
+                  }}
+                >
+                  Ряды под норму
                 </button>
               </div>
               <label className="field wide">
@@ -420,7 +616,7 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   value={roomPlan.type.id}
                   onChange={(e) => {
                     const found = roomChoices(types).find((t) => t.id === e.target.value);
-                    if (found) setRoomPlan((p) => ({ ...p, type: found }));
+                    if (found) changeRoom({ type: found });
                   }}
                 >
                   {roomChoices(types).map((t) => (
@@ -449,15 +645,26 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                     </dd>
                     <dt>Норма</dt>
                     <dd>
-                      класс {pitch.standard.split('-').pop()} — {figures.lx} лк, U0 ≥ {figures.u0 !== undefined ? number(figures.u0) : '—'}, GR ≤ {figures.gr ?? '—'}
+                      {pitch.standard === 'custom' ? 'своя' : `класс ${pitch.standard.split('-').pop()}`} — {figures.lx} лк, U0 ≥{' '}
+                      {figures.u0 !== undefined ? number(figures.u0) : '—'}, GR ≤ {figures.gr ?? '—'}
                     </dd>
                     <dt>Опоры</dt>
                     <dd>
-                      {pitch.masts} шт · {number(pitch.height)} м · вынос {number(pitch.runoff)} м · {pitch.perMast} × {pitch.type.name}
+                      {pitch.masts} шт · {number(pitch.height)} м · вынос {number(pitch.runoff)} м ·{' '}
+                      {fitted ? `на мачте ${Math.min(...fitted.option.masts.map((m) => m.count))}–${Math.max(...fitted.option.masts.map((m) => m.count))}` : `${pitch.perMast} × ${pitch.type.name}`}
                     </dd>
                     <dt>Свет</dt>
                     <dd>
-                      {plan.count} прожекторов · {big(plan.flux)} лм · {number(plan.power / 1000)} кВт · ≈ {big(plan.lux)} лк по потоку
+                      {fitted ? (
+                        <>
+                          {fitted.option.lums.length} × {fitted.option.type.name} · {number(fitted.option.power)} кВт ·{' '}
+                          <b className={fitted.option.ok ? 'ok' : 'bad'}>Eср {big(fitted.option.figures.eh?.avg ?? 0)} лк</b> при норме {figures.lx} лк
+                        </>
+                      ) : (
+                        <>
+                          ≈ {advised.count} прожекторов по потоку · {big(advised.flux)} лм · {number(advised.power / 1000)} кВт · ≈ {big(advised.lux)} лк
+                        </>
+                      )}
                     </dd>
                     <dt>Забор</dt>
                     <dd>{pitch.fence > 0 ? `${number(pitch.fence)} м, отступ ${number(Math.max(1, pitch.runoff))} м` : 'без забора'}</dd>
@@ -486,31 +693,52 @@ export function NewObjectDialog({ mode, types = [], onClose, onCreate, initialSt
                   </>
                 )}
               </dl>
+              {kind === 'pitch' && fitted && (
+                <div className="dialog-checks">
+                  {fitted.option.checks.map((c) => (
+                    <span key={c.id} className={c.ok ? 'ok' : 'bad'} title={`норма: ${c.need}`}>
+                      {c.ok ? <Check size={11} /> : <X size={11} />}
+                      {c.label.replace(', лк', '')} <b>{c.value}</b>
+                    </span>
+                  ))}
+                  <span className={fitted.option.even ? 'ok' : 'bad'}>
+                    {fitted.option.even ? <Check size={11} /> : <X size={11} />} свет ровный
+                  </span>
+                </div>
+              )}
               <p className="muted small">
-                Прицелы прожекторов программа расставит сама: каждая мачта получает свой участок поля. Дальше всё можно менять — мачты, светильники, норму.
+                {kind === 'pitch'
+                  ? fitted
+                    ? 'Прицелы подобраны расчётом по норме: каждая мачта получает свой участок поля. Дальше всё можно менять — мачты, прожекторы, норму.'
+                    : 'Прицелы программа расставит сама: каждая мачта получает свой участок поля. Дальше всё можно менять — мачты, прожекторы, норму.'
+                  : 'Ряды светильников ставятся по потолку, норма проверяется на рабочей плоскости. Дальше всё можно менять — ряды, подвес, норму.'}
               </p>
             </div>
           )}
         </div>
 
+        {busy && (
+          <div className="dialog-progress" role="status">
+            <b>{busy.label}</b>
+            <div className="bar">
+              <span style={{ width: `${Math.max(4, Math.round((busy.done / Math.max(1, busy.total)) * 100))}%` }} />
+            </div>
+          </div>
+        )}
+        {note && <p className="small dialog-note">{note}</p>}
+
         <footer>
           <span className="muted small">{summary}</span>
           <div className="actions">
             {step > 0 && <button onClick={() => setStep((s) => s - 1)}>Назад</button>}
-            <button onClick={onClose}>Отмена</button>
+            <button onClick={close}>Отмена</button>
             {!last ? (
-              <button className="primary" onClick={() => setStep((s) => s + 1)}>
+              <button className="primary" onClick={() => setStep((s) => s + 1)} disabled={!!busy}>
                 Далее
               </button>
             ) : (
-              <button
-                className="primary"
-                onClick={() => {
-                  if (kind === 'pitch') onCreate({ kind: 'pitch', pitch });
-                  else onCreate({ kind: 'room', room: roomPlan });
-                }}
-              >
-                {kind === 'pitch' ? 'Создать площадку' : 'Создать помещение'}
+              <button className="primary" onClick={() => create()} disabled={!!busy}>
+                {busy ? 'Считаю прицелы…' : kind === 'pitch' ? 'Создать площадку' : 'Создать помещение'}
               </button>
             )}
           </div>

@@ -38,7 +38,6 @@ import { groupsOf } from './project/groups';
 import { fieldOf } from './project/frame';
 import { demoProject } from './project/demo';
 import { DEFAULT_ROOM, roomProject } from './project/room';
-import { buildPitch, buildRoom, type PitchPlan, type RoomPlan, type SitePlan } from './project/construct';
 import { forgetProject, keepProject, projectFromLibrary, readLibrary, type SavedProject } from './project/library';
 import { TYPICAL } from './design/library';
 import type { Pick3D } from './render3d/stadium';
@@ -741,22 +740,12 @@ export function App() {
     setNotice(`Плоскость «${draft.name}»: ${short(draft.shape.width)} × ${short(draft.shape.height)} м, ${made.grid.nx} × ${made.grid.ny} точек. Числа и разметку можно поправить в карточке «Плоскости».`);
   };
 
-  /** Конструктор прислал готовый план площадки: мачты, прожекторы и норма уже в проекте. */
-  const startPitchNow = (plan: PitchPlan) => {
-    load(buildPitch(plan));
-    focusPlan();
-  };
-
-  /** Конструктор прислал помещение: ряды светильников под потолком и норма. */
-  const startRoomPlanNow = (plan: RoomPlan) => {
-    load(buildRoom(plan));
-    focusPlan();
-  };
-
-  const startPlan = (plan: SitePlan) =>
-    guarded(plan.kind === 'pitch' ? 'Новая площадка' : 'Новое помещение', () =>
-      plan.kind === 'pitch' ? startPitchNow(plan.pitch) : startRoomPlanNow(plan.room),
-    );
+  /** Конструктор собрал проект целиком: остаётся открыть его и показать план. */
+  const startPlan = (project: Project) =>
+    guarded('Новый объект', () => {
+      load(project);
+      focusPlan();
+    });
 
   const startNewNow = (sportId = 'football') => {
     const sport = sportById(sportId) ?? SPORTS[0];
